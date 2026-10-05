@@ -1,0 +1,29 @@
+# Private datasets: never commit data or placeholders.
+/datasets/
+/dataset/
+
+# Local Python environments and caches.
+/.venv/
+/venv/
+/.tools/
+/.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+/build/
+/dist/
+
+# Local configuration and generated experiment artifacts.
+.env
+.env.*
+!.env.example
+/outputs/
+/checkpoints/
+/runs/
+/wandb/
+*.pt
+*.pth
+*.ckpt
