@@ -16,7 +16,10 @@ source .venv/bin/activate
 The script installs uv locally in `.tools/bin/` if needed, obtains Python 3.12
 if it is not installed, creates `.venv`, installs the exact versions from
 `uv.lock`, and creates `datasets/`. It does not change your shell profiles.
-Downloads require internet access and `curl` when bootstrapping uv.
+Downloads require internet access and `curl` when bootstrapping uv. The default
+setup uses the CPU-only PyTorch wheels, so it does not download the large CUDA
+runtime packages. HTTP downloads use a 120-second timeout and five retries;
+override `UV_HTTP_TIMEOUT` or `UV_HTTP_RETRIES` if your connection needs more.
 
 `pyproject.toml` defines dependencies; `uv.lock` locks the resolved versions.
 `requirements.txt` is a generated compatibility export. To change dependencies
@@ -51,9 +54,9 @@ hardware and driver; check it after setup with:
 python -c "import torch; print(torch.__version__); print('CUDA available:', torch.cuda.is_available())"
 ```
 
-For a specific CUDA/ROCm build, configure the appropriate index following
-[uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/), then
-regenerate the lockfile and requirements export.
+For a specific CUDA/ROCm build, replace the PyTorch source in `pyproject.toml`
+following [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/),
+then regenerate the lockfile and requirements export.
 
 ## Obtaining data
 

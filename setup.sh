@@ -22,6 +22,8 @@ fi
 # Keep downloaded Python installations and caches local to the project.
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$PROJECT_ROOT/.cache/uv}"
 export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$PROJECT_ROOT/.tools/python}"
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-120}"
+export UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}"
 
 # Git cannot preserve empty directories; recreate the private data folder locally.
 mkdir -p "$PROJECT_ROOT/datasets"
