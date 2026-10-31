@@ -27,3 +27,6 @@ __pycache__/
 *.pt
 *.pth
 *.ckpt
+
+# Private working experiment plan.
+/possible-plan.md
