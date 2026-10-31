@@ -170,7 +170,8 @@ identity ani identické obrázky neprekrývajú medzi sadami.
 ## Initial model configuration and forward pipeline
 
 The pipeline is `load_config` -> `build_model` -> model forward. It stops at
-embeddings; training and evaluation are later stages in [plan.md](plan.md).
+embeddings. Training/checkpoint/matching entry points are described below; full
+evaluation remains a later stage in [plan.md](plan.md).
 
 `configs/base.yaml` holds shared defaults. Each YAML in `configs/experiments/`
 extends that base and defines its own model identifier, expected feature width,
@@ -189,7 +190,8 @@ model:
 `src/config.py` merges these sections into an ordinary dictionary. There is no
 Python model registry. Inheritance supports one shared base; its path is relative
 to the model YAML. Data/output paths resolve from the repository root. Settings
-for future training, protocols, and occlusion stay in YAML and are not executed.
+for training are used by the training entry point; dataset, protocol, and occlusion
+settings remain configuration contracts for later integration.
 
 From the repository root in Linux/WSL:
 
@@ -289,3 +291,106 @@ uses 60/20/20 per database. Changing these configs does not repartition images.
 scattered grid, target split, fill value, and masked-area definition. Defaults
 follow the plan: clean gallery, masked test probes, normalized zero fill,
 valid-content area, and five placements at 10/25/40/60%. Core training stays clean.
+
+## Training, checkpoints, and matching
+
+The core path is now **config -> model -> train -> checkpoint -> embeddings ->
+gallery matching**. Dataset preparation is outside this code. Training consumes
+any re-iterable PyTorch loader yielding `(images, labels)`: normalized float
+images `[B,3,H,W]` and contiguous training identity labels `[B]` of dtype int64.
+Supply `model.num_classes` from the training identities. Batches should contain
+at least two identities and two acquisitions per identity for useful triplet
+mining. Invalid triplet anchors are skipped; cross-entropy still trains them.
+
+```python
+from src.config import load_config
+from src.training import train
+
+config = load_config("configs/experiments/deit_tiny.yaml",
+                     {"model": {"num_classes": training_identity_count}})
+model, history = train(config, train_loader, "checkpoints/my-run")
+# Resume with the same model/training settings and compatible loader:
+model, history = train(config, train_loader, "checkpoints/my-run",
+                       resume="checkpoints/my-run/latest.pt")
+```
+
+The loop uses cross-entropy plus batch-hard Euclidean triplet loss on normalized
+embeddings, AdamW, transfer backbone/head learning rates, warmup/cosine decay,
+gradient clipping, optional head-only warmup, and CUDA mixed precision. CPU runs
+use float32. Each physical batch is one optimizer update and one mining pool.
+The function runs one seed (`runtime.seed`); `training.seeds` remains the planned
+multi-run grid. The external loader is responsible for sampling and transforms;
+P/K config values are not a sampler implementation.
+
+Every epoch writes `latest.pt`, `history.json`, and `resolved-config.yaml`.
+Checkpoints contain model, optimizer, scheduler, scaler, epoch/history, RNG state,
+and loader generator/sampler state when available. Saving replaces a temporary
+file atomically. Resume is at epoch boundaries, with the same batches, data,
+transforms and loader settings. Exact resume is tested with a shuffled loader
+using its own generator and `num_workers=0` on CPU; worker/prefetch state and
+mid-epoch resume are outside this implementation. Loading a checkpoint rebuilds
+the architecture offline, then loads all trained weights strictly.
+
+Optionally pass `validate(model)` to `train`. It must use validation embeddings
+and return `{"fnmr": ..., "rank1": ...}`, with macro FNMR at the validation-only
+calibrated FMR and macro closed-set rank-1. The loop saves `best.pt` for lowest
+FNMR, breaking ties with higher rank-1. Without that callback, it saves latest
+only, without claiming a best model. Protocol generation, calibration and metrics
+are not implemented by the callback interface.
+
+For a synthetic one-step check, or an already-prepared tensor-batch bundle:
+
+```bash
+uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
+  --output checkpoints/smoke --dry-run
+
+# batches.pt is torch.save([(images, labels), ...], path), prepared externally.
+# Set model.num_classes in the config or a YAML override first.
+uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
+  --output checkpoints/my-run --batches /private/path/batches.pt
+```
+
+Use a fresh output directory for each run; rerunning an existing run requires
+`--resume`. The dry run uses synthetic tensors, scratch weights, and a temporary
+two-class head for one epoch. It measures execution, not real recognition.
+The small tensor-bundle CLI loads batches in memory; use the Python loader API
+for real training. No dataset scanning or preprocessing happens in either path.
+
+```python
+from src.checkpoints import load_model
+from src.inference import encode, enroll, match
+
+model, checkpoint = load_model("checkpoints/my-run/latest.pt", device="cpu")
+z = encode(model, preprocessed_images)
+# Identity strings are stable finger IDs; enrollment never uses training logits.
+enroll("checkpoints/my-run/latest.pt", gallery_batches, "runs/gallery.pt")
+results = match("checkpoints/my-run/latest.pt", probe_images, "runs/gallery.pt",
+                threshold=validation_threshold)
+```
+
+`gallery_batches` yields `(images, [stable_identity_string, ...])`. The gallery
+stores normalized embeddings and the checkpoint hash. Matching rejects a gallery
+from another checkpoint, uses cosine similarity, and breaks score ties by sorted
+identity. `threshold=None` is closed-set nearest-neighbor matching; a supplied
+validation-calibrated threshold enables rejection (`identity: null`). Equality is
+accepted. Full calibration artifacts and database-specific operating points are
+still separate work. Use the same externally prepared normalization, size, and
+channel handling for training, enrollment, and probes.
+
+The same operations are available for externally saved tensors:
+
+```bash
+# --input contains a saved list of (images, identity_strings) batches.
+uv run python scripts/infer.py enroll --checkpoint checkpoints/my-run/latest.pt \
+  --input /private/path/gallery-batches.pt --gallery runs/gallery.pt
+
+# --input contains a saved [B,3,H,W] probe tensor; omitting threshold is closed-set.
+uv run python scripts/infer.py match --checkpoint checkpoints/my-run/latest.pt \
+  --input /private/path/probes.pt --gallery runs/gallery.pt
+```
+
+Occlusion, grayscale enhancement, resizing, and other input changes belong in an
+external preparation step or loader transform. The training and matching code
+receives the resulting tensors. This completes the requested model lifecycle;
+full evaluation/reporting, experiment orchestration, explanation/latency studies,
+and subdivision from the broader plan remain future work.

@@ -1,4 +1,4 @@
-# Shared pilot defaults from plan.md. Only model inspection runs at this stage.
+# Shared pilot defaults from plan.md for inspection and training.
 model:
   kwargs: {}
   initialization: imagenet

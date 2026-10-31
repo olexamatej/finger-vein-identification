@@ -1,0 +1,107 @@
+"""Offline loss, resume, and enrollment/matching integration tests."""
+import copy
+import math
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+from src.checkpoints import load_model
+from src.config import PROJECT_ROOT, load_config
+from src.inference import encode, enroll, match
+from src.losses import batch_hard_triplet
+from src.training import train
+
+
+def config():
+    return load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
+        "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8,
+                  "kwargs": {"depth": 1, "drop_rate": 0.1}},
+        "training": {"max_epochs": 3, "warmup_epochs": 1, "mixed_precision": False},
+    })
+
+
+def loader():
+    generator = torch.Generator().manual_seed(77)
+    images = torch.randn(8, 3, 224, 224, generator=generator)
+    labels = torch.tensor([0, 0, 1, 1, 0, 0, 1, 1])
+    return DataLoader(TensorDataset(images, labels), batch_size=4, shuffle=True,
+                      generator=torch.Generator().manual_seed(19))
+
+
+class TrainingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+
+    def test_triplet_hardest_pairs_and_invalid_anchors(self):
+        z = torch.tensor([[1., 0.], [-1., 0.], [0., 1.]], requires_grad=True)
+        loss = batch_hard_triplet(z, torch.tensor([0, 0, 1]), margin=0.2)
+        self.assertAlmostEqual(loss.item(), 2 - math.sqrt(2) + 0.2, places=6)
+        loss.backward()
+        self.assertTrue(torch.isfinite(z.grad).all())
+        for labels in (torch.tensor([0, 1, 2]), torch.tensor([0, 0, 0])):
+            z = torch.randn(3, 2, requires_grad=True)
+            zero = batch_hard_triplet(z, labels)
+            self.assertEqual(zero.item(), 0)
+            zero.backward()
+            self.assertTrue(torch.isfinite(z.grad).all())
+        z = torch.randn(1, 2, requires_grad=True)
+        self.assertEqual(batch_hard_triplet(z, torch.tensor([0])).item(), 0)
+
+    def test_resume_reproduces_uninterrupted_training_and_loads_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cfg = config()
+            full, history = train(cfg, loader(), tmp / "full")
+            train(cfg, loader(), tmp / "resumed", stop_after=1)
+            with patch("src.models.hf_hub_download", side_effect=AssertionError("Must load offline")):
+                resumed, resumed_history = train(cfg, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt")
+                restored, _ = load_model(tmp / "resumed/latest.pt")
+            for key, value in full.state_dict().items():
+                torch.testing.assert_close(value, resumed.state_dict()[key], rtol=0, atol=0)
+                torch.testing.assert_close(value, restored.state_dict()[key], rtol=0, atol=0)
+            self.assertEqual([row["loss"] for row in history], [row["loss"] for row in resumed_history])
+            self.assertEqual(sum(row["updates"] for row in history), 6)
+            self.assertFalse((tmp / "full/best.pt").exists())
+            with self.assertRaises(FileExistsError):
+                train(cfg, loader(), tmp / "full")
+            changed = copy.deepcopy(cfg)
+            changed["training"]["triplet_margin"] = 0.9
+            with self.assertRaisesRegex(ValueError, "settings"):
+                train(changed, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt")
+
+    def test_validation_selects_best_and_matching_uses_embeddings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            metrics = iter([{"fnmr": 0.1, "rank1": 0.5}, {"fnmr": 0.1, "rank1": 0.8},
+                            {"fnmr": 0.2, "rank1": 0.9}])
+            model, _ = train(config(), loader(), tmp, validate=lambda model: next(metrics))
+            _, saved = load_model(tmp / "best.pt")
+            self.assertEqual(saved["epoch"], 1)
+            images = loader().dataset.tensors[0][:2]
+            self.assertEqual(encode(model, images).shape, (2, 8))
+            gallery_path = tmp / "gallery.pt"
+            enroll(tmp / "best.pt", [(images, ["finger-b", "finger-a"])], gallery_path)
+            results = match(tmp / "best.pt", images, gallery_path)
+            self.assertEqual([r["identity"] for r in results], ["finger-b", "finger-a"])
+            with self.assertRaisesRegex(ValueError, "different"):
+                match(tmp / "latest.pt", images, gallery_path)
+            # Hand-computable cosine ties and threshold equality; identities sorted a,b.
+            gallery = torch.load(gallery_path, weights_only=True)
+            gallery["embeddings"] = torch.eye(8)[:2]
+            torch.save(gallery, gallery_path)
+            probes = torch.tensor([[0.6, 0., 0.8, 0., 0., 0., 0., 0.],
+                                   [0., 0., 1., 0., 0., 0., 0., 0.]])
+            with patch("src.inference.encode", return_value=probes):
+                results = match(tmp / "best.pt", images, gallery_path, threshold=0.6)
+            self.assertEqual(results[0]["identity"], "finger-a")
+            self.assertIsNone(results[1]["identity"])
+            self.assertEqual(results[1]["nearest_identity"], "finger-a")
+
+
+if __name__ == "__main__":
+    unittest.main()
