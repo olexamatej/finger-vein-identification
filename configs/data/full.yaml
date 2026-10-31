@@ -1,0 +1,4 @@
+# Select all eligible sources and all training people. Reuses the saved splits.
+data:
+  sources: [finger_vein_database, mmcbnu, fv_usm, thu]
+  subset_fraction: 1.0

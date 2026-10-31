@@ -1,0 +1,6 @@
+# Apply to deit_tiny.yaml. At 224 this produces 28x28=784 patches (+CLS).
+# Scratch only here. Pretrained patch-kernel transfer needs a separate ablation.
+model:
+  initialization: scratch
+  kwargs:
+    patch_size: 8

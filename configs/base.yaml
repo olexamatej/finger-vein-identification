@@ -1,0 +1,69 @@
+# Shared pilot defaults from plan.md. Only model inspection runs at this stage.
+model:
+  kwargs: {}
+  initialization: imagenet
+  input_size: 224
+  embedding_dim: 256
+  num_classes: null  # Set only when the training identity count is known.
+  checkpoint_revision: null  # ImageNet runs resolve and record the Hub commit.
+runtime:
+  device: cpu
+  seed: 42
+  batch_size: 2
+  num_threads: 2
+  output_dir: runs/model-inspection
+data:
+  root: datasets/prepared
+  manifest: datasets/prepared/manifest.csv
+  # Read the saved assignment; never regenerate splits when loading a model.
+  split_policy: existing_manifest
+  splits: {train: train, validation: val, test: test}
+  person_column: group
+  identity_column: identity
+  sources: [finger_vein_database, mmcbnu, fv_usm, thu]
+  subset_fraction: 1.0  # Active fraction of training people for one run.
+  subset_fractions: [0.25, 0.5, 1.0]  # Planned experiment grid.
+  subset_unit: person
+  stratify_by: database
+  nested_subsets: true
+  split_seed: 42
+  subset_seed: 42
+  protocol_seed: 42
+  thu_view: FV2
+  mmcbnu_view: ROIs
+  fv_usm_view: extractedvein
+  exclude_nupt: true
+training:
+  seeds: [42, 67, 69]
+  loss: cross_entropy_batch_hard_triplet
+  optimizer: adamw
+  max_epochs: 200
+  warmup_epochs: 5
+  head_warmup_epochs: 0
+  weight_decay: 0.05
+  scratch_lr: 0.0003
+  backbone_lr: 0.00003
+  head_lr: 0.0003
+  gradient_clip_norm: 1.0
+  identities_per_batch: 16
+  acquisitions_per_identity: 4
+  triplet_margin: 0.2
+  triplet_weight: 1.0
+  mixed_precision: true
+protocol:
+  target_fmr: 0.01
+  enrolled_person_fraction: 0.6666666667
+# Evaluation configuration only; inspect_models does not run evaluation/masking.
+occlusion:
+  enabled: false
+  seed: 42
+  split: test
+  target: probes  # Gallery remains clean.
+  area: valid_content  # Excludes letterbox padding.
+  fill_value: 0.0  # In normalized pixel space.
+  scattered_grid: [16, 16]  # Common input-space grid, independent of tokenizer.
+  types: [block, scattered]
+  fractions: [0.1, 0.25, 0.4, 0.6]
+  placements: 5
+selector:
+  mode: none

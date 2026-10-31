@@ -1,0 +1,16 @@
+extends: ../base.yaml
+model:
+  name: deit_tiny
+  timm_name: deit_tiny_patch16_224.fb_in1k
+  feature_dim: 192  # Keep equal to kwargs.embed_dim.
+  kwargs:
+    dynamic_img_size: true
+    patch_size: 16  # 224 -> 14x14=196 patches; 288 -> 18x18=324.
+    embed_dim: 192
+    depth: 12
+    num_heads: 3
+    mlp_ratio: 4.0
+    qkv_bias: true
+    drop_rate: 0.0
+    attn_drop_rate: 0.0
+    drop_path_rate: 0.0
