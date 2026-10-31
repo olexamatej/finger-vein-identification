@@ -67,3 +67,12 @@ occlusion:
   placements: 5
 selector:
   mode: none
+
+# Enable with --override configs/tracking/wandb.yaml.
+tracking:
+  enabled: false
+  project: attention-is-all-you-face
+  entity: null
+  name: null
+  tags: []
+  mode: null  # Uses WANDB_MODE when set; otherwise the SDK defaults to online.
