@@ -1,0 +1,400 @@
+# Implementation plan
+
+Implement in this order. Preserve the existing dataset-preparation pipeline and
+prepared splits. Keep run artifacts and biometric data in ignored directories.
+
+## 1. Scope and repository structure
+
+- Use Python 3.12, PyTorch, torchvision, timm, and the existing uv environment.
+  Update `pyproject.toml`, `uv.lock`, and the requirements export together if
+  dependency changes are needed. CPU must support tests and smoke runs; make
+  the device configurable for GPU training.
+- Train finger-identity embeddings with cross-entropy + batch-hard triplet loss.
+  Do not implement ArcFace, pretrained face encoders, or facial alignment.
+- Core backbones: DeiT-Tiny, SHViT-S1, ConvNeXt-Femto. Implement SubViT-inspired
+  subdivision as a later DeiT ablation, not a fourth independent architecture.
+- Defer MAE, synthetic pretraining, additional backbone families, and broader
+  subdivision grids. Keep the optional patch-size ablation separately enabled.
+- Keep `possible-plan.md` ignored. Keep this implementation plan trackable.
+
+Create modules with these responsibilities; keep CLI scripts thin:
+
+| Files | Responsibilities |
+| --- | --- |
+| `src/config.py`, `src/experiments.py` | Validated configs, seeds, experiment expansion, run IDs, provenance, resume state. |
+| `src/data.py`, `src/protocols.py` | Manifest dataset, transforms, samplers, nested subsets, saved gallery/probe/pair definitions. |
+| `src/models.py`, `src/losses.py` | Backbone adapters, embedding/classifier heads, parameter counting, shared loss and miner. |
+| `src/training.py` | Optimization, validation selection, checkpoint save/resume, logs. |
+| `src/evaluation.py`, `src/occlusion.py` | Embedding caches, calibration, verification/identification metrics, uncertainty, deterministic masks. |
+| `src/explain.py`, `src/benchmark.py` | Attention and score attribution, masking validation, extraction timing and memory. |
+| `src/subdivision.py` | Random/attention-guided subtokens and optional learned router. |
+| `src/reporting.py` | Tables, plots, aggregation from recorded results. |
+| `configs/base.yaml`, `configs/experiments/*.yaml` | Shared defaults and explicit experiment overrides. |
+| `scripts/*.py`, `tests/*.py` | CLI entry points and protocol/model integration tests. |
+
+## 2. Shared configuration
+
+Implement typed validation for paths, source filters, initialization, input
+size, embedding dimension, seed, loss, optimizer, protocol, and selector options.
+Persist the fully resolved configuration for every run.
+
+Initial defaults:
+
+```yaml
+data:
+  root: datasets/prepared
+  manifest: datasets/prepared/manifest.csv
+  subset_fractions: [0.25, 0.5, 1.0]
+  split_seed: 42
+  subset_seed: 42
+  protocol_seed: 42
+  thu_view: FV2
+model:
+  embedding_dim: 256
+  input_size: 224
+  initialization: imagenet
+training:
+  seeds: [42, 43, 44]
+  optimizer: adamw
+  max_epochs: 200
+  warmup_epochs: 5
+  head_warmup_epochs: 0
+  weight_decay: 0.05
+  scratch_lr: 0.0003
+  backbone_lr: 0.00003
+  head_lr: 0.0003
+  gradient_clip_norm: 1.0
+  identities_per_batch: 16
+  acquisitions_per_identity: 4
+  triplet_margin: 0.2
+  triplet_weight: 1.0
+  mixed_precision: true
+protocol:
+  target_fmr: 0.01
+  enrolled_person_fraction: 0.6666666667
+occlusion:
+  types: [block, scattered]
+  fractions: [0.1, 0.25, 0.4, 0.6]
+  placements: 5
+```
+
+Treat optimization defaults as pilot settings. Expose equal-size validation
+search spaces per architecture/initialization. Record physical batch size,
+gradient accumulation, updates, image exposures, elapsed time, and precision.
+
+## 3. Manifest dataset, transforms, and training sampler
+
+- Read `datasets/prepared/manifest.csv`; its existing columns are:
+  `archive, member, database, subject, finger, view, session, identity, group,
+  split, path, sha256, pixel_sha256, width, height, mode`.
+- Resolve `path` relative to the prepared root. Fail with an actionable error
+  if required metadata or files are missing; do not silently prepare or resplit
+  data. Check the summary but derive filtered counts from the manifest.
+- Keep the existing train/val/test assignment. Assert `group`, `identity`, and
+  `pixel_sha256` are disjoint between splits. Use `group` for person grouping
+  and `identity` for finger classes; preserve the prepared database namespaces.
+- Use the same source/view filter for every model: existing eligible vein
+  sources, MMCBNU `ROIs`, FV-USM `extractedvein`, THU `FV2` only. Keep NUPT
+  excluded while person mapping is unavailable. Do not mix alternate views
+  as independent acquisitions.
+- Generate deterministic nested 25/50/100% subsets of training people,
+  stratified by database. Retain every eligible finger/acquisition of selected
+  people. Share these subsets across all model seeds and configurations.
+- Build contiguous training labels from the selected training identities.
+  Persist that mapping privately. Never use split-local ImageFolder integers
+  to match validation/test identities to training classes.
+- Resize while preserving aspect ratio, then symmetrically pad to 224 or 288.
+  Return a valid-image content mask and geometry for mapping explanations back
+  to the original image. The content mask excludes padding; do not claim it
+  is an anatomical vein segmentation.
+- Repeat grayscale into three channels. Use the verified checkpoint
+  normalization for both scratch and transfer; record it in config/checkpoint.
+- Apply mild training-only rotation, translation, brightness, and contrast
+  augmentation, initially within 5 degrees / 5% translation. Keep augmentations
+  configurable. Validation/test transforms must be deterministic. Disable
+  flips, random crops, MixUp, CutMix, erasing, and CLAHE in the core defaults.
+- Implement a person-safe P x K finger-identity sampler. Draw each physical
+  batch from one database and rotate databases using a fixed recorded policy.
+  Target 16 identities x 4 distinct acquisitions. Adapt P/K to available data
+  while retaining at least two identities and two acquisitions per identity.
+  Do not manufacture a distinct acquisition by duplicating one source image.
+- Save filtered counts, exclusions, subset IDs, and sampler settings under
+  `runs/`; do not put private identity lists into tracked configs.
+
+## 4. Frozen evaluation protocols
+
+Generate and persist protocols independently inside validation and test, using
+stable sample keys and protocol IDs. Share them across models and seeds.
+
+- Closed set: one gallery acquisition per eligible finger identity; probes
+  contain different acquisitions of those identities. Require at least two
+  eligible acquisitions and record exclusions.
+- FV-USM: select gallery from session 1 and probes from session 2. Sources
+  without verified session metadata use fixed seeded acquisition selection.
+- Open set: enroll approximately two thirds of people per database; keep the
+  remaining people unknown. Put all fingers of a person on the same side.
+  Only enrolled fingers enter the gallery; probes include known and unknown
+  fingers. Require nonempty known/unknown groups.
+- Verification: genuine probe/gallery pairs and wrong-finger pairs within the
+  same database. Include different fingers of the same person as impostors.
+  Define pair selection once, independently of model scores; chunk computation
+  if necessary. Do not inflate performance with cross-database impostors.
+- Assert no acquisition or identical decoded image is both gallery and probe.
+  Validate that unknown identities are absent from the open-set gallery.
+- Keep source-specific metrics and a macro average. Save gallery sizes, known/
+  unknown counts, acquisition/session policy, and pair counts.
+- Support separate validation selection/calibration people when configured.
+  If the same validation pool is reused, record that explicitly.
+- Training and calibration may read validation protocols, never test metrics.
+  Access test performance only through an explicit final-evaluation phase.
+
+## 5. Backbone adapters and parameter gate
+
+Use these exact timm identifiers:
+
+| Internal name | Checkpoint |
+| --- | --- |
+| `deit_tiny` | `deit_tiny_patch16_224.fb_in1k` |
+| `shvit_s1` | `shvit_s1.in1k` |
+| `convnext_femto` | `convnext_femto.d1_in1k` |
+
+- `scratch`: instantiate without pretrained weights and initialize all heads.
+  `imagenet`: load the named public weights, replace the original classifier,
+  initialize the new projection/classifier, and fine-tune the full backbone.
+  Do not reuse a full-data vein model for a smaller training subset.
+- Use native pooled features: DeiT CLS; native pooled SHViT/ConvNeXt features.
+  Verify feature widths/shapes, initially expected as 192/320/384. Do not flatten
+  all spatial tokens into an enlarged extra head.
+- Define `u = Linear(LayerNorm(backbone_features), d)`,
+  `z = normalize(u, p=2, dim=-1)`, and training logits from `Linear(u)` into
+  training finger classes. Expose `encode(images) -> z`; training returns
+  `u`, `z`, and `logits`. Discard the identity classifier at deployment.
+- Support 224 and 288 without changing depth/width. Interpolate DeiT positional
+  embeddings through the library-supported path. Record all missing/unexpected
+  keys and fail on unintended backbone omissions.
+- Before training, measure deployed parameters including normalization and
+  projection, excluding the identity classifier. Report training-only counts
+  separately. Count routers only when deployed.
+- Compute `abs(P_transformer - P_CNN) / P_CNN` for each core transformer.
+  Target <=10%; use 20% as the declared ceiling for calling a stock comparison
+  matched. Store counts and mismatch values; do not assume stock totals pass.
+- If the stock CNN fails the ceiling, retain it as the near-size pretrained
+  reference and implement a narrowly width-adjusted scratch-only CNN control.
+  Fix its widths from measured counts before training; run the three subset
+  sizes. Do not add unused parameters or imply custom-width pretrained weights.
+- Record the CNN implementation provenance as a timm Femto variant of ConvNeXt,
+  with its timm-trained checkpoint. Measure compute consistently rather than
+  mixing paper-reported FLOP/MAC conventions.
+
+## 6. Loss, training, and checkpoint selection
+
+```text
+loss = cross_entropy(logits, training_identity)
+     + triplet_weight * batch_hard_triplet(z, training_identity)
+```
+
+- Use Euclidean distance on normalized embeddings. For each valid anchor,
+  choose the farthest same-finger positive and nearest different-finger
+  negative; exclude the anchor itself. Start with margin 0.2 and weight 1.
+  Skip invalid anchors; return a differentiable zero triplet term if none are
+  valid. Never emit NaN for singleton/invalid batches.
+- Mine within the physical batch. Gradient accumulation must not be reported
+  as a larger mining pool or larger BatchNorm batch.
+- Use AdamW, separate transfer backbone/head learning rates, warmup + cosine
+  decay, gradient clipping, and device-appropriate mixed precision. Support
+  optional frozen-head warmup before unfreezing; count it in the epoch budget.
+- Validate using embedding enrollment/matching, not training-class logits.
+  Select checkpoints by macro validation FNMR at calibrated 1% validation FMR;
+  break ties with higher macro closed-set rank-1. Keep the rule fixed.
+- Persist best/latest weights, optimizer/scheduler/scaler state, RNG states,
+  sampler/epoch state, class mapping, resolved config, and selection metrics.
+  Resume must reproduce the next batch/update for the recorded settings.
+- Log selected epoch, convergence history, training time, updates, and exposures.
+  Keep validation tuning budgets comparable across architectures/initializations.
+- Implement an explicit dry run and a training-only tiny-batch overfit check
+  before long experiment runs.
+
+## 7. Experiment manifest
+
+Generate deduplicated configurations and stable run IDs. Separate protocol,
+subset, mask, and model-training seeds.
+
+| Group | Configurations before seed replication |
+| --- | --- |
+| Core: 3 backbones x scratch/imagenet x 25/50/100%, 224 input, d=256 | 18 |
+| Resolution: each backbone at 288, imagenet, 100%, d=256; reuse 224 controls | +3 |
+| Embedding size: validation-selected full-data 224 transformer condition at d=128/512; reuse d=256 | +2 |
+| Required total | 23 configurations / 69 runs at 3 seeds |
+| 2026 extension: random/guided subdivision, 224, imagenet, 100%, d=256 | +2 backbone configurations / 6 runs |
+| Optional router: train on each frozen guided backbone | +3 router jobs |
+| Optional patch-8: DeiT at 224, scratch/imagenet, 100%, d=256 | +2 configurations / 6 runs |
+| Conditional matched CNN: scratch-only at 25/50/100%, 224, d=256 | +3 configurations / 9 runs if required |
+
+- Freeze the architecture/initialization selected for the dimension study using
+  aggregated validation results before training the dimension variants.
+- Keep optional groups disabled in the default core manifest; expose flags to
+  include them. Do not automatically enable MAE or synthetic pretraining.
+- For optional patch-8 transfer, explicitly resample patch-16 projection
+  kernels and positional embeddings, verify loaded tensors, and record the
+  adaptation. Train variants separately; do not substitute a test-time resize.
+- Freeze the retained experiment/protocol manifest before final test evaluation.
+  Resume completed runs rather than silently rerunning or overwriting them.
+
+## 8. Calibration, scoring, and metrics
+
+- Cache embeddings with checkpoint/config, manifest/filter, preprocessing,
+  protocol, split, and selector hashes. Reject incompatible caches.
+- Match L2-normalized embeddings with cosine similarity. Use stable identities
+  for matches and deterministic tie-breaking.
+- Calibrate a threshold per extractor and database on validation impostor
+  scores for target FMR=0.01. Accept iff `score >= threshold`. Implement ties
+  conservatively so achieved validation FMR <= target; handle zero allowable
+  false accepts using a boundary above the largest impostor score.
+- Serialize thresholds, score convention, target/achieved FMR, comparison counts,
+  calibration checkpoint/protocol hashes, and split. Calibration must reject
+  test input. Apply the serialized threshold unchanged to clean/occluded test.
+- Report verification FMR, FNMR, ROC/DET, descriptive EER, raw counts, and the
+  frozen operating point. Never replace its threshold with test EER's threshold.
+- Closed set: report CMC, rank-1, and rank-5 when gallery size permits.
+- Open set: nearest enrolled identity above threshold, otherwise `unknown`.
+  Report correctly identified-and-accepted known-probe rate (DIR/TPIR), unknown
+  rejection, and FPIR (unknown probes accepted as any gallery identity).
+- Keep pairwise FMR and search FPIR distinct. An optional FPIR-calibrated
+  threshold requires a separately named validation-only calibration based on
+  maximum-gallery scores; it must not replace the required FMR operating point.
+- Report each database and macro aggregates, training-seed mean/std, and
+  person-grouped bootstrap intervals. Do not treat correlated pairs as
+  independent observations. Record sample counts and empirical FMR resolution.
+
+## 9. Occlusion
+
+- Evaluate clean probes plus block/scattered masks at 10/25/40/60% of valid
+  content area. Keep the gallery clean and exclude letterbox padding from area.
+- Generate five deterministic placements per probe/severity. Persist normalized
+  coordinates/seeds; reuse them across models and resolutions. Record actual
+  masked fractions after rasterization/rounding.
+- Block masks use a contiguous rectangle. Scattered masks use a common
+  normalized input-space grid independent of each model's tokenizer.
+- Fill masked normalized pixels with zero. Core training has no synthetic
+  occlusion. Actual transformer token removal is a separately labeled optional
+  experiment, not the common CNN comparison.
+- Evaluate rank-1, FMR/FNMR, open-set DIR/FPIR, and degradation from clean using
+  the same clean-validation threshold at every severity.
+
+## 10. Explanations and extraction benchmarks
+
+- DeiT: expose CLS-to-patch attention and rollout, excluding special tokens
+  from spatial grids. Disable fused attention only as required for capture.
+- SHViT: expose hierarchical attention grids and a documented spatial
+  aggregation; do not reuse a CLS-token implementation.
+- Add attribution to probe/gallery cosine similarity. Use similarity-conditioned
+  feature attribution for the CNN; label it as attribution, not raw attention.
+- Save native grids, original-image overlays, content masks, score targets,
+  and mapping geometry. Keep source images and explanations private.
+- Independently mask the top 20% of content area, bottom 20%, and repeated
+  random equal-area regions, using the original fixed map for selection.
+  Include at least two replacement styles. Measure genuine/impostor score
+  changes, FNMR, and rank-1 across people/sources.
+- For subdivision, save router/selection and backbone-attention maps separately.
+  Held-out identity decisions and masking controls must validate explanations;
+  reproducing router training targets is not independent validation.
+- Benchmark batch-1 extraction with warmup, accelerator synchronization, fixed
+  precision/device/threads/resolution. Report median/p95 latency, peak memory,
+  deployed parameters, consistent compute counts, and training cost.
+- Include every token-selection pass in extraction latency. Exclude optional
+  explanation rendering and gallery search; time preprocessing separately.
+
+## 11. 2026 extension: SubViT-inspired subdivision
+
+Implement after the required core. Use configuration prefix
+`deit_tiny_subdivision`. Reference construction/training details in
+https://arxiv.org/html/2607.09086v2, sections 3.2-3.3.
+
+- Start at full training data, 224 input, ImageNet initialization, d=256, and
+  the same three seeds as the core. Reuse plain DeiT as no-subdivision control.
+- Keep all base tokens. Select K=10% of eligible content patches, with fixed
+  rounding, padding exclusions, and subdivision factor f=2.
+- Enlarge each selected patch by f, split it into f x f subpatches of the
+  original projection input size, apply shared patch-projection weights, and
+  append tokens with position-aware embeddings. Preserve spatial metadata.
+- Train separate random- and attention-guided subdivision copies from the
+  same pretrained initialization, with matched additional token counts,
+  data, augmentations, losses, and backbone-update/tuning budgets.
+- Random mode: uniform eligible-patch selection during training; seeded
+  per-image selection and repeated draws during evaluation.
+- Guided mode: obtain base-grid attention, select regions, then embed the
+  augmented sequence. Define a deterministic inference aggregation, initially
+  mean CLS attention over last-layer heads, and record its policy. Training
+  may sample attention heads as in the referenced method.
+- Handle different selected-token counts by bucketing equal-length samples or
+  padding with an attention mask. Padded sequence tokens must not influence
+  attention or pooling. Preserve equal added-token counts for each paired
+  random/guided input.
+- Preserve the two-pass guided implementation as the working fallback.
+- Optional router: freeze the guided backbone/projection; derive supervision
+  from training-only feature degradation; adapt router width/grid to DeiT-Tiny.
+  Follow map/ranking/top-K distillation from the reference. Start with 30 epochs,
+  AdamW, lr=1e-4; expose coefficients and temperature.
+- Compare attention selection and router selection on the same frozen backbone.
+  Save separate calibration and inference metadata for each selector. Report
+  router training separately and include deployed router parameters.
+- If the router is unstable or impractical, retain two-pass guided inference
+  with accurate latency. Do not block core completion or claim one-pass speed.
+- Expansion to another K, training subset, or initialization is optional and
+  must be configured before final test evaluation.
+
+## 12. CLI and artifact contracts
+
+Create these entry points:
+
+| Script | Required behavior |
+| --- | --- |
+| `scripts/prepare_protocols.py --config PATH` | Validate/filter the prepared manifest; save subsets, protocols, and dataset audit. |
+| `scripts/inspect_models.py --config PATH` | Report shapes, checkpoint compatibility, deployed/training parameter counts, and mismatch gate. |
+| `scripts/train.py --config PATH [--resume PATH] [--dry-run]` | Train or validate a configuration; select using validation only. |
+| `scripts/evaluate.py --mode calibrate --split val ...` | Write immutable, extractor-specific calibration artifacts. Reject test calibration. |
+| `scripts/evaluate.py --mode evaluate --split val\|test ...` | Apply saved protocols/thresholds; emit metrics, scores, occlusion and explanation results. |
+| `scripts/enroll.py --checkpoint PATH --protocol PATH ...` | Build a gallery embedding cache with stable identity/person metadata and provenance. |
+| `scripts/infer.py --image PATH --checkpoint PATH --gallery PATH --calibration PATH --database NAME ...` | Return embedding, nearest identity/person and score or unknown, plus explanation artifact paths. |
+| `scripts/train_router.py --config PATH --teacher PATH` | Run the optional frozen-teacher router stage. |
+| `scripts/reproduce_results.py --manifest PATH --mode plan\|train\|evaluate\|plots` | Expand/resume explicit experiment phases or regenerate reports from existing records. |
+
+- Keep protocols, subset IDs, identity lists, metrics, scores, plots, embeddings,
+  and explanations under `runs/` or `outputs/`; checkpoints under `checkpoints/`.
+- Store code revision, dependency-lock hash, manifest/filter/subset/protocol IDs,
+  exact checkpoint revision, resolved config, seeds, selected epoch, calibration,
+  device/precision, durations, and completion status with every run.
+- Reject gallery/calibration/model mismatches. Inference must not use the
+  training classifier for enrolling new fingers. Report finger identity and
+  associated person metadata without implying cross-finger vein equivalence.
+- Separate report regeneration from training. Generate architecture, data-size,
+  initialization, resolution, vector-size, and subdivision tables; ROC/DET,
+  CMC, occlusion, attribution-masking, and accuracy/latency figures. Distinguish
+  scratch matched controls from released pretrained references.
+- Update README with setup, GPU-build selection, data/protocol commands, smoke
+  runs, training/resume, enrollment/inference, final evaluation, and reports.
+
+## 13. Tests and completion checks
+
+- Test person/finger/pixel disjointness, nested subsets, stable labels, protocol
+  reproducibility, gallery/probe separation, unknown-person exclusion, and
+  cross-session selection with synthetic metadata fixtures.
+- Test hard-triplet positive/negative selection, anchor exclusion, invalid
+  anchors, finite gradients, and training-only classifier exclusion from counts.
+- Test threshold ties and empty/insufficient score handling, validation-only
+  calibration, frozen thresholds under occlusion, FMR versus FPIR, and correct
+  closed/open-set decisions using hand-computable score fixtures.
+- Test deterministic mask reuse, realized fractions, padding exclusion,
+  resolution mapping, and matched random/guided token budgets.
+- Smoke-test each random-initialized backbone at 224/288, unit-length embeddings,
+  head/backbone gradients, attention hooks, and similarity attribution. Keep
+  tests offline; test public-weight loading separately when weights are present.
+- Run a small synthetic end-to-end dataset through protocol generation,
+  training/resume, calibration, enrollment, inference, evaluation, and report
+  regeneration. Mark fixture metrics as synthetic; do not claim real accuracy.
+- Run existing preparation tests unchanged. When real data are available,
+  verify loading and a training-only overfit/pilot before the experiment matrix.
+- Completion: core CLIs work together; loss and preprocessing are shared;
+  parameter mismatches are recorded/handled; calibration never uses test;
+  all retained variants have frozen-protocol evaluation and reports; the 2026
+  random/guided extension works, with a documented router outcome or fallback.

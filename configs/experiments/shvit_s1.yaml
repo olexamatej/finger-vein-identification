@@ -1,0 +1,13 @@
+extends: ../base.yaml
+model:
+  name: shvit_s1
+  timm_name: shvit_s1.in1k
+  feature_dim: 320  # Final stage embed_dim.
+  kwargs:
+    # SHViT has hierarchical single-head attention, not a DeiT patch grid.
+    embed_dim: [128, 224, 320]
+    depth: [2, 4, 5]
+    partial_dim: [32, 48, 68]
+    qk_dim: [16, 16, 16]
+    types: [i, s, s]
+    drop_rate: 0.0

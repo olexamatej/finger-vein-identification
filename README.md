@@ -166,3 +166,126 @@ Existujúci výstup sa nikdy neprepisuje; pri novom pomere alebo seede zvoľte
 nový `--output`. Príprava potrebuje niekoľko GB dočasného miesta. Výsledný
 adresár sa sprístupní až po úspešnom spracovaní a kontrole, že sa osoby,
 identity ani identické obrázky neprekrývajú medzi sadami.
+
+## Initial model configuration and forward pipeline
+
+The pipeline is `load_config` -> `build_model` -> model forward. It stops at
+embeddings; training and evaluation are later stages in [plan.md](plan.md).
+
+`configs/base.yaml` holds shared defaults. Each YAML in `configs/experiments/`
+extends that base and defines its own model identifier, expected feature width,
+and timm arguments. For example:
+
+```yaml
+extends: ../base.yaml
+model:
+  name: deit_tiny
+  timm_name: deit_tiny_patch16_224.fb_in1k
+  feature_dim: 192
+  kwargs:
+    dynamic_img_size: true
+```
+
+`src/config.py` merges these sections into an ordinary dictionary. There is no
+Python model registry. Inheritance supports one shared base; its path is relative
+to the model YAML. Data/output paths resolve from the repository root. Settings
+for future training, protocols, and occlusion stay in YAML and are not executed.
+
+From the repository root in Linux/WSL:
+
+```bash
+# Fetch/cache ImageNet weights and run a synthetic input.
+uv run python scripts/inspect_models.py --config configs/experiments/deit_tiny.yaml
+
+# Offline scratch check, with the optional training classifier.
+uv run python scripts/inspect_models.py --config configs/experiments/shvit_s1.yaml \
+  --initialization scratch --input-size 288 --num-classes 10
+
+# Run one local image.
+uv run python scripts/inspect_models.py --config configs/experiments/convnext_femto.yaml \
+  --image /path/to/local/image.png --device cpu
+
+HF_HUB_OFFLINE=1 uv run python -m unittest discover -s tests -v
+```
+
+Replace `uv` with `.tools/bin/uv` if needed. `--embedding-dim` overrides the shared
+256-dimensional default. Device, seed, batch size, thread count, and output folder
+are configured under `runtime`. GPU execution requires a compatible PyTorch build.
+
+`build_model(config["model"])` loads just the requested backbone. It uses native
+pooled features, then LayerNorm and a linear projection. `model.encode(images)`
+returns L2-normalized embeddings; `model(images)` returns `{u, z, logits}`.
+The optional classifier uses `u`; `num_classes: null` omits it. Input tensors are
+normalized floats shaped `[B, 3, H, W]`.
+
+ImageNet loading records the immutable Hugging Face commit and validates the
+original checkpoint strictly before removing its classifier. Scratch loading is
+offline. DeiT's YAML enables timm's dynamic positional interpolation for 224/288.
+Local images are converted to grayscale and repeated over three channels, resized
+without changing aspect ratio, normalized with checkpoint settings, and padded
+with normalized zeros. Preparation returns a valid-content mask and geometry.
+
+Each inspection saves `resolved-config.yaml` and `report.json` under ignored
+`runs/model-inspection/`, including shapes, embedding norms, checkpoint revision,
+preprocessing, and deployed/training-only parameter counts. No extra reference
+model is loaded. Projection and classifier heads are randomly initialized; a
+successful forward pass does not establish recognition accuracy.
+
+## Choosing data, occlusion, and model settings
+
+Model YAML files now list architecture options under `model.kwargs`, passed
+directly to timm. Edit `patch_size`, `depth`, `num_heads`, `embed_dim`, `mlp_ratio`,
+and dropout for DeiT. SHViT instead exposes its native per-stage `depth`,
+`embed_dim`, `partial_dim`, `qk_dim`, and attention `types`. ConvNeXt exposes
+stage depths/widths, stem patch size, kernel size, and dropout. Update
+`model.feature_dim` when changing the final feature width. Architecture changes
+usually require `initialization: scratch`; incompatible pretrained weights fail
+strict loading. These customizations are exploratory, outside the stock core.
+
+DeiT patch count is derived, not an independent setting:
+`(input_size / patch_size)^2`, excluding CLS. At 224, patch size 16 gives 196
+patches; patch size 8 gives 784. At 288 with size 16 it gives 324. The inspection
+report includes the actual grid and count. SHViT's hierarchical tokenizer does
+not have a single configurable patch size or a multi-head count; its spatial
+sizes depend on resolution and stage downsampling. ConvNeXt's patch size is its
+CNN stem stride, not a DeiT token count.
+
+Use repeatable `--override` YAML files to combine choices without copying a
+whole model config. Nested settings merge; lists are replaced. Precedence is
+shared base, model YAML, overrides in command order, then explicit CLI flags.
+
+```bash
+uv run python scripts/inspect_models.py --config configs/experiments/deit_tiny.yaml \
+  --override configs/data/quarter.yaml \
+  --override configs/data/fv_usm.yaml \
+  --override configs/occlusion/block.yaml \
+  --override configs/ablations/deit_patch8.yaml
+```
+
+The example **runs a scratch patch-8 model smoke check** and records the requested
+data/evaluation settings. Inspection does not read the manifest, select subsets,
+or apply occlusion. `occlusion_applied: false` in its report makes that explicit.
+These dataset/occlusion presets configure later dataset/evaluation stages;
+`scripts/prepare_dataset.py` remains unchanged and does not consume them.
+
+| Preset | Selection |
+| --- | --- |
+| `configs/data/full.yaml` | All eligible sources and all training people |
+| `configs/data/half.yaml` | 50% of training people |
+| `configs/data/quarter.yaml` | 25% of training people |
+| `configs/data/fv_usm.yaml` | FV-USM only; combine with a subset preset |
+| `configs/occlusion/clean.yaml` | Occlusion disabled |
+| `configs/occlusion/block.yaml` | Block masks configured for evaluation |
+| `configs/occlusion/scattered.yaml` | Scattered masks configured for evaluation |
+| `configs/ablations/deit_patch8.yaml` | DeiT patch-8 with scratch initialization |
+
+`data` also defines manifest split labels, person/identity columns, source/view
+filters, subset seeds, and database-stratified nested person subsets. Existing
+prepared train/validation/test assignments are preserved (`existing_manifest`);
+subset fractions affect training people only. The original preparation pipeline
+uses 60/20/20 per database. Changing these configs does not repartition images.
+
+`occlusion` exposes enabled state, types, fractions, placement count, seed,
+scattered grid, target split, fill value, and masked-area definition. Defaults
+follow the plan: clean gallery, masked test probes, normalized zero fill,
+valid-content area, and five placements at 10/25/40/60%. Core training stays clean.

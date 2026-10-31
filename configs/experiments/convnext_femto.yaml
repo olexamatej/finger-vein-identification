@@ -1,0 +1,13 @@
+extends: ../base.yaml
+model:
+  name: convnext_femto
+  timm_name: convnext_femto.d1_in1k
+  feature_dim: 384
+  kwargs:
+    depths: [2, 2, 6, 2]
+    dims: [48, 96, 192, 384]
+    conv_mlp: true
+    patch_size: 4  # CNN stem stride, not a transformer token count.
+    kernel_sizes: 7
+    drop_rate: 0.0
+    drop_path_rate: 0.0

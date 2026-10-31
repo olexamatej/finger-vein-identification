@@ -1,0 +1,3 @@
+# Nested, database-stratified quarter of training people; val/test unchanged.
+data:
+  subset_fraction: 0.25
