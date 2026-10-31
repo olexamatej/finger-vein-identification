@@ -394,3 +394,43 @@ external preparation step or loader transform. The training and matching code
 receives the resulting tensors. This completes the requested model lifecycle;
 full evaluation/reporting, experiment orchestration, explanation/latency studies,
 and subdivision from the broader plan remain future work.
+
+## Weights & Biases and Hugging Face credentials
+
+Copy `.env.example` to `.env`, then fill in `HF_TOKEN` and `WANDB_API_KEY` as
+needed. Optionally set `WANDB_PROJECT` and `WANDB_ENTITY` for your W&B project/team.
+Tokens stay in the environment, never in YAML configs or checkpoints. The Hub
+uses `HF_TOKEN` for authenticated model downloads; public checkpoints also work
+without it. See the [Hub environment-variable documentation](https://huggingface.co/docs/huggingface_hub/en/package_reference/environment_variables).
+
+W&B logging is off by default. Enable it with the tracking override and let uv
+load `.env` **before Python imports the libraries**:
+
+```bash
+uv run --env-file .env python scripts/train.py \
+  --config configs/experiments/deit_tiny.yaml \
+  --override configs/tracking/wandb.yaml \
+  --output checkpoints/wandb-smoke --dry-run
+```
+
+Use `--override configs/tracking/offline.yaml` to test without uploading or
+providing an API key. `WANDB_MODE=disabled` also disables the SDK; when YAML mode
+is null, `WANDB_MODE` controls online/offline/disabled behavior. An explicit mode
+in a YAML override takes precedence. Exported environment variables also work
+with the Python API; `.env` is loaded by the `uv --env-file` command, not by the
+training functions themselves.
+
+Each epoch logs losses, both learning rates, update/exposure counts, time, and
+validation metrics when provided. The run also stores model/training settings,
+seed/device and parameter counts. Dataset paths, biometric images, identity
+lists and checkpoints are not uploaded by this integration. Code/Git capture and
+console capture are disabled. Project/entity environment variables override YAML
+for new runs; `tracking.name` and `tracking.tags` can label runs.
+
+`wandb-run.json` in the checkpoint directory records the run ID and URL. Resuming
+into the same directory uses that ID and project/entity for the same online run.
+Offline mode writes local run files; W&B does not append to an existing offline
+run when resuming. The context manager finishes a run on success or failure.
+
+W&B credentials and modes follow the SDK's
+[environment variables](https://github.com/wandb/wandb/blob/main/wandb/env.py).

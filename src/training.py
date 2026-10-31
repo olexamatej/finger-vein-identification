@@ -12,6 +12,7 @@ import yaml
 from src.checkpoints import load_model, restore_random_state, save_checkpoint
 from src.losses import embedding_loss
 from src.models import build_model
+from src.tracking import log_epoch, tracking_run
 
 
 def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None):
@@ -68,65 +69,69 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     amp = settings["mixed_precision"] and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
-    start, history, best = 0, [], None
-    if checkpoint:
-        optimizer.load_state_dict(checkpoint["optimizer"])
-        scheduler.load_state_dict(checkpoint["scheduler"])
-        scaler.load_state_dict(checkpoint["scaler"])
-        start, history, best = checkpoint["epoch"] + 1, checkpoint["history"], checkpoint["best"]
-        restore_random_state(checkpoint, loader)
-    (output / "resolved-config.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
-    end = min(epochs, start + stop_after) if stop_after is not None else epochs
-    for epoch in range(start, end):
-        began = perf_counter()
-        model.train()
-        frozen = epoch < settings["head_warmup_epochs"]
-        model.backbone.requires_grad_(not frozen)
-        if frozen:
-            model.backbone.eval()
-        sampler = getattr(loader, "sampler", None)
-        if hasattr(sampler, "set_epoch"):
-            sampler.set_epoch(epoch)
-        totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
-        samples, updates = 0, 0
-        for images, labels in loader:
-            images, labels = images.to(device), labels.to(device)
-            optimizer.zero_grad(set_to_none=True)
-            with torch.autocast(device_type=device.type, enabled=amp):
-                losses = embedding_loss(model(images), labels, settings)
-            if not torch.isfinite(losses["loss"]):
-                raise RuntimeError("Nonfinite training loss")
-            scaler.scale(losses["loss"]).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), settings["gradient_clip_norm"], error_if_nonfinite=True)
-            scaler.step(optimizer)
-            scaler.update()
-            samples += len(labels)
-            updates += 1
-            for key in totals:
-                totals[key] += float(losses[key].detach()) * len(labels)
-        if not samples:
-            raise ValueError("Training loader yielded no samples")
-        row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
-               "updates": updates, "image_exposures": samples,
-               "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32"}
-        improved = False
-        if validate is not None:
-            model.eval()
-            with torch.inference_mode():
-                metrics = validate(model)
-            if any(not math.isfinite(metrics[k]) or not 0 <= metrics[k] <= 1 for k in ("fnmr", "rank1")):
-                raise ValueError("Validation fnmr/rank1 must be finite fractions")
-            score = (-metrics["fnmr"], metrics["rank1"])
-            improved = best is None or score > best
+    with tracking_run(resolved, output, resume=bool(resume)) as run:
+        if run is not None:
+            run.summary.update({f"parameters/{key}": value for key, value in model.parameter_counts().items()})
+        start, history, best = 0, [], None
+        if checkpoint:
+            optimizer.load_state_dict(checkpoint["optimizer"])
+            scheduler.load_state_dict(checkpoint["scheduler"])
+            scaler.load_state_dict(checkpoint["scaler"])
+            start, history, best = checkpoint["epoch"] + 1, checkpoint["history"], checkpoint["best"]
+            restore_random_state(checkpoint, loader)
+        (output / "resolved-config.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
+        end = min(epochs, start + stop_after) if stop_after is not None else epochs
+        for epoch in range(start, end):
+            began = perf_counter()
+            model.train()
+            frozen = epoch < settings["head_warmup_epochs"]
+            model.backbone.requires_grad_(not frozen)
+            if frozen:
+                model.backbone.eval()
+            sampler = getattr(loader, "sampler", None)
+            if hasattr(sampler, "set_epoch"):
+                sampler.set_epoch(epoch)
+            totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
+            samples, updates = 0, 0
+            for images, labels in loader:
+                images, labels = images.to(device), labels.to(device)
+                optimizer.zero_grad(set_to_none=True)
+                with torch.autocast(device_type=device.type, enabled=amp):
+                    losses = embedding_loss(model(images), labels, settings)
+                if not torch.isfinite(losses["loss"]):
+                    raise RuntimeError("Nonfinite training loss")
+                scaler.scale(losses["loss"]).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), settings["gradient_clip_norm"], error_if_nonfinite=True)
+                scaler.step(optimizer)
+                scaler.update()
+                samples += len(labels)
+                updates += 1
+                for key in totals:
+                    totals[key] += float(losses[key].detach()) * len(labels)
+            if not samples:
+                raise ValueError("Training loader yielded no samples")
+            row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
+                   "updates": updates, "image_exposures": samples,
+                   "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32"}
+            improved = False
+            if validate is not None:
+                model.eval()
+                with torch.inference_mode():
+                    metrics = validate(model)
+                if any(not math.isfinite(metrics[k]) or not 0 <= metrics[k] <= 1 for k in ("fnmr", "rank1")):
+                    raise ValueError("Validation fnmr/rank1 must be finite fractions")
+                score = (-metrics["fnmr"], metrics["rank1"])
+                improved = best is None or score > best
+                if improved:
+                    best = score
+                row["validation"] = metrics
+            row["seconds"] = perf_counter() - began
+            history.append(row)
+            log_epoch(run, row)
+            scheduler.step()
+            save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
             if improved:
-                best = score
-            row["validation"] = metrics
-        row["seconds"] = perf_counter() - began
-        history.append(row)
-        scheduler.step()
-        save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
-        if improved:
-            save_checkpoint(output / "best.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
-        (output / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
-    return model.eval(), history
+                save_checkpoint(output / "best.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
+            (output / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
+        return model.eval(), history
