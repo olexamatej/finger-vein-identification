@@ -1,0 +1,75 @@
+"""Embedding extraction, gallery enrollment, and cosine matching."""
+import hashlib
+import math
+from pathlib import Path
+
+import torch
+
+from src.checkpoints import load_model
+
+
+def _checkpoint_hash(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@torch.inference_mode()
+def encode(model, images: torch.Tensor, batch_size: int = 64) -> torch.Tensor:
+    if batch_size < 1 or len(images) == 0:
+        raise ValueError("Provide nonempty images and a positive batch_size")
+    model.eval()
+    device = next(model.parameters()).device
+    embeddings = torch.cat([model.encode(batch.to(device)).cpu() for batch in images.split(batch_size)])
+    if not torch.isfinite(embeddings).all():
+        raise ValueError("Nonfinite embeddings")
+    return embeddings
+
+
+def enroll(checkpoint, batches, output, *, device="cpu") -> dict:
+    """Batches contain preprocessed images and stable finger-identity strings."""
+    model, _ = load_model(checkpoint, device)
+    embeddings, identities = [], []
+    for images, ids in batches:
+        if len(images) != len(ids) or any(not isinstance(i, str) or not i for i in ids):
+            raise ValueError("Each gallery image needs a stable, nonempty string identity")
+        embeddings.append(encode(model, images))
+        identities.extend(ids)
+    if not identities:
+        raise ValueError("Gallery is empty")
+    # Sorting defines tie-breaking independently of enrollment batch order.
+    order = sorted(range(len(identities)), key=lambda i: identities[i])
+    gallery = {"checkpoint_sha256": _checkpoint_hash(checkpoint),
+               "identities": [identities[i] for i in order],
+               "embeddings": torch.cat(embeddings)[order]}
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(gallery, output)
+    return gallery
+
+
+def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu") -> list[dict]:
+    """Nearest enrolled finger; optional externally calibrated acceptance threshold.
+
+    threshold=None performs closed-set matching. A numeric threshold enables
+    rejection (identity=None). Calibrate outside this function, on validation only.
+    """
+    if threshold is not None and not math.isfinite(threshold):
+        raise ValueError("Cosine threshold must be finite (values above 1 reject all probes)")
+    gallery = torch.load(gallery_path, map_location="cpu", weights_only=True)
+    if gallery["checkpoint_sha256"] != _checkpoint_hash(checkpoint):
+        raise ValueError("Gallery belongs to a different model checkpoint")
+    model, _ = load_model(checkpoint, device)
+    probes = encode(model, images)
+    enrolled = gallery["embeddings"]
+    if enrolled.ndim != 2 or enrolled.shape[0] != len(gallery["identities"]) or enrolled.shape[1] != probes.shape[1] or not len(enrolled):
+        raise ValueError("Invalid gallery shapes")
+    if not torch.isfinite(enrolled).all() or not torch.allclose(enrolled.norm(dim=-1), torch.ones(len(enrolled)), atol=1e-5):
+        raise ValueError("Gallery embeddings must be finite and normalized")
+    scores, indices = (probes @ enrolled.T).max(dim=1)
+    matches = []
+    for score, index in zip(scores.tolist(), indices.tolist()):
+        identity = gallery["identities"][index]
+        accepted = threshold is None or score >= threshold
+        matches.append({"identity": identity if accepted else None, "nearest_identity": identity,
+                        "score": score, "accepted": accepted})
+    return matches
