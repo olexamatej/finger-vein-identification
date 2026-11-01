@@ -136,7 +136,7 @@ class EvaluationTests(unittest.TestCase):
             artifact = calibrate(embed_protocol(model, val), fingerprint)
             write_result(tmp / "calibration.json", artifact)
             enrolled = val["databases"]["fixture"]["gallery"]
-            enroll(checkpoint, [(enrolled["images"], enrolled["identities"])], tmp / "gallery.pt", preprocessing_id="fixture-v1")
+            enroll(checkpoint, [(enrolled["images"], enrolled["identities"])], tmp / "gallery.pt", preprocessing_id="fixture-v1", database="fixture")
             matches = match(checkpoint, val["databases"]["fixture"]["probes"]["images"], tmp / "gallery.pt",
                             calibration_path=tmp / "calibration.json", database="fixture", preprocessing_id="fixture-v1")
             self.assertEqual(len(matches), 3)

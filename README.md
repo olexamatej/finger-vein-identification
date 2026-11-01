@@ -57,7 +57,10 @@ uv run python scripts/evaluate.py --mode evaluate --split val \
 # Repeat evaluation with val-closed.json for the separate closed-set result.
 ```
 
-Thresholds are fixed, per database, and bound to checkpoint/preprocessing.
+Thresholds are fixed, per database, and bound to checkpoint/preprocessing. A
+calibrated match rejects another database's gallery. For protocol enrollment use
+`infer.py enroll --checkpoint PATH --protocol val-open.json --database fv_usm
+--gallery runs/gallery.pt`; person/protocol metadata are saved with the gallery.
 Test scoring is deferred; the CLI requires explicit `--final-test` to allow it.
 
 Raw-image inference uses the saved grayscale/letterbox/normalization contract:
@@ -66,7 +69,7 @@ Raw-image inference uses the saved grayscale/letterbox/normalization contract:
 uv run python scripts/infer.py encode --checkpoint checkpoints/deit/best.pt \
   --image /private/finger.png --output outputs/embedding.pt
 uv run python scripts/infer.py enroll --checkpoint checkpoints/deit/best.pt \
-  --image /private/gallery.png --identity finger-id --gallery runs/gallery.pt
+  --image /private/gallery.png --identity finger-id --database fv_usm --gallery runs/gallery.pt
 uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
   --image /private/probe.png --gallery runs/gallery.pt
 ```
@@ -74,7 +77,11 @@ uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
 `encode` saves embeddings, content masks and geometry. Augmentation is training
 only: +/-5 degrees, +/-5% translation, +/-5% brightness; contrast remains off.
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
-Example: `--override configs/data/quarter.yaml`. Tensor-batch input remains
+Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20%
+gate are saved before training. The stock CNN remains a pretrained reference;
+`configs/controls/convnext_matched.yaml` is a separate scratch-only width control
+(5,767,420 deployed parameters at d=256). Use quarter/half/full data overrides
+for its eventual subset comparison. No experiment matrix is launched automatically. Tensor-batch input remains
 available via `--batches`; `--dry-run` uses synthetic inputs.
 
 W&B is optional: add `--override configs/tracking/wandb.yaml` and launch with

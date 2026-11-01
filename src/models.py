@@ -46,6 +46,8 @@ class IdentityEmbedding(nn.Module):
 
 def build_model(config: dict, *, preprocessing=None) -> IdentityEmbedding:
     pretrained = config["initialization"] == "imagenet"
+    if pretrained and config.get("scratch_only", False):
+        raise ValueError("This custom-width control is scratch-only; no pretrained weights exist")
     kwargs = dict(config["kwargs"])
     revision = None
     if pretrained:

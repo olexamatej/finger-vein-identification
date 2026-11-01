@@ -12,6 +12,7 @@ import yaml
 from src.checkpoints import loader_sampler, load_model, restore_random_state, save_checkpoint
 from src.losses import embedding_loss
 from src.models import build_model
+from src.benchmark import parameter_gate
 from src.preprocessing import resolve_preprocessing
 from src.tracking import log_epoch, tracking_run
 
@@ -61,6 +62,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
             raise ValueError("Resume training class mapping changed")
         if config.get("preprocessing") != expected.get("preprocessing", config.get("preprocessing")):
             raise ValueError("Resume preprocessing or training augmentation changed")
+        if config.get("parameter_gate") != expected.get("parameter_gate"):
+            raise ValueError("Resume parameter gate policy changed")
         if config.get("validation") != expected.get("validation"):
             raise ValueError("Resume must use the saved validation protocol")
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
@@ -68,6 +71,9 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     else:
         model = build_model(config["model"], preprocessing=config["preprocessing"]).to(device)
     resolved = {**config, "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
+    gate = parameter_gate(config, model)
+    (output / "parameter-gate.json").write_text(json.dumps(gate, indent=2) + "\n")
+    resolved["parameter_gate_result"] = gate
     heads = list(model.projection.parameters()) + list(model.classifier.parameters())
     transfer = config["model"]["initialization"] == "imagenet"
     optimizer = torch.optim.AdamW([
