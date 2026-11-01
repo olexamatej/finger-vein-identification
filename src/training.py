@@ -34,6 +34,9 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if settings["optimizer"] != "adamw" or settings["loss"] != "cross_entropy_batch_hard_triplet":
         raise ValueError("Supported training setup: adamw and cross_entropy_batch_hard_triplet")
     epochs, warmup = settings["max_epochs"], settings["warmup_epochs"]
+    interval = settings.get("validation_interval", 1)
+    if type(interval) is not int or interval < 1:
+        raise ValueError("validation_interval must be a positive integer")
     if epochs < 1 or not 0 <= warmup <= epochs or not 0 <= settings["head_warmup_epochs"] <= epochs:
         raise ValueError("Epoch counts must be positive; warmup must fit within max_epochs")
     if settings["triplet_margin"] < 0 or settings["triplet_weight"] < 0 or settings["gradient_clip_norm"] <= 0:
@@ -136,7 +139,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                    "updates": updates, "image_exposures": samples,
                    "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32"}
             improved = False
-            if validate is not None:
+            if validate is not None and ((epoch + 1) % interval == 0 or epoch + 1 == epochs):
                 model.eval()
                 with torch.inference_mode():
                     metrics = validate(model)

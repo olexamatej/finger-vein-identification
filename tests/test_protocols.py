@@ -51,6 +51,22 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "content changed"):
                 load_protocol(paths["val-closed"], config)
 
+    def test_duplicate_pixels_across_sessions_keep_a_valid_cross_session_pair(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            rows, config = fixture(Path(temporary))
+            rows = [r for r in rows if r["split"] == "val" and r["database"] == "fv_usm"]
+            identity = rows[0]["identity"]
+            # Session 2 duplicates one session-1 image; the OTHER session-1
+            # acquisition still provides a valid gallery/probe pair.
+            rows[2]["pixel_sha256"] = rows[0]["pixel_sha256"]
+            config["protocol"].update(gallery_sessions={"fv_usm":"1"}, probe_sessions={"fv_usm":"2"})
+            result = build_protocol(rows,"val","closed",config["protocol"],42)
+            data = result["databases"]["fv_usm"]
+            self.assertIn(identity,data["gallery"]["identities"])
+            self.assertFalse(set(data["gallery"]["pixel_sha256"]) & set(data["probes"]["pixel_sha256"]))
+            with self.assertRaisesRegex(ValueError,"protocol_seed"):
+                build_protocol(rows,"val","closed",config["protocol"],-1)
+
     def test_separate_validation_people_and_singleton_exclusion(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

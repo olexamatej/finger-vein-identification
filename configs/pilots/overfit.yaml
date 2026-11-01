@@ -1,0 +1,28 @@
+# Apply to a model config with --override. Deliberately tiny, not benchmark results.
+data:
+  subset_fraction: 0.25
+preprocessing:
+  augmentation:
+    enabled: false
+training:
+  max_epochs: 40
+  warmup_epochs: 0
+  head_warmup_epochs: 2
+  backbone_lr: 0.0001
+  head_lr: 0.003
+  scratch_lr: 0.001
+  identities_per_batch: 2
+  acquisitions_per_identity: 2
+  batches_per_epoch: 1
+  mixed_precision: false
+  validation_interval: 40
+protocol:
+  max_people_per_database: 2
+  max_probes_per_identity: 1
+  validation_calibration_fraction: null
+pilot:
+  database: fv_usm
+  pause_after_epochs: 10
+  max_cross_entropy: 0.05
+  min_training_accuracy: 1.0
+  output_dir: runs/pilots
