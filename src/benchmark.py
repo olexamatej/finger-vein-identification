@@ -29,9 +29,13 @@ def parameter_gate(config, model):
                 "within_ceiling": mismatch <= ceiling}
     transformers = {path: {"deployed": counts[path], "stock": comparison(counts[path], stock),
                            "control": comparison(counts[path], control)} for path in settings["transformers"]}
-    return {"enabled": True, "target": target, "ceiling": ceiling, "counts": counts,
+    return {"enabled": True, "target": target, "ceiling": ceiling,
+            "common_settings": {"input_size":config["model"]["input_size"], "embedding_dim":config["model"]["embedding_dim"]},
+            "canonical_architectures": {"counts": counts,
             "transformers": transformers,
             "requires_scratch_control": any(not row["stock"]["within_ceiling"] for row in transformers.values()),
-            "control_within_target": all(row["control"]["within_target"] for row in transformers.values()),
-            "current_model": {"deployed": model.parameter_counts()["deployed"],
+            "control_within_target": all(row["control"]["within_target"] for row in transformers.values())},
+            "current_model": {"model_config_including_overrides": config["model"],
+                              "deployed": model.parameter_counts()["deployed"],
+                              "control": comparison(model.parameter_counts()["deployed"], control),
                               "stock": comparison(model.parameter_counts()["deployed"], stock)}}

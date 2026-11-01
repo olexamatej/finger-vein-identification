@@ -24,9 +24,9 @@ class GateAndGalleryTests(unittest.TestCase):
         rng = torch.get_rng_state()
         report = parameter_gate(config, model)
         torch.testing.assert_close(rng, torch.get_rng_state(), rtol=0, atol=0)
-        self.assertTrue(report["requires_scratch_control"])
-        self.assertTrue(report["control_within_target"])
-        self.assertEqual(report["counts"]["configs/controls/convnext_matched.yaml"], 5767420)
+        self.assertTrue(report["canonical_architectures"]["requires_scratch_control"])
+        self.assertTrue(report["canonical_architectures"]["control_within_target"])
+        self.assertEqual(report["canonical_architectures"]["counts"]["configs/controls/convnext_matched.yaml"], 5767420)
         control = load_config(PROJECT_ROOT / "configs/controls/convnext_matched.yaml")
         backbone = build_model(control["model"])
         with torch.no_grad():
@@ -34,6 +34,16 @@ class GateAndGalleryTests(unittest.TestCase):
         torch.testing.assert_close(z.norm(dim=1), torch.ones(2))
         with self.assertRaisesRegex(ValueError, "scratch-only"):
             build_model({**control["model"], "initialization": "imagenet"})
+
+    def test_gate_separates_overridden_model_from_canonical_architecture(self):
+        config = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
+            "model": {"initialization": "scratch", "kwargs": {"depth": 1}}})
+        model = build_model(config["model"])
+        report = parameter_gate(config, model)
+        current = report["current_model"]
+        self.assertEqual(current["model_config_including_overrides"]["kwargs"]["depth"], 1)
+        self.assertEqual(current["deployed"], model.parameter_counts()["deployed"])
+        self.assertLess(current["deployed"], report["canonical_architectures"]["counts"]["configs/experiments/deit_tiny.yaml"])
 
     def test_wrong_database_calibration_is_rejected(self):
         config = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
