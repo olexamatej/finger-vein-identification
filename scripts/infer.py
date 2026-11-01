@@ -8,7 +8,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
-from src.inference import checkpoint_hash, encode_images, enroll, match
+from src.inference import checkpoint_hash, encode_images, enroll, enroll_protocol, match
 
 
 def main():
@@ -18,6 +18,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path, help="Already-preprocessed tensor bundle")
     source.add_argument("--image", action="append", type=Path, help="Raw image path; repeat for multiple images")
+    source.add_argument("--protocol", type=Path, help="Frozen enrollment protocol")
     parser.add_argument("--identity", action="append", help="Stable finger ID for each --image during enrollment")
     parser.add_argument("--gallery", type=Path)
     parser.add_argument("--output", type=Path, help="Embedding/mask/geometry output for encode")
@@ -40,13 +41,22 @@ def main():
         return
     if not args.gallery:
         parser.error("enroll/match requires --gallery")
+    if args.protocol:
+        if args.mode != "enroll" or not args.database:
+            parser.error("--protocol requires enroll and --database")
+        gallery = enroll_protocol(args.checkpoint, args.protocol, args.gallery, args.database, device=args.device)
+        print(json.dumps({"gallery": str(args.gallery), "database": gallery["database"],
+                          "acquisitions": len(gallery["identities"])}))
+        return
     inputs = torch.load(args.input, map_location="cpu", weights_only=True) if args.input else args.image
     if args.mode == "enroll":
+        if not args.database:
+            parser.error("Enrollment requires --database")
         if args.image:
             if not args.identity or len(args.identity) != len(args.image):
                 parser.error("Enrollment requires one --identity for each --image")
             inputs = [(args.image, args.identity)]
-        gallery = enroll(args.checkpoint, inputs, args.gallery, device=args.device, preprocessing_id=args.preprocessing_id)
+        gallery = enroll(args.checkpoint, inputs, args.gallery, device=args.device, preprocessing_id=args.preprocessing_id, database=args.database)
         print(json.dumps({"gallery": str(args.gallery), "acquisitions": len(gallery["identities"]),
                           "preprocessing_id": gallery["preprocessing_id"]}))
     else:

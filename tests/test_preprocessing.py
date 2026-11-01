@@ -124,7 +124,7 @@ class PreprocessingTests(unittest.TestCase):
             torch.testing.assert_close(encoded["embeddings"], model.encode(tensors), rtol=0, atol=0)
             checkpoint = root / "run/latest.pt"
             gallery = root / "gallery.pt"
-            enroll(checkpoint, [(paths[:2], ["a", "b"])], gallery)
+            enroll(checkpoint, [(paths[:2], ["a", "b"])], gallery, database="fixture")
             results = match(checkpoint, paths[:2], gallery)
             self.assertEqual([r["identity"] for r in results], ["a", "b"])
             self.assertEqual(results[0]["preprocessing_id"], encoded["preprocessing_id"])

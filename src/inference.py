@@ -33,9 +33,11 @@ def encode_images(model, images, batch_size=64) -> dict:
             "geometry": geometry, "preprocessing_id": preprocessing_fingerprint(model.preprocessing)}
 
 
-def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None) -> dict:
+def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None, database=None, protocol_id=None) -> dict:
     """Batches contain image tensors or raw paths/PIL images, plus stable finger IDs."""
     model, _ = load_model(checkpoint, device)
+    if not isinstance(database, str) or not database.strip():
+        raise ValueError("Enrollment requires an explicit database")
     embeddings, identities = [], []
     for images, ids in batches:
         if len(images) != len(ids) or any(not isinstance(i, str) or not i for i in ids):
@@ -51,9 +53,10 @@ def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None) 
         identities.extend(ids)
     if not identities:
         raise ValueError("Gallery is empty")
+    preprocessing_id = preprocessing_id or preprocessing_fingerprint(model.preprocessing)
     # Sorting defines tie-breaking independently of enrollment batch order.
     order = sorted(range(len(identities)), key=lambda i: identities[i])
-    gallery = {"checkpoint_sha256": checkpoint_hash(checkpoint), "preprocessing_id": preprocessing_id,
+    gallery = {"checkpoint_sha256": checkpoint_hash(checkpoint), "preprocessing_id": preprocessing_id, "database": database, "protocol_id": protocol_id,
                "identities": [identities[i] for i in order],
                "embeddings": torch.cat(embeddings)[order]}
     output = Path(output)
@@ -72,6 +75,8 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
     if threshold is not None and not math.isfinite(threshold):
         raise ValueError("Cosine threshold must be finite (values above 1 reject all probes)")
     gallery = torch.load(gallery_path, map_location="cpu", weights_only=True)
+    if not gallery.get("database"):
+        raise ValueError("Gallery has no bound database; enroll it again")
     if gallery["checkpoint_sha256"] != checkpoint_hash(checkpoint):
         raise ValueError("Gallery belongs to a different model checkpoint")
     model, _ = load_model(checkpoint, device)
@@ -83,9 +88,12 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
         preprocessing_id = prepared["preprocessing_id"]
     if preprocessing_id is not None and gallery.get("preprocessing_id") != preprocessing_id:
         raise ValueError("Gallery preprocessing does not match probe preprocessing")
+    if database is not None and database != gallery.get("database"):
+        raise ValueError("Gallery database does not match the requested database")
+    database = database or gallery.get("database")
     if calibration_path is not None:
         from src.evaluation import load_calibration
-        if threshold is not None or not database or not preprocessing_id:
+        if threshold is not None or not gallery.get("database") or not database or not preprocessing_id:
             raise ValueError("Calibrated matching requires database/preprocessing_id and no manual threshold")
         artifact = load_calibration(calibration_path, gallery["checkpoint_sha256"], preprocessing_id=preprocessing_id)
         if database not in artifact["databases"]:
@@ -111,3 +119,24 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
                           preprocessing_id=prepared["preprocessing_id"])
         matches.append(result)
     return matches
+
+
+def enroll_protocol(checkpoint, protocol_path, output, database, *, device="cpu"):
+    from src.data import ManifestDataset
+    from src.protocols import load_protocol
+    model, saved = load_model(checkpoint, device)
+    protocol = load_protocol(protocol_path, saved["config"])
+    if database not in protocol["databases"]:
+        raise ValueError("Database is absent from the enrollment protocol")
+    partition = protocol["databases"][database]["gallery"]
+    dataset = ManifestDataset(partition["rows"], protocol["data_root"], model.preprocessing)
+    def batches():
+        for start in range(0, len(dataset), 64):
+            indices = range(start, min(start+64, len(dataset)))
+            yield torch.stack([dataset.sample(i)["image"] for i in indices]), partition["identities"][start:start+64]
+    gallery = enroll(checkpoint, batches(), output, device=device, database=database,
+                     preprocessing_id=protocol["preprocessing_id"], protocol_id=protocol["protocol_id"])
+    person = dict(zip(partition["identities"], partition["people"]))
+    gallery["people"] = [person[identity] for identity in gallery["identities"]]
+    torch.save(gallery, output)
+    return gallery

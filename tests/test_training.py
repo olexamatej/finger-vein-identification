@@ -85,11 +85,11 @@ class TrainingTests(unittest.TestCase):
             images = loader().dataset.tensors[0][:2]
             self.assertEqual(encode(model, images).shape, (2, 8))
             gallery_path = tmp / "gallery.pt"
-            enroll(tmp / "best.pt", [(images, ["finger-b", "finger-a"])], gallery_path)
-            results = match(tmp / "best.pt", images, gallery_path)
+            enroll(tmp / "best.pt", [(images, ["finger-b", "finger-a"])], gallery_path, database="fixture")
+            results = match(tmp / "best.pt", images, gallery_path, database="fixture")
             self.assertEqual([r["identity"] for r in results], ["finger-b", "finger-a"])
             with self.assertRaisesRegex(ValueError, "different"):
-                match(tmp / "latest.pt", images, gallery_path)
+                match(tmp / "latest.pt", images, gallery_path, database="fixture")
             # Hand-computable cosine ties and threshold equality; identities sorted a,b.
             gallery = torch.load(gallery_path, weights_only=True)
             gallery["embeddings"] = torch.eye(8)[:2]

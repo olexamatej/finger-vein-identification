@@ -1,0 +1,16 @@
+extends: ../base.yaml
+model:
+  name: convnext_matched
+  timm_name: convnext_femto.d1_in1k
+  initialization: scratch
+  scratch_only: true
+  feature_dim: 416
+  # Fixed before training: 5,767,420 deployed parameters at d=256.
+  kwargs:
+    depths: [2, 2, 6, 2]
+    dims: [52, 104, 208, 416]
+    conv_mlp: true
+    patch_size: 4
+    kernel_sizes: 7
+    drop_rate: 0.0
+    drop_path_rate: 0.0

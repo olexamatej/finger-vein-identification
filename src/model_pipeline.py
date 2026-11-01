@@ -8,6 +8,7 @@ import torch
 import yaml
 
 from src.models import build_model
+from src.benchmark import parameter_gate
 from src.preprocessing import prepare_image
 
 
@@ -44,7 +45,7 @@ def inspect_model(config: dict, image_path: Path | None = None) -> tuple[dict, P
         "input": input_info, "input_shape": list(images.shape),
         "output_shapes": {key: list(value.shape) if value is not None else None for key, value in result.items()},
         "embedding_norms": result["z"].norm(dim=-1).cpu().tolist(),
-        "parameters": model.parameter_counts(), "preprocessing": model.preprocessing,
+        "parameters": model.parameter_counts(), "parameter_gate": parameter_gate(config, model), "preprocessing": model.preprocessing,
         "checkpoint_revision": model.checkpoint_revision,
     }
     output_dir = Path(settings["output_dir"])
