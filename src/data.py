@@ -117,7 +117,7 @@ def person_subsets(rows, settings):
     for row in rows:
         if row["split"] == "train":
             groups[row["database"]].add(row["group"])
-    fractions = sorted(set([settings["subset_fraction"], *settings["subset_fractions"]]))
+    fractions = sorted({float(f) for f in [settings["subset_fraction"], *settings["subset_fractions"]]})
     if not all(0 < f <= 1 for f in fractions):
         raise ValueError("Subset fractions must be in (0,1]")
     # Hash ordering is independent of file order, model choice, and training seed.
