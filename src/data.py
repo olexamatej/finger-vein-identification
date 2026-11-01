@@ -241,7 +241,7 @@ class PKBatchSampler(Sampler):
                     return
 
 
-def make_training_loader(config):
+def select_training_rows(config):
     from src.config import validate_config
     config = validate_config(config)
     rows, audit = read_manifest(config["data"])
@@ -249,6 +249,14 @@ def make_training_loader(config):
     selected = subsets[str(float(config["data"]["subset_fraction"]))]
     people = {person for values in selected.values() for person in values}
     train_rows = [row for row in rows if row["split"] == "train" and row["group"] in people]
+    return config, train_rows, audit, subsets
+
+
+def build_training_loader(config, train_rows, audit, subsets, *, pilot=False):
+    """One construction path for labels, sampler, loader and saved provenance."""
+    if any(row["split"] != "train" for row in train_rows):
+        raise ValueError("Training loader requires training-only rows")
+    selected = subsets[str(float(config["data"]["subset_fraction"]))]
     mapping = {identity: label for label, identity in enumerate(sorted({r["identity"] for r in train_rows}))}
     if not mapping:
         raise ValueError("Selected training subset is empty")
@@ -265,6 +273,8 @@ def make_training_loader(config):
                   "class_mapping_id": fingerprint(mapping), "sampler_id": fingerprint(sampler.metadata),
                   "preprocessing_id": preprocessing_id(preprocessing), "augmentation_id": fingerprint(preprocessing["augmentation"]), "subset_seed": config["data"]["subset_seed"],
                   "sampler_seed": config["data"]["sampler_seed"], "split_seed": config["data"]["split_seed"]}
+    if pilot:
+        provenance["pilot_rows_id"] = fingerprint(train_rows)
     artifact_dir = Path(config["data"]["artifact_dir"]) / fingerprint(provenance)[:20]
     artifact_dir.mkdir(parents=True, exist_ok=True)
     audit.update(selected_counts=counts(train_rows), training_classes=len(mapping),
@@ -278,3 +288,7 @@ def make_training_loader(config):
     loader = DataLoader(dataset, batch_sampler=sampler, num_workers=0,
                         generator=torch.Generator().manual_seed(config["data"]["sampler_seed"]))
     return config, loader, audit
+
+
+def make_training_loader(config):
+    return build_training_loader(*select_training_rows(config))

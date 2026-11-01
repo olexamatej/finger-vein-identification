@@ -51,6 +51,21 @@ class ResumeContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"fingerprint"):
                 train(changed,changed_loader,root/"run",resume=checkpoint,validate=validate)
 
+    def test_resume_applies_runtime_extraction_batch_override(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, config = fixture(root)
+            config["parameter_gate"]["enabled"] = False
+            config, loader, _ = make_training_loader(config)
+            train(config, loader, root/"run", stop_after=1)
+            resumed = load_config(root/"run/resolved-config.yaml")
+            resumed["runtime"]["extraction_batch_size"] = 1
+            model, history = train(resumed, loader, root/"run", resume=root/"run/latest.pt")
+            self.assertEqual(model.extraction_batch_size, 1)
+            self.assertEqual(len(history), 2)
+            saved = torch.load(root/"run/latest.pt", weights_only=True)
+            self.assertEqual(saved["config"]["runtime"]["extraction_batch_size"], 1)
+
     def test_production_cli_has_no_batches_escape_hatch(self):
         result=subprocess.run([str(PROJECT_ROOT/".venv/bin/python"),str(PROJECT_ROOT/"scripts/train.py"),
             "--config",str(PROJECT_ROOT/"configs/experiments/deit_tiny.yaml"),"--output","unused", "--batches","fake.pt"],

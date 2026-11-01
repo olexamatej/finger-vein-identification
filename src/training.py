@@ -1,4 +1,4 @@
-"""A plain training loop over caller-supplied (images, labels) batches."""
+"""Manifest training with checkpoint/resume and frozen validation protocols."""
 import json
 import math
 from pathlib import Path
@@ -15,7 +15,6 @@ from src.checkpoints import loader_sampler, load_model, restore_random_state, sa
 from src.losses import embedding_loss
 from src.models import build_model
 from src.benchmark import parameter_gate
-from src.preprocessing import resolve_preprocessing
 from src.tracking import log_epoch, tracking_run
 
 
@@ -47,22 +46,15 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if config.get("validation") and (validate is None or getattr(validate, "metadata", None) != config["validation"]):
         raise ValueError("Recorded validation requires the actual matching validator; pass --validation")
     if validate is not None and hasattr(validate, "metadata"):
+        if validate.metadata.get("target_fmr") != config["protocol"]["target_fmr"]:
+            raise ValueError("Configured validation protocol target_fmr differs from protocol.target_fmr")
         config = {**config, "validation": validate.metadata}
-    config = {**config, "preprocessing": resolve_preprocessing(config["model"], config.get("preprocessing"))}
     dataset_preprocessing = getattr(getattr(loader, "dataset", None), "preprocessing", config["preprocessing"])
     if dataset_preprocessing != config["preprocessing"]:
         raise ValueError("Training loader preprocessing differs from model/checkpoint configuration")
     settings = config["training"]
-    if settings["optimizer"] != "adamw" or settings["loss"] != "cross_entropy_batch_hard_triplet":
-        raise ValueError("Supported training setup: adamw and cross_entropy_batch_hard_triplet")
     epochs, warmup = settings["max_epochs"], settings["warmup_epochs"]
-    interval = settings.get("validation_interval", 1)
-    if type(interval) is not int or interval < 1:
-        raise ValueError("validation_interval must be a positive integer")
-    if epochs < 1 or not 0 <= warmup <= epochs or not 0 <= settings["head_warmup_epochs"] <= epochs:
-        raise ValueError("Epoch counts must be positive; warmup must fit within max_epochs")
-    if settings["triplet_margin"] < 0 or settings["triplet_weight"] < 0 or settings["gradient_clip_norm"] <= 0:
-        raise ValueError("Invalid triplet settings or gradient clipping norm")
+    interval = settings["validation_interval"]
     if config["model"]["num_classes"] is None:
         raise ValueError("Set model.num_classes to the number of training identities")
     if stop_after is not None and stop_after < 1:
@@ -79,7 +71,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     torch.manual_seed(seed)
     checkpoint = None
     if resume:
-        model, checkpoint = load_model(resume, str(device))
+        model, checkpoint = load_model(resume, str(device), extraction_batch_size=config["runtime"]["extraction_batch_size"])
         expected = checkpoint["config"]
         if expected.get("input_kind") != ("synthetic" if synthetic else "manifest"):
             raise ValueError("Resume input kind/provenance contract differs")
@@ -99,6 +91,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
             raise ValueError("Resume must use the saved model and training settings")
     else:
         model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"]).to(device)
+    torch.set_num_threads(config["runtime"]["num_threads"])
     resolved = {**config, "input_kind": "synthetic" if synthetic else "manifest", "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     gate = parameter_gate(config, model)
     (output / "parameter-gate.json").write_text(json.dumps(gate, indent=2) + "\n")
