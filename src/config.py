@@ -66,11 +66,14 @@ def validate_config(config):
     schema["validation"] = dict.fromkeys(("protocol_id", "preprocessing_id", "target_fmr", "calibration_protocol_id", "selection_calibration_pool"))
     schema["data_provenance"] = dict.fromkeys(("manifest_sha256", "filter_id", "subset_id", "subset_fraction",
         "class_mapping_id", "sampler_id", "preprocessing_id", "augmentation_id", "subset_seed", "sampler_seed", "split_seed", "pilot_rows_id"))
+    schema["input_kind"] = None
     schema["parameter_gate_result"] = {}  # Recorded measurement, never an experiment option.
     _check_keys(config, schema)
     for section in defaults:
         if section not in config:
             raise ValueError(f"Missing configuration section: {section}")
+    if "input_kind" in config and config["input_kind"] not in ("manifest", "synthetic"):
+        raise ValueError("input_kind is recorded manifest/synthetic provenance")
     m, r, d, t, p = (config[k] for k in ("model", "runtime", "data", "training", "protocol"))
     for key in ("name", "timm_name"):
         _text(f"model.{key}", m.get(key))

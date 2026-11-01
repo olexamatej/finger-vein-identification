@@ -56,10 +56,10 @@ class TrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             cfg = config()
-            full, history = train(cfg, loader(), tmp / "full")
-            train(cfg, loader(), tmp / "resumed", stop_after=1)
+            full, history = train(cfg, loader(), tmp / "full", synthetic=True)
+            train(cfg, loader(), tmp / "resumed", stop_after=1, synthetic=True)
             with patch("src.models.hf_hub_download", side_effect=AssertionError("Must load offline")):
-                resumed, resumed_history = train(cfg, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt")
+                resumed, resumed_history = train(cfg, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt", synthetic=True)
                 restored, _ = load_model(tmp / "resumed/latest.pt")
             for key, value in full.state_dict().items():
                 torch.testing.assert_close(value, resumed.state_dict()[key], rtol=0, atol=0)
@@ -68,18 +68,18 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(sum(row["updates"] for row in history), 6)
             self.assertFalse((tmp / "full/best.pt").exists())
             with self.assertRaises(FileExistsError):
-                train(cfg, loader(), tmp / "full")
+                train(cfg, loader(), tmp / "full", synthetic=True)
             changed = copy.deepcopy(cfg)
             changed["training"]["triplet_margin"] = 0.9
             with self.assertRaisesRegex(ValueError, "settings"):
-                train(changed, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt")
+                train(changed, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt", synthetic=True)
 
     def test_validation_selects_best_and_matching_uses_embeddings(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             metrics = iter([{"fnmr": 0.1, "rank1": 0.5}, {"fnmr": 0.1, "rank1": 0.8},
                             {"fnmr": 0.2, "rank1": 0.9}])
-            model, _ = train(config(), loader(), tmp, validate=lambda model: next(metrics))
+            model, _ = train(config(), loader(), tmp, validate=lambda model: next(metrics), synthetic=True)
             _, saved = load_model(tmp / "best.pt")
             self.assertEqual(saved["epoch"], 1)
             images = loader().dataset.tensors[0][:2]

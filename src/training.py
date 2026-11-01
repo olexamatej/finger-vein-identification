@@ -9,6 +9,8 @@ import numpy as np
 import torch
 import yaml
 
+from src.config import validate_config
+from src.data import ManifestDataset, fingerprint
 from src.checkpoints import loader_sampler, load_model, restore_random_state, save_checkpoint
 from src.losses import embedding_loss
 from src.models import build_model
@@ -17,13 +19,33 @@ from src.preprocessing import resolve_preprocessing
 from src.tracking import log_epoch, tracking_run
 
 
-def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None):
+def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None, synthetic=False):
     """Train; optionally select best by validation fnmr, then rank1.
 
     `validate(model)` must use validation-only embedding protocols and return
     {'fnmr': macro_fnmr_at_calibrated_fmr, 'rank1': macro_closed_set_rank1}.
     Without it, only latest.pt is saved. stop_after permits epoch-boundary pauses.
     """
+    config = validate_config(config)
+    if not synthetic:
+        dataset = getattr(loader, "dataset", None)
+        sampler = loader_sampler(loader)
+        provenance = config.get("data_provenance")
+        if not isinstance(dataset, ManifestDataset) or not dataset.training or not provenance:
+            raise ValueError("Production training requires a manifest loader with data provenance; synthetic=True is tests/dry-run only")
+        mapping = {identity: i for i, identity in enumerate(sorted({r["identity"] for r in dataset.rows}))}
+        if dataset.class_mapping != mapping or len(mapping) != config["model"]["num_classes"]:
+            raise ValueError("Training label/class mapping contract changed")
+        if any(r["split"] != "train" for r in dataset.rows):
+            raise ValueError("Production training requires train rows only")
+        if not hasattr(sampler, "metadata") or sampler.metadata["rows_id"] != fingerprint(dataset.rows):
+            raise ValueError("Training acquisition fingerprint differs from sampler")
+        if provenance["class_mapping_id"] != fingerprint(mapping) or provenance["sampler_id"] != fingerprint(sampler.metadata):
+            raise ValueError("Training class mapping or sampler provenance changed")
+        if validate is not None and not isinstance(getattr(validate, "metadata", None), dict):
+            raise ValueError("Production validation requires frozen-protocol metadata")
+    if config.get("validation") and (validate is None or getattr(validate, "metadata", None) != config["validation"]):
+        raise ValueError("Recorded validation requires the actual matching validator; pass --validation")
     if validate is not None and hasattr(validate, "metadata"):
         config = {**config, "validation": validate.metadata}
     config = {**config, "preprocessing": resolve_preprocessing(config["model"], config.get("preprocessing"))}
@@ -59,6 +81,10 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if resume:
         model, checkpoint = load_model(resume, str(device))
         expected = checkpoint["config"]
+        if expected.get("input_kind") != ("synthetic" if synthetic else "manifest"):
+            raise ValueError("Resume input kind/provenance contract differs")
+        if expected.get("validation") and (validate is None or getattr(validate, "metadata", None) != expected["validation"]):
+            raise ValueError("Resume validation protocol requires the actual matching validator; pass --validation")
         if config.get("data_provenance") != expected.get("data_provenance") or config["runtime"]["seed"] != expected["runtime"]["seed"]:
             raise ValueError("Resume data fingerprint, subset, preprocessing, sampler or training seed changed")
         if checkpoint.get("class_mapping") != getattr(getattr(loader, "dataset", None), "class_mapping", None):
@@ -73,7 +99,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
             raise ValueError("Resume must use the saved model and training settings")
     else:
         model = build_model(config["model"], preprocessing=config["preprocessing"]).to(device)
-    resolved = {**config, "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
+    resolved = {**config, "input_kind": "synthetic" if synthetic else "manifest", "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     gate = parameter_gate(config, model)
     (output / "parameter-gate.json").write_text(json.dumps(gate, indent=2) + "\n")
     resolved["parameter_gate_result"] = gate

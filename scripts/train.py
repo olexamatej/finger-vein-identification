@@ -1,4 +1,4 @@
-"""Train from the existing manifest, supplied tensor batches, or a synthetic dry run."""
+"""Train from the existing manifest, or an explicit synthetic dry run."""
 import argparse
 import json
 from pathlib import Path
@@ -19,14 +19,13 @@ def main():
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--override", action="append", default=[], type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--batches", type=Path, help="A torch-saved list of (preprocessed images, labels) batches")
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--validation", type=Path, help="Prepared validation image protocol bundle")
     parser.add_argument("--calibration-protocol", type=Path, help="Optional separate validation calibration pool")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.dry_run and (args.batches or args.resume):
-        parser.error("--dry-run cannot be combined with --batches or --resume")
+    if args.dry_run and args.resume:
+        parser.error("--dry-run cannot be combined with --resume")
     if args.calibration_protocol and not args.validation:
         parser.error("--calibration-protocol requires --validation")
     config = load_config(args.config, overlays=args.override)
@@ -36,8 +35,6 @@ def main():
         generator = torch.Generator().manual_seed(config["runtime"]["seed"])
         size = config["model"]["input_size"]
         batches = [(torch.randn(4, 3, size, size, generator=generator), torch.tensor([0, 0, 1, 1]))]
-    elif args.batches:
-        batches = torch.load(args.batches, map_location="cpu", weights_only=True)
     else:
         config, batches, _ = make_training_loader(config)
     validate = None
@@ -45,7 +42,7 @@ def main():
         bundle = load_protocol(args.validation, config) if args.validation.suffix == ".json" else torch.load(args.validation, map_location="cpu", weights_only=True)
         calibration = load_protocol(args.calibration_protocol, config) if args.calibration_protocol else None
         validate = make_validator(bundle, config["protocol"]["target_fmr"], calibration)
-    _, history = train(config, batches, args.output, resume=args.resume, validate=validate)
+    _, history = train(config, batches, args.output, resume=args.resume, validate=validate, synthetic=args.dry_run)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),
                       "history": history}, indent=2))
 
