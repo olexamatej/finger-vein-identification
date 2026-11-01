@@ -56,6 +56,12 @@ training:
 protocol:
   target_fmr: 0.01
   enrolled_person_fraction: 0.6666666667
+  output_dir: runs/protocols
+  gallery_sessions: {fv_usm: 1st_session}
+  probe_sessions: {fv_usm: 2nd_session}
+  max_people_per_database: null
+  max_probes_per_identity: null
+  validation_calibration_fraction: null  # null = explicitly shared selection/calibration pool
 # Evaluation configuration only; inspect_models does not run evaluation/masking.
 occlusion:
   enabled: false

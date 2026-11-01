@@ -11,6 +11,7 @@ from src.config import load_config
 from src.training import train
 from src.evaluation import make_validator
 from src.data import make_training_loader
+from src.protocols import load_protocol
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     parser.add_argument("--batches", type=Path, help="A torch-saved list of (preprocessed images, labels) batches")
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--validation", type=Path, help="Prepared validation image protocol bundle")
+    parser.add_argument("--calibration-protocol", type=Path, help="Optional separate validation calibration pool")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.dry_run and (args.batches or args.resume):
@@ -38,8 +40,9 @@ def main():
         config, batches, _ = make_training_loader(config)
     validate = None
     if args.validation:
-        bundle = torch.load(args.validation, map_location="cpu", weights_only=True)
-        validate = make_validator(bundle, config["protocol"]["target_fmr"])
+        bundle = load_protocol(args.validation, config) if args.validation.suffix == ".json" else torch.load(args.validation, map_location="cpu", weights_only=True)
+        calibration = load_protocol(args.calibration_protocol, config) if args.calibration_protocol else None
+        validate = make_validator(bundle, config["protocol"]["target_fmr"], calibration)
     _, history = train(config, batches, args.output, resume=args.resume, validate=validate)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),
                       "history": history}, indent=2))

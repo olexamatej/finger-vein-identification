@@ -33,6 +33,13 @@ def _scores(protocol):
             raise ValueError("Embeddings must be finite and L2-normalized")
     if set(gallery["sample_keys"]) & set(probes["sample_keys"]):
         raise ValueError("Gallery and probe acquisitions must be disjoint")
+    if "pixel_sha256" in gallery and set(gallery["pixel_sha256"]) & set(probes["pixel_sha256"]):
+        raise ValueError("Gallery/probe decoded pixels overlap")
+    if "people" in gallery:
+        enrolled = set(gallery["people"])
+        if any(person in enrolled for identity, person in zip(probes["identities"], probes["people"])
+               if identity not in gallery["identities"]):
+            raise ValueError("Unknown fingers must belong to unknown people")
     if len(set(gallery["identities"])) != len(gallery["identities"]):
         raise ValueError("Use one gallery acquisition per finger identity")
     g, p = gallery["embeddings"].cpu().double(), probes["embeddings"].cpu().double()
@@ -169,8 +176,18 @@ def embed_protocol(model, bundle):
             part = protocol[name]
             if "embeddings" in part:
                 raise ValueError("Model validation requires image tensors, not cached embeddings from another model")
-            partitions[name] = {key: value for key, value in part.items() if key != "images"}
-            if isinstance(part["images"], torch.Tensor):
+            partitions[name] = {key: value for key, value in part.items() if key not in ("images", "rows")}
+            if "rows" in part:
+                from src.data import ManifestDataset
+                from src.preprocessing import preprocessing_id
+                if bundle["preprocessing_id"] != preprocessing_id(model.preprocessing):
+                    raise ValueError("Protocol preprocessing differs from model")
+                dataset = ManifestDataset(part["rows"], bundle["data_root"], model.preprocessing)
+                batches = [encode(model, torch.stack([dataset.sample(i)["image"]
+                           for i in range(start, min(start + 64, len(dataset)))]))
+                           for start in range(0, len(dataset), 64)]
+                partitions[name]["embeddings"] = torch.cat(batches)
+            elif isinstance(part["images"], torch.Tensor):
                 partitions[name]["embeddings"] = encode(model, part["images"])
             else:
                 prepared = encode_images(model, part["images"])
@@ -181,15 +198,30 @@ def embed_protocol(model, bundle):
     return {**bundle, "databases": databases}
 
 
-def make_validator(bundle, target_fmr=0.01):
+def make_validator(bundle, target_fmr=0.01, calibration_bundle=None):
     """Use the current model on a fixed validation protocol for best.pt selection."""
     _check_protocol(bundle)
     if bundle["split"] != "val":
         raise ValueError("Training validation must use split=val")
 
+    if bundle.get("protocol_kind") == "open":
+        raise ValueError("Checkpoint selection needs a closed-set validation protocol")
+    calibration_bundle = calibration_bundle if calibration_bundle is not None else bundle
+    _check_protocol(calibration_bundle)
+    if calibration_bundle["split"] != "val" or calibration_bundle.get("protocol_kind") == "open":
+        raise ValueError("Calibration pool must be closed-set validation")
+    shared = bundle["protocol_id"] == calibration_bundle["protocol_id"]
+    if not shared:
+        for db in bundle["databases"]:
+            selection_people = set(bundle["databases"][db]["probes"]["people"])
+            calibration_people = set(calibration_bundle["databases"][db]["probes"]["people"])
+            if selection_people & calibration_people:
+                raise ValueError("Separate validation pools must be person-disjoint")
+
     def validate(model):
         embeddings = embed_protocol(model, bundle)
-        calibration = calibrate(embeddings, "current-training-model", target_fmr)
+        calibration_embeddings = embeddings if shared else embed_protocol(model, calibration_bundle)
+        calibration = calibrate(calibration_embeddings, "current-training-model", target_fmr)
         result = evaluate(embeddings, calibration, "current-training-model")
         metrics = result["macro"]
         if any(row[key] is None for row in result["databases"].values() for key in ("fnmr", "rank1")):
@@ -197,5 +229,6 @@ def make_validator(bundle, target_fmr=0.01):
         return {key: metrics[key] for key in ("fnmr", "rank1", "fmr")}
 
     validate.metadata = {key: bundle[key] for key in ("protocol_id", "preprocessing_id")}
-    validate.metadata.update(target_fmr=target_fmr, selection_calibration_pool="shared")
+    validate.metadata.update(target_fmr=target_fmr, calibration_protocol_id=calibration_bundle["protocol_id"],
+                             selection_calibration_pool="shared" if shared else "disjoint")
     return validate
