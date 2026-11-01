@@ -4,11 +4,10 @@ from pathlib import Path
 
 import torch
 from torch.nn import functional as F
-from torch.utils.data import DataLoader
 
 from src.checkpoints import load_model
 from src.config import PROJECT_ROOT
-from src.data import ManifestDataset, PKBatchSampler, fingerprint, make_training_loader
+from src.data import PKBatchSampler, build_training_loader, select_training_rows
 from src.evaluation import calibrate, embed_protocol, evaluate, make_validator, write_result
 from src.inference import checkpoint_hash, enroll_protocol, match
 from src.models import build_model
@@ -37,21 +36,13 @@ def run_pilot(config, output):
     if config["preprocessing"]["augmentation"]["enabled"]:
         raise ValueError("The overfit check requires augmentation disabled")
     torch.set_num_threads(config["runtime"]["num_threads"])
-    config, full_loader, _ = make_training_loader(config)
-    source_rows = [r for r in full_loader.dataset.rows if r["database"] == settings["database"]]
+    config, train_rows, audit, subsets = select_training_rows(config)
+    source_rows = [r for r in train_rows if r["database"] == settings["database"]]
     p, k = config["training"]["identities_per_batch"], config["training"]["acquisitions_per_identity"]
     selected = next(iter(PKBatchSampler(source_rows, p, k, config["data"]["sampler_seed"], max_batches=1)))
     rows = [source_rows[i] for i in selected]
-    if any(row["split"] != "train" for row in rows):
-        raise ValueError("Overfit input must be training-only")
-    mapping = {identity: i for i, identity in enumerate(sorted({r["identity"] for r in rows}))}
-    dataset = ManifestDataset(rows, config["data"]["root"], config["preprocessing"], mapping, training=True)
-    sampler = PKBatchSampler(rows, p, k, config["data"]["sampler_seed"], max_batches=1)
-    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=0,
-                        generator=torch.Generator().manual_seed(config["data"]["sampler_seed"]))
-    config = {**config, "model": {**config["model"], "num_classes": len(mapping)},
-              "data_provenance": {**config["data_provenance"], "pilot_rows_id": fingerprint(rows),
-                  "class_mapping_id": fingerprint(mapping), "sampler_id": fingerprint(sampler.metadata)}}
+    config, loader, _ = build_training_loader(config, rows, audit, subsets, pilot=True)
+    dataset, mapping = loader.dataset, loader.dataset.class_mapping
     images = torch.stack([dataset.sample(i)["image"] for i in range(len(dataset))])
     labels = torch.tensor([mapping[r["identity"]] for r in rows])
     torch.manual_seed(config["runtime"]["seed"])
