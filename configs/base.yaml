@@ -15,6 +15,7 @@ runtime:
 data:
   root: datasets/prepared
   manifest: datasets/prepared/manifest.csv
+  artifact_dir: runs/data
   # Read the saved assignment; never regenerate splits when loading a model.
   split_policy: existing_manifest
   splits: {train: train, validation: val, test: test}
@@ -28,6 +29,7 @@ data:
   nested_subsets: true
   split_seed: 42
   subset_seed: 42
+  sampler_seed: 42
   protocol_seed: 42
   thu_view: FV2
   mmcbnu_view: ROIs
@@ -47,6 +49,7 @@ training:
   gradient_clip_norm: 1.0
   identities_per_batch: 16
   acquisitions_per_identity: 4
+  batches_per_epoch: null  # One shuffled identity pass; cap explicitly for a training pilot.
   triplet_margin: 0.2
   triplet_weight: 1.0
   mixed_precision: true

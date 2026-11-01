@@ -268,8 +268,8 @@ uv run python scripts/inspect_models.py --config configs/experiments/deit_tiny.y
 The example **runs a scratch patch-8 model smoke check** and records the requested
 data/evaluation settings. Inspection does not read the manifest, select subsets,
 or apply occlusion. `occlusion_applied: false` in its report makes that explicit.
-These dataset/occlusion presets configure later dataset/evaluation stages;
-`scripts/prepare_dataset.py` remains unchanged and does not consume them.
+Manifest training now consumes the dataset presets. Occlusion presets still
+configure later evaluation masking. `scripts/prepare_dataset.py` remains unchanged.
 
 | Preset | Selection |
 | --- | --- |
@@ -321,7 +321,7 @@ gradient clipping, optional head-only warmup, and CUDA mixed precision. CPU runs
 use float32. Each physical batch is one optimizer update and one mining pool.
 The function runs one seed (`runtime.seed`); `training.seeds` remains the planned
 multi-run grid. The external loader is responsible for sampling and transforms;
-P/K config values are not a sampler implementation.
+Manifest training uses these P/K settings through PKBatchSampler (see below).
 
 Every epoch writes `latest.pt`, `history.json`, and `resolved-config.yaml`.
 Checkpoints contain model, optimizer, scheduler, scaler, epoch/history, RNG state,
@@ -551,3 +551,74 @@ scoring, ROC/DET/EER, confidence intervals, person-level bootstrap, occlusion
 execution, protocol generation and publication reports remain later work.
 Synthetic tests cover training -> best checkpoint -> calibration -> enrollment ->
 matching -> test metrics; their values are fixtures, not real biometric accuracy.
+
+## Training directly from the prepared manifest
+
+When `scripts/train.py` receives neither `--batches` nor `--dry-run`, it now loads
+`data.manifest` and constructs the training loader. The original preparation
+script and its stored split assignment are unchanged.
+
+```bash
+# Audit metadata/files, filters, nested person subsets, labels, and sampling.
+uv run python scripts/inspect_data.py --config configs/experiments/deit_tiny.yaml
+
+# Train on the nested quarter of eligible training people; classes are inferred.
+uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
+  --override configs/data/quarter.yaml --output checkpoints/deit-quarter
+
+# Add --validation /private/validation-protocol.pt when that protocol is prepared.
+# Training without it saves latest.pt; it does not claim validation-selected best.pt.
+```
+
+`src/data.py` validates required manifest metadata, person/finger/pixel-hash
+separation across all splits, identity/person/database consistency, paths inside
+the prepared root, and file existence. These checks run before source/view
+filtering. When `summary.json` exists, its split seed and image totals must agree
+with config/manifest. Counts after filtering come from the manifest itself.
+Image bytes are checked against the stored SHA256 every time they are loaded.
+The pixel hashes supplied by the preparation pipeline are checked for split
+leakage; the loader does not silently repair, deduplicate, or resplit the manifest.
+
+Core filters retain `finger_vein_database/raw`, `mmcbnu/ROIs`,
+`fv_usm/extractedvein`, and `thu/FV2`. `data.sources` can choose a subset of those
+sources. NUPT remains excluded until authoritative person mapping is available.
+Changing core view policy or relabeling train as validation is rejected.
+
+The 25/50/100% training subsets use a fixed per-database hash ordering of people
+and `data.subset_seed`, with rounded-up person counts. They retain every eligible
+finger and acquisition of selected people, independent of model, row order, or
+training seed. Validation/test membership is unaffected. `data.subset_fraction`
+selects the active subset; class labels are contiguous and built from that
+subset's stable finger identities. A configured `model.num_classes` must agree;
+null is inferred automatically.
+
+`PKBatchSampler` rotates databases in sorted round-robin order. Every physical
+batch contains distinct finger identities from one database. For each finger it
+draws different source acquisitions and decoded pixel hashes without replacement.
+P is bounded by available eligible fingers; K is bounded by acquisitions available
+for the chosen fingers. Both remain at least two. Single-acquisition fingers and
+duplicate acquisitions are excluded from sampling and counted in its audit;
+the dataset and class mapping still retain those rows/identities. A database
+without two eligible fingers fails explicitly rather than disappearing silently.
+
+Within an epoch, eligible fingers are shuffled and covered once; the final
+partial group is filled with other distinct fingers from the same database.
+Acquisitions may be reused in different batches. This is an identity pass, not a
+claim that every image is seen each epoch. `training.batches_per_epoch: null`
+uses that full schedule; set a positive cap explicitly for a short pilot.
+`data.sampler_seed` and the epoch determine batching, independently of the subset
+seed. The initial loader uses `num_workers=0` for reproducible resume.
+
+Private artifacts under `data.artifact_dir` (default ignored `runs/data/`) include
+`audit.json`, `subsets.json`, and `class-mapping.json`. Resolved configs/checkpoints
+record manifest/filter/subset/class-map/sampler/preprocessing fingerprints and
+relevant seeds. Checkpoints also contain the class mapping and the state of the
+actual batch sampler. Resume rejects changed provenance, mapping, sampling policy,
+or training seed. Source data files are never modified.
+
+The dataset reuses `prepare_image` for grayscale repetition, aspect-preserving
+resize, normalization and padding. `dataset.sample(index)` exposes the image,
+valid-content mask, geometry and stable metadata. Integer labels are provided
+only for training; validation/test code must keep stable identity strings.
+Training-only random augmentation, frozen evaluation protocol generation, and
+manifest-to-calibrated-evaluation integration remain the next steps.

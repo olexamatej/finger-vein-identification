@@ -18,12 +18,19 @@ def load_model(path: str | Path, device: str = "cpu"):
     return model.to(device).eval(), checkpoint
 
 
+def loader_sampler(loader):
+    batch_sampler = getattr(loader, "batch_sampler", None)
+    if hasattr(batch_sampler, "state_dict"):
+        return batch_sampler
+    return getattr(loader, "sampler", None)
+
+
 def save_checkpoint(path, model, optimizer, scheduler, scaler, config, epoch, history, best, loader):
     numpy_state = np.random.get_state()
     generator = getattr(loader, "generator", None)
-    sampler = getattr(loader, "sampler", None)
+    sampler = loader_sampler(loader)
     state = {
-        "config": config, "epoch": epoch, "history": history, "best": best,
+        "config": config, "class_mapping": getattr(getattr(loader, "dataset", None), "class_mapping", None), "epoch": epoch, "history": history, "best": best,
         "model": model.state_dict(), "optimizer": optimizer.state_dict(),
         "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(),
         "rng": {"torch": torch.get_rng_state(), "python": random.getstate(),
@@ -50,7 +57,8 @@ def restore_random_state(checkpoint, loader):
         if getattr(loader, "generator", None) is None:
             raise ValueError("Resume requires a loader with its own torch.Generator, as before")
         loader.generator.set_state(checkpoint["loader_generator"])
+    sampler = loader_sampler(loader)
     if checkpoint["sampler"] is not None:
-        if not hasattr(loader.sampler, "load_state_dict"):
+        if not hasattr(sampler, "load_state_dict"):
             raise ValueError("Resume requires a sampler supporting load_state_dict")
-        loader.sampler.load_state_dict(checkpoint["sampler"])
+        sampler.load_state_dict(checkpoint["sampler"])
