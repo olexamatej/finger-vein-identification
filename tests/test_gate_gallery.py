@@ -43,7 +43,7 @@ class GateAndGalleryTests(unittest.TestCase):
         images = torch.randn(4,3,224,224)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            train(config, [(images, torch.tensor([0,0,1,1]))], root)
+            train(config, [(images, torch.tensor([0,0,1,1]))], root, synthetic=True)
             checkpoint = root/"latest.pt"
             gallery = enroll(checkpoint, [(images[:2],["a","b"])], root/"gallery.pt", database="fv_usm")
             artifact = {"version":1,"split":"val","score_convention":"cosine_accept_ge",

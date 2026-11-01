@@ -30,7 +30,7 @@ class TrackingTests(unittest.TestCase):
         run.id, run.project, run.entity, run.url = "saved-id", "fixture", "fixture-user", "https://wandb.ai/fixture"
         with tempfile.TemporaryDirectory() as tmp, patch("wandb.init") as init:
             init.return_value.__enter__.return_value = run
-            train(config, batches, tmp, stop_after=1)
+            train(config, batches, tmp, stop_after=1, synthetic=True)
             metrics = run.log.call_args.args[0]
             self.assertIn("train/loss", metrics)
             self.assertIn("lr/backbone", metrics)
@@ -39,14 +39,14 @@ class TrackingTests(unittest.TestCase):
             self.assertEqual(metadata["id"], "saved-id")
             self.assertNotIn("data", init.call_args.kwargs["config"])
             init.reset_mock()
-            train(config, batches, tmp, resume=Path(tmp) / "latest.pt")
+            train(config, batches, tmp, resume=Path(tmp) / "latest.pt", synthetic=True)
             self.assertEqual(init.call_args.kwargs["id"], "saved-id")
             self.assertEqual(init.call_args.kwargs["resume"], "allow")
             init.return_value.__exit__.assert_called()
         with tempfile.TemporaryDirectory() as tmp, patch("wandb.init") as init:
             init.return_value.__enter__.return_value = run
             with self.assertRaisesRegex(ValueError, "no samples"):
-                train(config, [], tmp)
+                train(config, [], tmp, synthetic=True)
             self.assertIs(init.return_value.__exit__.call_args.args[0], ValueError)
 
 

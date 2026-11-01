@@ -242,6 +242,8 @@ class PKBatchSampler(Sampler):
 
 
 def make_training_loader(config):
+    from src.config import validate_config
+    config = validate_config(config)
     rows, audit = read_manifest(config["data"])
     subsets = person_subsets(rows, config["data"])
     selected = subsets[str(float(config["data"]["subset_fraction"]))]

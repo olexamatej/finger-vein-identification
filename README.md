@@ -81,8 +81,7 @@ Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20
 gate are saved before training. The stock CNN remains a pretrained reference;
 `configs/controls/convnext_matched.yaml` is a separate scratch-only width control
 (5,767,420 deployed parameters at d=256). Use quarter/half/full data overrides
-for its eventual subset comparison. No experiment matrix is launched automatically. Tensor-batch input remains
-available via `--batches`; `--dry-run` uses synthetic inputs.
+for its eventual subset comparison. No experiment matrix is launched automatically. Production training reads the manifest. `--dry-run` uses explicitly synthetic inputs.
 
 W&B is optional: add `--override configs/tracking/wandb.yaml` and launch with
 `uv run --env-file .env ...`. Offline preset: `configs/tracking/offline.yaml`.

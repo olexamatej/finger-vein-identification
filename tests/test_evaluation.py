@@ -127,7 +127,7 @@ class EvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             model, history = train(cfg, [(images[:4], torch.tensor([0, 0, 1, 1]))], tmp,
-                                   validate=make_validator(val))
+                                   validate=make_validator(val), synthetic=True)
             self.assertIn("fnmr", history[0]["validation"])
             checkpoint = tmp / "best.pt"
             model, _ = load_model(checkpoint)
