@@ -141,7 +141,7 @@ def validate_config(config):
     if p["target_fmr"] >= 1:
         raise ValueError("protocol.target_fmr must be in [0,1)")
     for key in ("enrolled_person_fraction", "validation_calibration_fraction"):
-        if p[key] is not None:
+        if key == "enrolled_person_fraction" or p[key] is not None:
             _number(f"protocol.{key}", p[key], 0, inclusive=False)
             if p[key] >= 1:
                 raise ValueError(f"protocol.{key} must be in (0,1)")

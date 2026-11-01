@@ -1,8 +1,10 @@
 # attention-is-all-you-face
 
 Finger-vein embeddings: DeiT-Tiny, SHViT-S1 and ConvNeXt-Femto.
-Architecture/settings live in YAML. See [plan.md](plan.md) and
-[model references](used-models.md). Private data/artifacts stay ignored.
+Settings live in `configs/base.yaml`, per-model YAMLs and independent overrides.
+Unknown project keys and unsupported activations fail early; `model.kwargs` goes
+to timm. Occlusion/selector extensions are not implemented. See [plan.md](plan.md)
+and [model references](used-models.md). Private data/artifacts stay ignored.
 
 Run from the repository root in Linux/WSL:
 
@@ -37,13 +39,16 @@ Train using the printed **val-closed.json** path:
 ```bash
 uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
   --validation runs/protocols/ID/val-closed.json --output checkpoints/deit
-# Resume: same command plus --resume checkpoints/deit/latest.pt
+# Resume: repeat this command with --resume checkpoints/deit/latest.pt
 ```
 
 For disjoint validation pools pass `val-selection-closed.json` to `--validation`
 and `val-calibration-closed.json` to `--calibration-protocol`. With the default
 shared pool its reuse is recorded. Selection uses calibrated validation FNMR,
-then closed-set rank-1. Test input cannot select checkpoints or calibrate.
+then closed-set rank-1. Resume requires the actual matching `--validation`, also
+with a resolved config. Each run saves `resolved-config.yaml`, full checkpoints
+and data/class/sampler/preprocessing provenance; data artifacts include the class
+mapping. Test input cannot select checkpoints or calibrate.
 
 Calibrate the selected checkpoint, then evaluate validation protocols separately:
 
@@ -87,7 +92,10 @@ Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20
 gate are saved before training. The stock CNN remains a pretrained reference;
 `configs/controls/convnext_matched.yaml` is a separate scratch-only width control
 (5,767,420 deployed parameters at d=256). Use quarter/half/full data overrides
-for its eventual subset comparison. No experiment matrix is launched automatically. Production training reads the manifest. `--dry-run` uses explicitly synthetic inputs.
+for its eventual subset comparison. `data.subset_fractions` defines the nested
+person grid plus the active `data.subset_fraction`; `runtime.seed` sets one run.
+`configs/future/experiments.yaml` is planning-only and cannot be loaded as an
+override. Production training reads the manifest; `--dry-run` is synthetic.
 
 W&B is optional: add `--override configs/tracking/wandb.yaml` and launch with
 `uv run --env-file .env ...`. Offline preset: `configs/tracking/offline.yaml`.
@@ -105,6 +113,6 @@ HF_HUB_OFFLINE=1 uv run python scripts/pilot.py \
   --output checkpoints/overfit-pilot
 ```
 
-The YAML fixes its tiny training batch, epoch budget and validation limits.
+The YAML sets its tiny training sample, epoch budget and validation limits.
 Reports/calibration/gallery go to `runs/pilots/overfit-pilot/`. This is a pipeline
 check, not a recognition benchmark. No test metrics or experiment matrix run.

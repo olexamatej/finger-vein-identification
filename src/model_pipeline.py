@@ -41,7 +41,7 @@ def inspect_model(config: dict, image_path: Path | None = None) -> tuple[dict, P
         patches = {"patch_size": list(patch_size), "grid": grid, "count": grid[0] * grid[1]}
     report = {
         "patches": patches,  # Spatial patches only; excludes the CLS token.
-        "occlusion_applied": False,  # Presets configure the future evaluation stage.
+        "occlusion_applied": False,  # Activation is rejected until implemented.
         "input": input_info, "input_shape": list(images.shape),
         "output_shapes": {key: list(value.shape) if value is not None else None for key, value in result.items()},
         "embedding_norms": result["z"].norm(dim=-1).cpu().tolist(),
