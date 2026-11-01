@@ -22,6 +22,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     {'fnmr': macro_fnmr_at_calibrated_fmr, 'rank1': macro_closed_set_rank1}.
     Without it, only latest.pt is saved. stop_after permits epoch-boundary pauses.
     """
+    if validate is not None and hasattr(validate, "metadata"):
+        config = {**config, "validation": validate.metadata}
     settings = config["training"]
     if settings["optimizer"] != "adamw" or settings["loss"] != "cross_entropy_batch_hard_triplet":
         raise ValueError("Supported training setup: adamw and cross_entropy_batch_hard_triplet")
@@ -48,6 +50,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if resume:
         model, checkpoint = load_model(resume, str(device))
         expected = checkpoint["config"]
+        if config.get("validation") != expected.get("validation"):
+            raise ValueError("Resume must use the saved validation protocol")
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
             raise ValueError("Resume must use the saved model and training settings")
     else:
