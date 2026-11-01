@@ -19,7 +19,8 @@ class ConfigContractTests(unittest.TestCase):
                    ({"selector":{"mode":"guided"}},"selector.mode"),
                    ({"training":{"seeds":[42]}},"training.seeds"),
                    ({"training":{"optimizer":"sgd"}},"training supports"),
-                   ({"protocol":{"target_fmr":float("nan")}},"protocol.target_fmr")]
+                   ({"protocol":{"target_fmr":float("nan")}},"protocol.target_fmr"),
+                   ({"protocol":{"enrolled_person_fraction":None}},"protocol.enrolled_person_fraction")]
         for override, message in invalid:
             with self.subTest(override=override), patch("src.config.resolve_preprocessing") as resolver:
                 with self.assertRaisesRegex(ValueError,message):
@@ -40,7 +41,7 @@ class ConfigContractTests(unittest.TestCase):
         self.assertTrue(set(result["0.2"]["fv_usm"]) < set(result["0.4"]["fv_usm"]) < set(result["0.6"]["fv_usm"]))
 
     def test_supported_presets_resolve_and_planning_notes_are_rejected(self):
-        for folder in ("data","tracking","preprocessing","pilots","ablations"):
+        for folder in ("data","tracking","preprocessing","pilots","ablations","runtime"):
             for path in (PROJECT_ROOT/"configs"/folder).glob("*.yaml"):
                 with self.subTest(path=path):
                     load_config(MODEL,overlays=[path])

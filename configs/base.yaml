@@ -1,4 +1,4 @@
-# Shared pilot defaults from plan.md for inspection and training.
+# Shared supported settings from plan.md; compose independent YAML overrides.
 model:
   kwargs: {}
   initialization: imagenet
