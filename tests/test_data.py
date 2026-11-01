@@ -143,6 +143,35 @@ class DataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Only training"):
                 val[0]
 
+    def test_integer_and_float_fractions_build_identical_full_loaders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, config = fixture(root)
+            full_people, full_mapping = None, None
+            cases = ((1, [.25, .5, 1.0], {"0.25", "0.5", "1.0"}),
+                     (1.0, [.25, .5, 1], {"0.25", "0.5", "1.0"}),
+                     (1, [1], {"1.0"}), (1.0, [1], {"1.0"}),
+                     (.4, [.2, .6], {"0.2", "0.4", "0.6"}))
+            for index, (active, grid, expected_keys) in enumerate(cases):
+                with self.subTest(active=active, grid=grid):
+                    candidate = copy.deepcopy(config)
+                    candidate["data"].update(subset_fraction=active, subset_fractions=grid,
+                                             artifact_dir=str(root/f"artifacts-{index}"))
+                    resolved, loader, _ = make_training_loader(candidate)
+                    people = {r["group"] for r in loader.dataset.rows}
+                    artifacts = list(Path(resolved["data"]["artifact_dir"]).glob("*/subsets.json"))
+                    self.assertEqual(len(artifacts), 1)
+                    subsets = json.loads(artifacts[0].read_text())
+                    self.assertEqual(set(subsets), expected_keys)
+                    if active == 1:
+                        if full_people is None:
+                            full_people, full_mapping = people, loader.dataset.class_mapping
+                        self.assertEqual(people, full_people)
+                        self.assertEqual(loader.dataset.class_mapping, full_mapping)
+                    self.assertTrue(all(r["split"] == "train" for r in loader.dataset.rows))
+                    images, labels = next(iter(loader))
+                    self.assertEqual(len(images), len(labels))
+
     def test_sampler_batches_distinct_acquisitions_round_robin_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             rows, _ = fixture(Path(tmp))
