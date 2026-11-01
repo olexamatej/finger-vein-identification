@@ -58,7 +58,7 @@ def _scores(protocol):
     return scores, scores[pairs[:, 0], pairs[:, 1]], genuine
 
 
-def calibrate_threshold(impostor_scores, target_fmr=0.01):
+def calibrate_threshold(impostor_scores, target_fmr):
     """Highest permitted acceptance count, with conservative ties; accept >=."""
     scores = torch.as_tensor(impostor_scores, dtype=torch.float64).flatten()
     if not len(scores) or not torch.isfinite(scores).all():
@@ -74,7 +74,7 @@ def calibrate_threshold(impostor_scores, target_fmr=0.01):
             "impostor_pairs": len(scores), "fmr_resolution": 1 / len(scores)}
 
 
-def calibrate(bundle, checkpoint_sha256: str, target_fmr=0.01):
+def calibrate(bundle, checkpoint_sha256: str, target_fmr):
     _check_protocol(bundle)
     if bundle["split"] != "val":
         raise ValueError("Calibration accepts validation protocols only; test calibration is forbidden")
@@ -166,8 +166,9 @@ def write_result(path, result):
 
 
 def embed_protocol(model, bundle):
-    """Extract embeddings from an externally prepared image protocol."""
-    from src.inference import encode, encode_images
+    """Prepare/encode through the same bounded interface used by enrollment."""
+    from src.data import ManifestDataset
+    from src.extraction import extract
     _check_protocol(bundle)
     databases = {}
     for database, protocol in bundle["databases"].items():
@@ -176,29 +177,18 @@ def embed_protocol(model, bundle):
             part = protocol[name]
             if "embeddings" in part:
                 raise ValueError("Model validation requires image tensors, not cached embeddings from another model")
+            source = (ManifestDataset(part["rows"], bundle["data_root"], model.preprocessing)
+                      if "rows" in part else part["images"])
+            prepared = extract(model, source)
+            if not isinstance(source, torch.Tensor) and prepared["preprocessing_id"] != bundle["preprocessing_id"]:
+                raise ValueError("Raw protocol preprocessing_id does not match checkpoint preprocessing")
             partitions[name] = {key: value for key, value in part.items() if key not in ("images", "rows")}
-            if "rows" in part:
-                from src.data import ManifestDataset
-                from src.preprocessing import preprocessing_id
-                if bundle["preprocessing_id"] != preprocessing_id(model.preprocessing):
-                    raise ValueError("Protocol preprocessing differs from model")
-                dataset = ManifestDataset(part["rows"], bundle["data_root"], model.preprocessing)
-                batches = [encode(model, torch.stack([dataset.sample(i)["image"]
-                           for i in range(start, min(start + 64, len(dataset)))]))
-                           for start in range(0, len(dataset), 64)]
-                partitions[name]["embeddings"] = torch.cat(batches)
-            elif isinstance(part["images"], torch.Tensor):
-                partitions[name]["embeddings"] = encode(model, part["images"])
-            else:
-                prepared = encode_images(model, part["images"])
-                if prepared["preprocessing_id"] != bundle["preprocessing_id"]:
-                    raise ValueError("Raw protocol preprocessing_id does not match checkpoint preprocessing")
-                partitions[name]["embeddings"] = prepared["embeddings"]
+            partitions[name]["embeddings"] = prepared["embeddings"]
         databases[database] = {**protocol, **partitions}
     return {**bundle, "databases": databases}
 
 
-def make_validator(bundle, target_fmr=0.01, calibration_bundle=None):
+def make_validator(bundle, target_fmr, calibration_bundle=None):
     """Use the current model on a fixed validation protocol for best.pt selection."""
     _check_protocol(bundle)
     if bundle["split"] != "val":

@@ -1,0 +1,93 @@
+"""Public extraction and CLI calibration contracts on offline image fixtures."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from scripts.evaluate import main as evaluate_cli
+from src.checkpoints import load_model
+from src.config import extraction_override
+from src.evaluation import embed_protocol, make_validator
+from src.extraction import encode_images
+from src.inference import enroll_protocol
+from src.protocols import load_protocol, prepare_protocols
+from src.data import make_training_loader
+from src.training import train
+from test_data import fixture
+
+
+class ExtractionTests(unittest.TestCase):
+    def prepare(self, root):
+        _, config = fixture(root)
+        config["parameter_gate"]["enabled"] = False
+        config["protocol"].update(target_fmr=.25, output_dir=str(root/"protocols"),
+            gallery_sessions={"fv_usm": "1"}, probe_sessions={"fv_usm": "2"})
+        config["runtime"]["extraction_batch_size"] = 3
+        paths = prepare_protocols(config, ("val",))
+        config, loader, _ = make_training_loader(config)
+        train(config, loader, root/"run", stop_after=1)
+        return root/"run/latest.pt", paths, config
+
+    def test_cli_uses_checkpoint_fmr_and_explicit_override_and_loads_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, paths, config = self.prepare(root)
+            bundle = load_protocol(paths["val-closed"], config)
+            self.assertEqual(make_validator(bundle, config["protocol"]["target_fmr"]).metadata["target_fmr"], .25)
+            for index, override in enumerate(([], ["--target-fmr", "0.5"])):
+                output = root/f"calibration-{index}.json"
+                with patch("scripts.evaluate.load_model", wraps=load_model) as loading, contextlib.redirect_stdout(io.StringIO()):
+                    evaluate_cli(["--mode", "calibrate", "--split", "val", "--checkpoint", str(checkpoint),
+                        "--input", str(paths["val-closed"]), "--output", str(output), *override])
+                self.assertEqual(loading.call_count, 1)
+                result = json.loads(output.read_text())
+                self.assertEqual(result["extraction_batch_size"], 3)
+                for database in result["databases"].values():
+                    self.assertEqual(database["target_fmr"], .25 if not override else .5)
+                    self.assertLessEqual(database["achieved_fmr"], database["target_fmr"])
+
+    def test_yaml_batch_size_controls_all_extraction_without_changing_embeddings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, paths, config = self.prepare(root)
+            bundle = load_protocol(paths["val-closed"], config)
+            outputs = []
+            for size in (1, 3):
+                overlay = root/f"batch-{size}.yaml"
+                overlay.write_text(f"runtime:\n  extraction_batch_size: {size}\n")
+                actual_size = extraction_override([overlay])
+                model, _ = load_model(checkpoint, extraction_batch_size=actual_size)
+                with patch.object(model, "encode", wraps=model.encode) as encoding:
+                    embedded = embed_protocol(model, bundle)
+                    images = [root/r["path"] for r in bundle["databases"]["fv_usm"]["gallery"]["rows"]]
+                    raw = encode_images(model, images)
+                sizes = [len(call.args[0]) for call in encoding.call_args_list]
+                self.assertTrue(sizes)
+                self.assertLessEqual(max(sizes), size)
+                self.assertEqual(max(sizes), size)
+                with patch("src.inference.load_model", return_value=(model, {"config": config})) as loading:
+                    with patch.object(model, "encode", wraps=model.encode) as enrollment_encoding:
+                        gallery = enroll_protocol(checkpoint, paths["val-closed"], root/f"gallery-{size}.pt",
+                                                  "fv_usm", extraction_batch_size=actual_size)
+                self.assertEqual(loading.call_count, 1)
+                self.assertLessEqual(max(len(c.args[0]) for c in enrollment_encoding.call_args_list), size)
+                outputs.append((embedded, raw, gallery))
+            for database in bundle["databases"]:
+                for part in ("gallery", "probes"):
+                    torch.testing.assert_close(outputs[0][0]["databases"][database][part]["embeddings"],
+                        outputs[1][0]["databases"][database][part]["embeddings"], atol=1e-5, rtol=1e-5)
+            for index in (1, 2):
+                torch.testing.assert_close(outputs[0][index]["embeddings"], outputs[1][index]["embeddings"], atol=1e-5, rtol=1e-5)
+            invalid = root/"invalid.yaml"
+            invalid.write_text("runtime:\n  extraction_batch_size: 2\nmodel:\n  input_size: 288\n")
+            with self.assertRaisesRegex(ValueError, "only runtime.extraction_batch_size"):
+                extraction_override([invalid])
+
+
+if __name__ == "__main__":
+    unittest.main()

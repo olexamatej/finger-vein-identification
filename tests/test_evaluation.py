@@ -73,11 +73,11 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["macro"]["fnmr"], .5)
 
     def test_guards_test_calibration_provenance_and_protocol_errors(self):
-        artifact = calibrate(protocol(), "checkpoint")
+        artifact = calibrate(protocol(), "checkpoint", target_fmr=0.01)
         with self.assertRaisesRegex(ValueError, "validation"):
-            calibrate(protocol("test"), "checkpoint")
+            calibrate(protocol("test"), "checkpoint", target_fmr=0.01)
         with self.assertRaisesRegex(ValueError, "split=val"):
-            make_validator(protocol("test"))
+            make_validator(protocol("test"), target_fmr=0.01)
         with self.assertRaisesRegex(ValueError, "checkpoint"):
             evaluate(protocol(), artifact, "wrong")
         bundle = protocol()
@@ -87,11 +87,11 @@ class EvaluationTests(unittest.TestCase):
         bundle = protocol()
         bundle["databases"]["fixture"]["probes"]["sample_keys"][0] = "val/ga"
         with self.assertRaisesRegex(ValueError, "disjoint"):
-            calibrate(bundle, "checkpoint")
+            calibrate(bundle, "checkpoint", target_fmr=0.01)
         bundle = protocol()
         bundle["databases"]["fixture"]["pairs"] = torch.tensor([[0, 0], [1, 1]])
         with self.assertRaisesRegex(ValueError, "impostor"):
-            calibrate(bundle, "checkpoint")
+            calibrate(bundle, "checkpoint", target_fmr=0.01)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "calibration.json"
             write_result(path, artifact)
@@ -127,13 +127,13 @@ class EvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             model, history = train(cfg, [(images[:4], torch.tensor([0, 0, 1, 1]))], tmp,
-                                   validate=make_validator(val), synthetic=True)
+                                   validate=make_validator(val, target_fmr=0.01), synthetic=True)
             self.assertIn("fnmr", history[0]["validation"])
             checkpoint = tmp / "best.pt"
             model, _ = load_model(checkpoint)
             self.assertEqual(_["config"]["validation"]["selection_calibration_pool"], "shared")
             fingerprint = checkpoint_hash(checkpoint)
-            artifact = calibrate(embed_protocol(model, val), fingerprint)
+            artifact = calibrate(embed_protocol(model, val), fingerprint, target_fmr=0.01)
             write_result(tmp / "calibration.json", artifact)
             enrolled = val["databases"]["fixture"]["gallery"]
             enroll(checkpoint, [(enrolled["images"], enrolled["identities"])], tmp / "gallery.pt", preprocessing_id="fixture-v1", database="fixture")

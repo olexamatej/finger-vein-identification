@@ -210,3 +210,15 @@ def load_config(path, overrides=None, *, overlays=()):
     for overlay in overlays:
         result = _merge(result, _read_yaml(overlay))
     return validate_config(_merge(result, overrides or {}))
+
+
+def extraction_override(paths):
+    """Inference overrides may change batching, never the trained extractor."""
+    size = None
+    for path in paths:
+        overlay = _read_yaml(path)
+        if set(overlay) != {"runtime"} or not isinstance(overlay["runtime"], dict) or set(overlay["runtime"]) != {"extraction_batch_size"}:
+            raise ValueError("Inference override supports only runtime.extraction_batch_size")
+        size = overlay["runtime"]["extraction_batch_size"]
+        _number("runtime.extraction_batch_size", size, 1, integer=True)
+    return size

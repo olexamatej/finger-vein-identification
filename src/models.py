@@ -44,7 +44,7 @@ class IdentityEmbedding(nn.Module):
         return {"deployed": total - classifier, "training_only": classifier, "total": total}
 
 
-def build_model(config: dict, *, preprocessing=None) -> IdentityEmbedding:
+def build_model(config: dict, *, preprocessing=None, extraction_batch_size=None) -> IdentityEmbedding:
     pretrained = config["initialization"] == "imagenet"
     if pretrained and config.get("scratch_only", False):
         raise ValueError("This custom-width control is scratch-only; no pretrained weights exist")
@@ -62,5 +62,6 @@ def build_model(config: dict, *, preprocessing=None) -> IdentityEmbedding:
         raise ValueError(f"Expected {config['feature_dim']} features, got {backbone.num_features}")
     backbone.reset_classifier(0)
     model = IdentityEmbedding(backbone, config, preprocessing or resolve_preprocessing(config))
+    model.extraction_batch_size = extraction_batch_size
     model.checkpoint_revision = revision
     return model

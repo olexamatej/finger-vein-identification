@@ -9,13 +9,14 @@ from src.models import build_model
 from src.preprocessing import preprocessing_id
 
 
-def load_model(path: str | Path, device: str = "cpu"):
+def load_model(path: str | Path, device: str = "cpu", *, extraction_batch_size=None):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     config = checkpoint["config"]
     torch.set_num_threads(config["runtime"]["num_threads"])
     # All trained weights are in the checkpoint; do not fetch ImageNet again.
     model = build_model({**config["model"], "initialization": "scratch"},
-                        preprocessing=checkpoint.get("preprocessing") or config.get("preprocessing"))
+                        preprocessing=checkpoint.get("preprocessing") or config.get("preprocessing"),
+                        extraction_batch_size=extraction_batch_size if extraction_batch_size is not None else config["runtime"].get("extraction_batch_size"))
     model.load_state_dict(checkpoint["model"], strict=True)
     model.checkpoint_revision = config["model"]["checkpoint_revision"]
     return model.to(device).eval(), checkpoint

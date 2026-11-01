@@ -16,7 +16,7 @@ def inspect_model(config: dict, image_path: Path | None = None) -> tuple[dict, P
     settings = config["runtime"]
     torch.set_num_threads(settings["num_threads"])
     torch.manual_seed(settings["seed"])
-    model = build_model(config["model"], preprocessing=config["preprocessing"]).to(settings["device"]).eval()
+    model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"]).to(settings["device"]).eval()
     if image_path is not None:
         with Image.open(image_path) as image:
             tensor, mask, geometry = prepare_image(image, model.preprocessing)

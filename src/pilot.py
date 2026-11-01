@@ -55,7 +55,7 @@ def run_pilot(config, output):
     images = torch.stack([dataset.sample(i)["image"] for i in range(len(dataset))])
     labels = torch.tensor([mapping[r["identity"]] for r in rows])
     torch.manual_seed(config["runtime"]["seed"])
-    initial_model = build_model(config["model"], preprocessing=config["preprocessing"]).to(config["runtime"]["device"])
+    initial_model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"]).to(config["runtime"]["device"])
     before = _training_metrics(initial_model, images, labels)
     del initial_model
     paths = prepare_protocols(config, ("val",))
