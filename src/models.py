@@ -6,10 +6,11 @@ import torch
 from huggingface_hub import hf_hub_download
 from torch import nn
 from torch.nn import functional as F
+from src.preprocessing import resolve_preprocessing
 
 
 class IdentityEmbedding(nn.Module):
-    def __init__(self, backbone: nn.Module, config: dict):
+    def __init__(self, backbone: nn.Module, config: dict, preprocessing: dict):
         super().__init__()
         self.backbone = backbone
         self.input_size = config["input_size"]
@@ -20,12 +21,7 @@ class IdentityEmbedding(nn.Module):
         )
         self.classifier = (nn.Linear(config["embedding_dim"], config["num_classes"])
                            if config["num_classes"] is not None else None)
-        self.preprocessing = {
-            "mean": list(backbone.pretrained_cfg["mean"]),
-            "std": list(backbone.pretrained_cfg["std"]),
-            "interpolation": backbone.pretrained_cfg["interpolation"],
-            "input_size": self.input_size,
-        }
+        self.preprocessing = preprocessing
 
     def _project(self, images: torch.Tensor) -> torch.Tensor:
         if images.ndim != 4 or tuple(images.shape[1:]) != (3, self.input_size, self.input_size):
@@ -48,7 +44,7 @@ class IdentityEmbedding(nn.Module):
         return {"deployed": total - classifier, "training_only": classifier, "total": total}
 
 
-def build_model(config: dict) -> IdentityEmbedding:
+def build_model(config: dict, *, preprocessing=None) -> IdentityEmbedding:
     pretrained = config["initialization"] == "imagenet"
     kwargs = dict(config["kwargs"])
     revision = None
@@ -63,6 +59,6 @@ def build_model(config: dict) -> IdentityEmbedding:
     if backbone.num_features != config["feature_dim"]:
         raise ValueError(f"Expected {config['feature_dim']} features, got {backbone.num_features}")
     backbone.reset_classifier(0)
-    model = IdentityEmbedding(backbone, config)
+    model = IdentityEmbedding(backbone, config, preprocessing or resolve_preprocessing(config))
     model.checkpoint_revision = revision
     return model

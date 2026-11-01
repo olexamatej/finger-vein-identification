@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 
 from src.checkpoints import load_model
+from src.preprocessing import prepare_images, preprocessing_id as preprocessing_fingerprint
 
 
 def checkpoint_hash(path):
@@ -25,14 +26,28 @@ def encode(model, images: torch.Tensor, batch_size: int = 64) -> torch.Tensor:
     return embeddings
 
 
+def encode_images(model, images, batch_size=64) -> dict:
+    """PIL images/paths -> embeddings plus deterministic masks and geometry."""
+    tensors, masks, geometry = prepare_images(images, model.preprocessing)
+    return {"embeddings": encode(model, tensors, batch_size), "content_masks": masks,
+            "geometry": geometry, "preprocessing_id": preprocessing_fingerprint(model.preprocessing)}
+
+
 def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None) -> dict:
-    """Batches contain preprocessed images and stable finger-identity strings."""
+    """Batches contain image tensors or raw paths/PIL images, plus stable finger IDs."""
     model, _ = load_model(checkpoint, device)
     embeddings, identities = [], []
     for images, ids in batches:
         if len(images) != len(ids) or any(not isinstance(i, str) or not i for i in ids):
             raise ValueError("Each gallery image needs a stable, nonempty string identity")
-        embeddings.append(encode(model, images))
+        if isinstance(images, torch.Tensor):
+            embeddings.append(encode(model, images))
+        else:
+            prepared = encode_images(model, images)
+            if preprocessing_id is not None and preprocessing_id != prepared["preprocessing_id"]:
+                raise ValueError("Raw image preprocessing_id must match the checkpoint transform")
+            preprocessing_id = prepared["preprocessing_id"]
+            embeddings.append(prepared["embeddings"])
         identities.extend(ids)
     if not identities:
         raise ValueError("Gallery is empty")
@@ -60,6 +75,12 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
     if gallery["checkpoint_sha256"] != checkpoint_hash(checkpoint):
         raise ValueError("Gallery belongs to a different model checkpoint")
     model, _ = load_model(checkpoint, device)
+    prepared = None
+    if not isinstance(images, torch.Tensor):
+        prepared = encode_images(model, images)
+        if preprocessing_id is not None and preprocessing_id != prepared["preprocessing_id"]:
+            raise ValueError("Raw image preprocessing_id must match the checkpoint transform")
+        preprocessing_id = prepared["preprocessing_id"]
     if preprocessing_id is not None and gallery.get("preprocessing_id") != preprocessing_id:
         raise ValueError("Gallery preprocessing does not match probe preprocessing")
     if calibration_path is not None:
@@ -70,7 +91,7 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
         if database not in artifact["databases"]:
             raise ValueError("No calibration for the requested database")
         threshold = artifact["databases"][database]["threshold"]
-    probes = encode(model, images)
+    probes = prepared["embeddings"] if prepared is not None else encode(model, images)
     enrolled = gallery["embeddings"]
     if enrolled.ndim != 2 or enrolled.shape[0] != len(gallery["identities"]) or enrolled.shape[1] != probes.shape[1] or not len(enrolled):
         raise ValueError("Invalid gallery shapes")
@@ -81,6 +102,12 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
     for score, index in zip(scores.tolist(), indices.tolist()):
         identity = gallery["identities"][index]
         accepted = threshold is None or score >= threshold
-        matches.append({"identity": identity if accepted else None, "nearest_identity": identity,
-                        "score": score, "accepted": accepted})
+        result = {"identity": identity if accepted else None, "nearest_identity": identity,
+                        "score": score, "accepted": accepted}
+        if prepared is not None:
+            index = len(matches)
+            result.update(geometry=prepared["geometry"][index],
+                          valid_content_pixels=int(prepared["content_masks"][index].sum()),
+                          preprocessing_id=prepared["preprocessing_id"])
+        matches.append(result)
     return matches

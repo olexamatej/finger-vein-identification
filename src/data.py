@@ -9,11 +9,10 @@ from pathlib import Path, PurePosixPath
 import random
 
 from PIL import Image
-import timm
 import torch
 from torch.utils.data import DataLoader, Dataset, Sampler
 
-from src.preprocessing import prepare_image
+from src.preprocessing import prepare_image, preprocessing_id, resolve_preprocessing
 
 REQUIRED_COLUMNS = ("archive", "member", "database", "subject", "finger", "view", "session",
                     "identity", "group", "split", "path", "sha256", "pixel_sha256", "width", "height", "mode")
@@ -129,7 +128,10 @@ def person_subsets(rows, settings):
 
 
 class ManifestDataset(Dataset):
-    def __init__(self, rows, root, preprocessing, class_mapping=None):
+    def __init__(self, rows, root, preprocessing, class_mapping=None, *, training=False):
+        if training and any(row["split"] != "train" for row in rows):
+            raise ValueError("Random augmentation is allowed only for train rows")
+        self.training = training
         self.rows, self.root = rows, Path(root)
         self.preprocessing, self.class_mapping = preprocessing, class_mapping
 
@@ -142,7 +144,7 @@ class ManifestDataset(Dataset):
         if hashlib.sha256(content).hexdigest() != row["sha256"]:
             raise ValueError("Prepared image bytes no longer match the manifest SHA256")
         with Image.open(io.BytesIO(content)) as image:
-            tensor, mask, geometry = prepare_image(image, self.preprocessing)
+            tensor, mask, geometry = prepare_image(image, self.preprocessing, training=self.training)
         return {"image": tensor, "content_mask": mask, "geometry": geometry,
                 **{key: row[key] for key in ("identity", "group", "database", "session", "pixel_sha256")},
                 "sample_key": fingerprint([row["archive"], row["member"]])}
@@ -250,10 +252,8 @@ def make_training_loader(config):
         raise ValueError("Selected training subset is empty")
     if config["model"]["num_classes"] not in (None, len(mapping)):
         raise ValueError("model.num_classes does not match selected training identities")
-    weights = timm.get_pretrained_cfg(config["model"]["timm_name"])
-    preprocessing = {"mean": list(weights.mean), "std": list(weights.std),
-                     "interpolation": weights.interpolation, "input_size": config["model"]["input_size"]}
-    dataset = ManifestDataset(train_rows, config["data"]["root"], preprocessing, mapping)
+    preprocessing = resolve_preprocessing(config["model"], config.get("preprocessing"))
+    dataset = ManifestDataset(train_rows, config["data"]["root"], preprocessing, mapping, training=True)
     settings = config["training"]
     sampler = PKBatchSampler(train_rows, settings["identities_per_batch"], settings["acquisitions_per_identity"],
                              config["data"]["sampler_seed"], settings.get("batches_per_epoch"))
@@ -261,7 +261,7 @@ def make_training_loader(config):
                   "subset_id": fingerprint([audit["manifest_sha256"], audit["filter_id"], config["data"]["subset_seed"], selected]),
                   "subset_fraction": float(config["data"]["subset_fraction"]),
                   "class_mapping_id": fingerprint(mapping), "sampler_id": fingerprint(sampler.metadata),
-                  "preprocessing_id": fingerprint(preprocessing), "subset_seed": config["data"]["subset_seed"],
+                  "preprocessing_id": preprocessing_id(preprocessing), "augmentation_id": fingerprint(preprocessing["augmentation"]), "subset_seed": config["data"]["subset_seed"],
                   "sampler_seed": config["data"]["sampler_seed"], "split_seed": config["data"]["split_seed"]}
     artifact_dir = Path(config["data"]["artifact_dir"]) / fingerprint(provenance)[:20]
     artifact_dir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,4 @@
+# Keep the shared deterministic transform, disabling training-only randomness.
+preprocessing:
+  augmentation:
+    enabled: false

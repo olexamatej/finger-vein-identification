@@ -6,13 +6,15 @@ import numpy as np
 import torch
 
 from src.models import build_model
+from src.preprocessing import preprocessing_id
 
 
 def load_model(path: str | Path, device: str = "cpu"):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     config = checkpoint["config"]
     # All trained weights are in the checkpoint; do not fetch ImageNet again.
-    model = build_model({**config["model"], "initialization": "scratch"})
+    model = build_model({**config["model"], "initialization": "scratch"},
+                        preprocessing=checkpoint.get("preprocessing") or config.get("preprocessing"))
     model.load_state_dict(checkpoint["model"], strict=True)
     model.checkpoint_revision = config["model"]["checkpoint_revision"]
     return model.to(device).eval(), checkpoint
@@ -31,7 +33,8 @@ def save_checkpoint(path, model, optimizer, scheduler, scaler, config, epoch, hi
     sampler = loader_sampler(loader)
     state = {
         "config": config, "class_mapping": getattr(getattr(loader, "dataset", None), "class_mapping", None), "epoch": epoch, "history": history, "best": best,
-        "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+        "model": model.state_dict(), "preprocessing": model.preprocessing,
+        "preprocessing_id": preprocessing_id(model.preprocessing), "optimizer": optimizer.state_dict(),
         "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(),
         "rng": {"torch": torch.get_rng_state(), "python": random.getstate(),
                 "numpy": (numpy_state[0], torch.tensor(numpy_state[1].astype(np.int64)), *numpy_state[2:]),

@@ -1,4 +1,4 @@
-"""Enroll or match already-preprocessed tensor batches using a saved checkpoint."""
+"""Encode, enroll, or match images with checkpoint preprocessing (or prepared tensors)."""
 import argparse
 import json
 from pathlib import Path
@@ -7,25 +7,48 @@ import sys
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.inference import enroll, match
+from src.checkpoints import load_model
+from src.inference import checkpoint_hash, encode_images, enroll, match
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("enroll", "match"))
+    parser.add_argument("mode", choices=("encode", "enroll", "match"))
     parser.add_argument("--checkpoint", required=True, type=Path)
-    parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--gallery", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path, help="Already-preprocessed tensor bundle")
+    source.add_argument("--image", action="append", type=Path, help="Raw image path; repeat for multiple images")
+    parser.add_argument("--identity", action="append", help="Stable finger ID for each --image during enrollment")
+    parser.add_argument("--gallery", type=Path)
+    parser.add_argument("--output", type=Path, help="Embedding/mask/geometry output for encode")
     parser.add_argument("--threshold", type=float)
     parser.add_argument("--calibration", type=Path)
     parser.add_argument("--database")
     parser.add_argument("--preprocessing-id")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
-    inputs = torch.load(args.input, map_location="cpu", weights_only=True)
+    if args.mode == "encode":
+        if not args.image or not args.output:
+            parser.error("encode requires --image and --output")
+        model, _ = load_model(args.checkpoint, args.device)
+        encoded = encode_images(model, args.image)
+        encoded["checkpoint_sha256"] = checkpoint_hash(args.checkpoint)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(encoded, args.output)
+        print(json.dumps({"output": str(args.output), "embedding_shape": list(encoded["embeddings"].shape),
+                          "mask_shape": list(encoded["content_masks"].shape), "preprocessing_id": encoded["preprocessing_id"]}))
+        return
+    if not args.gallery:
+        parser.error("enroll/match requires --gallery")
+    inputs = torch.load(args.input, map_location="cpu", weights_only=True) if args.input else args.image
     if args.mode == "enroll":
+        if args.image:
+            if not args.identity or len(args.identity) != len(args.image):
+                parser.error("Enrollment requires one --identity for each --image")
+            inputs = [(args.image, args.identity)]
         gallery = enroll(args.checkpoint, inputs, args.gallery, device=args.device, preprocessing_id=args.preprocessing_id)
-        print(json.dumps({"gallery": str(args.gallery), "acquisitions": len(gallery["identities"])}))
+        print(json.dumps({"gallery": str(args.gallery), "acquisitions": len(gallery["identities"]),
+                          "preprocessing_id": gallery["preprocessing_id"]}))
     else:
         print(json.dumps(match(args.checkpoint, inputs, args.gallery,
                                threshold=args.threshold, device=args.device, calibration_path=args.calibration,

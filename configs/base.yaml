@@ -79,3 +79,11 @@ tracking:
   name: null
   tags: []
   mode: null  # Uses WANDB_MODE when set; otherwise the SDK defaults to online.
+
+preprocessing:
+  augmentation:
+    enabled: true  # Training manifest loader only; validation/inference stay deterministic.
+    rotation_degrees: 5.0
+    translation_fraction: 0.05
+    brightness: 0.05
+    contrast: 0.0  # Contrast enhancement/jitter is reserved for an explicit ablation.

@@ -12,6 +12,7 @@ import yaml
 from src.checkpoints import loader_sampler, load_model, restore_random_state, save_checkpoint
 from src.losses import embedding_loss
 from src.models import build_model
+from src.preprocessing import resolve_preprocessing
 from src.tracking import log_epoch, tracking_run
 
 
@@ -24,6 +25,10 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     """
     if validate is not None and hasattr(validate, "metadata"):
         config = {**config, "validation": validate.metadata}
+    config = {**config, "preprocessing": resolve_preprocessing(config["model"], config.get("preprocessing"))}
+    dataset_preprocessing = getattr(getattr(loader, "dataset", None), "preprocessing", config["preprocessing"])
+    if dataset_preprocessing != config["preprocessing"]:
+        raise ValueError("Training loader preprocessing differs from model/checkpoint configuration")
     settings = config["training"]
     if settings["optimizer"] != "adamw" or settings["loss"] != "cross_entropy_batch_hard_triplet":
         raise ValueError("Supported training setup: adamw and cross_entropy_batch_hard_triplet")
@@ -54,12 +59,14 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
             raise ValueError("Resume data fingerprint, subset, preprocessing, sampler or training seed changed")
         if checkpoint.get("class_mapping") != getattr(getattr(loader, "dataset", None), "class_mapping", None):
             raise ValueError("Resume training class mapping changed")
+        if config.get("preprocessing") != expected.get("preprocessing", config.get("preprocessing")):
+            raise ValueError("Resume preprocessing or training augmentation changed")
         if config.get("validation") != expected.get("validation"):
             raise ValueError("Resume must use the saved validation protocol")
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
             raise ValueError("Resume must use the saved model and training settings")
     else:
-        model = build_model(config["model"]).to(device)
+        model = build_model(config["model"], preprocessing=config["preprocessing"]).to(device)
     resolved = {**config, "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     heads = list(model.projection.parameters()) + list(model.classifier.parameters())
     transfer = config["model"]["initialization"] == "imagenet"

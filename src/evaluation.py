@@ -160,7 +160,7 @@ def write_result(path, result):
 
 def embed_protocol(model, bundle):
     """Extract embeddings from an externally prepared image protocol."""
-    from src.inference import encode
+    from src.inference import encode, encode_images
     _check_protocol(bundle)
     databases = {}
     for database, protocol in bundle["databases"].items():
@@ -170,7 +170,13 @@ def embed_protocol(model, bundle):
             if "embeddings" in part:
                 raise ValueError("Model validation requires image tensors, not cached embeddings from another model")
             partitions[name] = {key: value for key, value in part.items() if key != "images"}
-            partitions[name]["embeddings"] = encode(model, part["images"])
+            if isinstance(part["images"], torch.Tensor):
+                partitions[name]["embeddings"] = encode(model, part["images"])
+            else:
+                prepared = encode_images(model, part["images"])
+                if prepared["preprocessing_id"] != bundle["preprocessing_id"]:
+                    raise ValueError("Raw protocol preprocessing_id does not match checkpoint preprocessing")
+                partitions[name]["embeddings"] = prepared["embeddings"]
         databases[database] = {**protocol, **partitions}
     return {**bundle, "databases": databases}
 

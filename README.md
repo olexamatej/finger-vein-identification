@@ -391,9 +391,9 @@ uv run python scripts/infer.py match --checkpoint checkpoints/my-run/latest.pt \
   --input /private/path/probes.pt --gallery runs/gallery.pt
 ```
 
-Occlusion, grayscale enhancement, resizing, and other input changes belong in an
-external preparation step or loader transform. The training and matching code
-receives the resulting tensors. This completes the requested model lifecycle;
+Grayscale conversion, resizing, normalization and padding now use the shared
+preprocessing described below. Occlusion and optional contrast enhancement remain
+separate explicit transforms/ablations. Prepared tensor inputs are still supported. This completes the requested model lifecycle;
 extended metrics/reporting, experiment orchestration, explanation/latency studies,
 and subdivision from the broader plan remain future work.
 
@@ -620,5 +620,94 @@ The dataset reuses `prepare_image` for grayscale repetition, aspect-preserving
 resize, normalization and padding. `dataset.sample(index)` exposes the image,
 valid-content mask, geometry and stable metadata. Integer labels are provided
 only for training; validation/test code must keep stable identity strings.
-Training-only random augmentation, frozen evaluation protocol generation, and
-manifest-to-calibrated-evaluation integration remain the next steps.
+Training-only random augmentation is now part of the shared preprocessing below.
+Frozen evaluation protocol generation and manifest-to-calibrated-evaluation
+integration remain the next steps.
+
+## Shared preprocessing for training and image inference
+
+`src/preprocessing.py` is the single implementation for the manifest loader,
+model inspection, image enrollment/matching, and raw-image evaluation protocols.
+`resolve_preprocessing` resolves normalization and interpolation from the named
+timm checkpoint for both scratch and ImageNet initialization. The resolved
+contract is saved in the config and checkpoint, including its fingerprint.
+Checkpoint loading restores those saved settings for inference.
+
+The deterministic sequence is EXIF orientation -> grayscale -> aspect-preserving
+resize -> repeat into three channels -> checkpoint normalization -> symmetric
+letterbox padding. Padding is zero in normalized space. The returned boolean
+content mask excludes padding and any empty area introduced by training geometry;
+it describes valid image content, not anatomical vein segmentation. Normalized
+channel values can differ because the checkpoint uses separate channel means/stds.
+
+`prepare_image(image, settings)` returns `(tensor, content_mask, geometry)`.
+`prepare_images(paths_or_pil_images, settings)` batches those results.
+Geometry records the orientation-corrected original size, actual resized size,
+scale per axis, letterbox padding, and any subsequent affine transform. These
+are ordered operations: resize/pad first, affine second, including clipping at
+the fixed-size output boundary. Photometric factors are recorded separately.
+
+Only `ManifestDataset(..., training=True)` enables stochastic transforms, and it
+rejects validation/test rows. Defaults in `configs/base.yaml` are:
+
+```yaml
+preprocessing:
+  augmentation:
+    enabled: true
+    rotation_degrees: 5.0
+    translation_fraction: 0.05
+    brightness: 0.05
+    contrast: 0.0
+```
+
+Brightness is sampled in [0.95,1.05]. Rotation is within +/-5 degrees and
+translation within +/-5% of the output size (rounded to integer pixels). The
+image and mask receive the same affine geometry; masks use nearest-neighbor
+interpolation and empty output pixels are reset to normalized zero. Evaluation,
+validation and inference never sample these parameters, even when augmentation
+is enabled in the checkpoint. Training randomness uses the saved torch RNG;
+exact epoch-boundary resume is tested with the manifest loader.
+
+Contrast jitter defaults to zero. CLAHE, autocontrast, flips, random crops, MixUp,
+CutMix and random erasing are not applied. Contrast enhancement remains a future
+explicit ablation. Photometric and geometric stages are separate ordinary code
+blocks and can be extended without replacing the shared normalization/letterbox
+path. Unsupported options fail rather than silently doing nothing.
+
+Use `--override configs/preprocessing/no_augmentation.yaml` to disable training
+randomness. Changing augmentation settings invalidates resume via the saved
+augmentation/config fingerprint. The deterministic `preprocessing_id` excludes
+training-only randomness, so the extraction identity describes the transform
+actually used for enrollment and probes. Changing size, normalization,
+interpolation, grayscale, geometry policy or implementation version changes it.
+
+The raw-image CLI uses the saved checkpoint settings automatically:
+
+```bash
+# Save embeddings, complete content masks, geometry, and provenance.
+uv run python scripts/infer.py encode --checkpoint checkpoints/my-run/latest.pt \
+  --image /private/finger.png --output outputs/finger-embedding.pt
+
+# Multiple --image / --identity pairs can enroll a gallery.
+uv run python scripts/infer.py enroll --checkpoint checkpoints/my-run/latest.pt \
+  --image /private/gallery-a.png --identity finger-a \
+  --image /private/gallery-b.png --identity finger-b --gallery runs/gallery.pt
+
+uv run python scripts/infer.py match --checkpoint checkpoints/my-run/latest.pt \
+  --image /private/probe.png --gallery runs/gallery.pt
+```
+
+`encode_images(model, paths_or_pil_images)` returns embeddings, `content_masks`,
+`geometry`, and the computed preprocessing ID. Raw-image matching also returns
+per-probe geometry and valid-content pixel counts. Gallery and raw probes must
+have the same computed ID; a manual alias cannot override the actual transform.
+Calibrated matching still uses `--calibration ... --database ...` and its stored
+threshold unchanged. No attention map or vein segmentation is implied by these
+masks.
+
+Existing `--input` prepared tensor routes remain available and bypass image
+preparation; callers must supply tensors matching the checkpoint transform.
+For evaluation protocols, `images` may now be either prepared tensors or a list
+of image path **strings**. With paths, use the checkpoint's computed preprocessing
+ID in the bundle; the evaluator prepares them identically to inference and
+rejects an ID mismatch. Protocol/sample selection remains external.
