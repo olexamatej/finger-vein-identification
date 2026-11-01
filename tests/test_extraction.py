@@ -11,9 +11,9 @@ import torch
 
 from scripts.evaluate import main as evaluate_cli
 from src.checkpoints import load_model
-from src.config import extraction_override
+from src.config import PROJECT_ROOT, extraction_override, load_config
 from src.evaluation import embed_protocol, make_validator
-from src.extraction import encode_images
+from src.extraction import encode, encode_images
 from src.inference import enroll_protocol
 from src.protocols import load_protocol, prepare_protocols
 from src.data import make_training_loader
@@ -50,6 +50,52 @@ class ExtractionTests(unittest.TestCase):
                 for database in result["databases"].values():
                     self.assertEqual(database["target_fmr"], .25 if not override else .5)
                     self.assertLessEqual(database["achieved_fmr"], database["target_fmr"])
+
+    def test_legacy_checkpoint_uses_shared_default_and_overrides_remain_bounded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, _, _ = self.prepare(root)
+            saved = torch.load(checkpoint, weights_only=True)
+            saved["config"]["runtime"].pop("extraction_batch_size")
+            legacy = root/"legacy.pt"
+            torch.save(saved, legacy)
+            default = load_config(PROJECT_ROOT/"configs/experiments/deit_tiny.yaml")["runtime"]["extraction_batch_size"]
+            images = torch.randn(default+1, 3, 224, 224, generator=torch.Generator().manual_seed(1))
+            modern, _ = load_model(checkpoint)
+            self.assertEqual(modern.extraction_batch_size, 3)
+            reference = encode(modern, images)
+            for source, override, expected, count in ((legacy, None, default, len(images)),
+                    (checkpoint, 2, 2, 7), (legacy, 2, 2, 7)):
+                with self.subTest(source=source.name, override=override):
+                    model, _ = load_model(source, extraction_batch_size=override)
+                    self.assertEqual(model.extraction_batch_size, expected)
+                    with patch.object(model, "encode", wraps=model.encode) as encoding:
+                        actual = encode(model, images[:count])
+                    sizes = [len(call.args[0]) for call in encoding.call_args_list]
+                    self.assertLessEqual(max(sizes), expected)
+                    self.assertEqual(sum(sizes), count)
+                    self.assertGreater(len(sizes), 1)
+                    torch.testing.assert_close(actual, reference[:count], atol=1e-5, rtol=1e-5)
+
+    def test_invalid_checkpoint_and_explicit_batch_sizes_fail_before_model_creation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, _, _ = self.prepare(root)
+            for invalid in (0, -1, True, 1.0, "3", float("nan")):
+                with self.subTest(override=invalid), patch("src.checkpoints.build_model") as factory:
+                    with self.assertRaisesRegex(ValueError, "runtime.extraction_batch_size"):
+                        load_model(checkpoint, extraction_batch_size=invalid)
+                    factory.assert_not_called()
+            saved = torch.load(checkpoint, weights_only=True)
+            malformed = root/"malformed.pt"
+            for invalid in (None, 0, -1, True, 1.0, "3", float("nan")):
+                saved["config"]["runtime"]["extraction_batch_size"] = invalid
+                torch.save(saved, malformed)
+                for override in (None, 2):
+                    with self.subTest(saved=invalid, override=override), patch("src.checkpoints.build_model") as factory:
+                        with self.assertRaisesRegex(ValueError, "runtime.extraction_batch_size"):
+                            load_model(malformed, extraction_batch_size=override)
+                        factory.assert_not_called()
 
     def test_yaml_batch_size_controls_all_extraction_without_changing_embeddings(self):
         with tempfile.TemporaryDirectory() as temporary:
