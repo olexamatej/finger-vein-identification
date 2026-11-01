@@ -34,7 +34,8 @@ gallery, session 2 for probes. Open-set enrollment is by person. Protocol IDs,
 acquisitions and within-database pairs are model/seed independent. Configure
 budgets and optional disjoint validation pools under `protocol` in YAML.
 
-Train using the printed **val-closed.json** path:
+Train using the printed **val-closed.json** path (`--validation` and
+`--calibration-protocol` accept frozen JSON protocols only):
 
 ```bash
 uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
@@ -82,7 +83,9 @@ uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
 
 `runtime.extraction_batch_size` controls validation, evaluation, enrollment and
 image inference, independently of the training P×K batch. Saved checkpoints use
-their recorded value. For inference/evaluation only, override batching with
+their recorded value; legacy checkpoints without it use the shared base YAML
+default. Explicit overrides take precedence; invalid batch sizes are rejected.
+For inference/evaluation only, override batching with
 `--override configs/runtime/small_extraction.yaml` (no model/data changes).
 
 `encode` saves embeddings, content masks and geometry. Augmentation is training
