@@ -98,7 +98,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
             raise ValueError("Resume must use the saved model and training settings")
     else:
-        model = build_model(config["model"], preprocessing=config["preprocessing"]).to(device)
+        model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"]).to(device)
     resolved = {**config, "input_kind": "synthetic" if synthetic else "manifest", "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     gate = parameter_gate(config, model)
     (output / "parameter-gate.json").write_text(json.dumps(gate, indent=2) + "\n")

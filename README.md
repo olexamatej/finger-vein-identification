@@ -57,7 +57,8 @@ uv run python scripts/evaluate.py --mode evaluate --split val \
 # Repeat evaluation with val-closed.json for the separate closed-set result.
 ```
 
-Thresholds are fixed, per database, and bound to checkpoint/preprocessing. A
+Calibration defaults to the checkpoint YAML `protocol.target_fmr`; an explicit
+`--target-fmr` override is recorded in the artifact. Thresholds are fixed, per database, and bound to checkpoint/preprocessing. A
 calibrated match rejects another database's gallery. For protocol enrollment use
 `infer.py enroll --checkpoint PATH --protocol val-open.json --database fv_usm
 --gallery runs/gallery.pt`; person/protocol metadata are saved with the gallery.
@@ -73,6 +74,11 @@ uv run python scripts/infer.py enroll --checkpoint checkpoints/deit/best.pt \
 uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
   --image /private/probe.png --gallery runs/gallery.pt
 ```
+
+`runtime.extraction_batch_size` controls validation, evaluation, enrollment and
+image inference, independently of the training P×K batch. Saved checkpoints use
+their recorded value. For inference/evaluation only, override batching with
+`--override configs/runtime/small_extraction.yaml` (no model/data changes).
 
 `encode` saves embeddings, content masks and geometry. Augmentation is training
 only: +/-5 degrees, +/-5% translation, +/-5% brightness; contrast remains off.

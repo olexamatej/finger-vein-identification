@@ -8,11 +8,13 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
+from src.config import extraction_override
 from src.inference import checkpoint_hash, encode_images, enroll, enroll_protocol, match
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--override", action="append", default=[], type=Path, help="Runtime extraction YAML only")
     parser.add_argument("mode", choices=("encode", "enroll", "match"))
     parser.add_argument("--checkpoint", required=True, type=Path)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -27,11 +29,12 @@ def main():
     parser.add_argument("--database")
     parser.add_argument("--preprocessing-id")
     parser.add_argument("--device", default="cpu")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    size = extraction_override(args.override)
     if args.mode == "encode":
         if not args.image or not args.output:
             parser.error("encode requires --image and --output")
-        model, _ = load_model(args.checkpoint, args.device)
+        model, _ = load_model(args.checkpoint, args.device, extraction_batch_size=size)
         encoded = encode_images(model, args.image)
         encoded["checkpoint_sha256"] = checkpoint_hash(args.checkpoint)
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +47,7 @@ def main():
     if args.protocol:
         if args.mode != "enroll" or not args.database:
             parser.error("--protocol requires enroll and --database")
-        gallery = enroll_protocol(args.checkpoint, args.protocol, args.gallery, args.database, device=args.device)
+        gallery = enroll_protocol(args.checkpoint, args.protocol, args.gallery, args.database, device=args.device, extraction_batch_size=size)
         print(json.dumps({"gallery": str(args.gallery), "database": gallery["database"],
                           "acquisitions": len(gallery["identities"])}))
         return
@@ -56,13 +59,13 @@ def main():
             if not args.identity or len(args.identity) != len(args.image):
                 parser.error("Enrollment requires one --identity for each --image")
             inputs = [(args.image, args.identity)]
-        gallery = enroll(args.checkpoint, inputs, args.gallery, device=args.device, preprocessing_id=args.preprocessing_id, database=args.database)
+        gallery = enroll(args.checkpoint, inputs, args.gallery, device=args.device, preprocessing_id=args.preprocessing_id, database=args.database, extraction_batch_size=size)
         print(json.dumps({"gallery": str(args.gallery), "acquisitions": len(gallery["identities"]),
                           "preprocessing_id": gallery["preprocessing_id"]}))
     else:
         print(json.dumps(match(args.checkpoint, inputs, args.gallery,
                                threshold=args.threshold, device=args.device, calibration_path=args.calibration,
-                               database=args.database, preprocessing_id=args.preprocessing_id), indent=2))
+                               database=args.database, preprocessing_id=args.preprocessing_id, extraction_batch_size=size), indent=2))
 
 
 if __name__ == "__main__":
