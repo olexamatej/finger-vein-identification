@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import yaml
+from src.preprocessing import resolve_preprocessing
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,4 +77,5 @@ def load_config(path: str | Path, overrides: dict | None = None, *, overlays=())
     for section, keys in (("data", ("root", "manifest", "artifact_dir")), ("runtime", ("output_dir",))):
         for key in keys:
             base[section][key] = str((PROJECT_ROOT / base[section][key]).resolve())
+    base["preprocessing"] = resolve_preprocessing(model, base.get("preprocessing"))
     return base
