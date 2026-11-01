@@ -222,3 +222,18 @@ def extraction_override(paths):
         size = overlay["runtime"]["extraction_batch_size"]
         _number("runtime.extraction_batch_size", size, 1, integer=True)
     return size
+
+
+def resolve_extraction_batch_size(runtime, override=None):
+    """Use an override, saved batch, or the shared YAML default for legacy files."""
+    key = "extraction_batch_size"
+    if key in runtime:
+        _number(f"runtime.{key}", runtime[key], 1, integer=True)
+    if override is not None:
+        _number(f"runtime.{key} override", override, 1, integer=True)
+        return override
+    if key in runtime:
+        return runtime[key]
+    value = _read_yaml(PROJECT_ROOT / "configs/base.yaml")["runtime"][key]
+    _number(f"runtime.{key}", value, 1, integer=True)
+    return value
