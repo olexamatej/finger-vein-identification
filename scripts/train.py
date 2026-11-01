@@ -1,4 +1,4 @@
-"""Train from already-preprocessed tensor batches, or run a synthetic dry run."""
+"""Train from the existing manifest, supplied tensor batches, or a synthetic dry run."""
 import argparse
 import json
 from pathlib import Path
@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.config import load_config
 from src.training import train
 from src.evaluation import make_validator
+from src.data import make_training_loader
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
     elif args.batches:
         batches = torch.load(args.batches, map_location="cpu", weights_only=True)
     else:
-        parser.error("Provide --batches or --dry-run")
+        config, batches, _ = make_training_loader(config)
     validate = None
     if args.validation:
         bundle = torch.load(args.validation, map_location="cpu", weights_only=True)

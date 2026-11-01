@@ -73,7 +73,7 @@ def load_config(path: str | Path, overrides: dict | None = None, *, overlays=())
         raise ValueError("occlusion.fractions must be in (0, 1)")
     if type(occlusion["placements"]) is not int or occlusion["placements"] < 1:
         raise ValueError("occlusion.placements must be positive")
-    for section, keys in (("data", ("root", "manifest")), ("runtime", ("output_dir",))):
+    for section, keys in (("data", ("root", "manifest", "artifact_dir")), ("runtime", ("output_dir",))):
         for key in keys:
             base[section][key] = str((PROJECT_ROOT / base[section][key]).resolve())
     return base

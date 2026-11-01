@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import yaml
 
-from src.checkpoints import load_model, restore_random_state, save_checkpoint
+from src.checkpoints import loader_sampler, load_model, restore_random_state, save_checkpoint
 from src.losses import embedding_loss
 from src.models import build_model
 from src.tracking import log_epoch, tracking_run
@@ -50,6 +50,10 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if resume:
         model, checkpoint = load_model(resume, str(device))
         expected = checkpoint["config"]
+        if config.get("data_provenance") != expected.get("data_provenance") or config["runtime"]["seed"] != expected["runtime"]["seed"]:
+            raise ValueError("Resume data fingerprint, subset, preprocessing, sampler or training seed changed")
+        if checkpoint.get("class_mapping") != getattr(getattr(loader, "dataset", None), "class_mapping", None):
+            raise ValueError("Resume training class mapping changed")
         if config.get("validation") != expected.get("validation"):
             raise ValueError("Resume must use the saved validation protocol")
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
@@ -92,7 +96,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
             model.backbone.requires_grad_(not frozen)
             if frozen:
                 model.backbone.eval()
-            sampler = getattr(loader, "sampler", None)
+            sampler = loader_sampler(loader)
             if hasattr(sampler, "set_epoch"):
                 sampler.set_epoch(epoch)
             totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
