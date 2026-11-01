@@ -9,14 +9,15 @@ model:
 runtime:
   device: cpu
   seed: 42
-  batch_size: 2
+  batch_size: 2  # Synthetic inspection only; training uses P x K.
+  extraction_batch_size: 64
   num_threads: 2
   output_dir: runs/model-inspection
 data:
   root: datasets/prepared
   manifest: datasets/prepared/manifest.csv
   artifact_dir: runs/data
-  # Read the saved assignment; never regenerate splits when loading a model.
+  # Methodological invariants: not experimental knobs; never resplit here.
   split_policy: existing_manifest
   splits: {train: train, validation: val, test: test}
   person_column: group
@@ -36,7 +37,6 @@ data:
   fv_usm_view: extractedvein
   exclude_nupt: true
 training:
-  seeds: [42, 67, 69]
   loss: cross_entropy_batch_hard_triplet
   optimizer: adamw
   max_epochs: 200
@@ -63,18 +63,9 @@ protocol:
   max_people_per_database: null
   max_probes_per_identity: null
   validation_calibration_fraction: null  # null = explicitly shared selection/calibration pool
-# Evaluation configuration only; inspect_models does not run evaluation/masking.
+# Unsupported phases: activation fails explicitly.
 occlusion:
   enabled: false
-  seed: 42
-  split: test
-  target: probes  # Gallery remains clean.
-  area: valid_content  # Excludes letterbox padding.
-  fill_value: 0.0  # In normalized pixel space.
-  scattered_grid: [16, 16]  # Common input-space grid, independent of tokenizer.
-  types: [block, scattered]
-  fractions: [0.1, 0.25, 0.4, 0.6]
-  placements: 5
 selector:
   mode: none
 

@@ -1,5 +1,0 @@
-occlusion:
-  enabled: true
-  types: [scattered]
-  fractions: [0.1, 0.25, 0.4, 0.6]
-  placements: 5

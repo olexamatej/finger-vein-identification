@@ -1,5 +1,8 @@
-"""Load shared defaults, a model YAML, and optional YAML overrides."""
+"""Load and validate project YAML; timm owns validation of model.kwargs."""
+from copy import deepcopy
+import math
 from pathlib import Path
+import re
 
 import yaml
 from src.preprocessing import resolve_preprocessing
@@ -7,15 +10,15 @@ from src.preprocessing import resolve_preprocessing
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _read_yaml(path: Path) -> dict:
-    with path.open(encoding="utf-8-sig") as stream:
-        config = yaml.safe_load(stream)
-    if not isinstance(config, dict):
+def _read_yaml(path):
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        value = yaml.safe_load(stream)
+    if not isinstance(value, dict):
         raise ValueError(f"Expected a configuration mapping: {path}")
-    return config
+    return value
 
 
-def _merge(base: dict, override: dict) -> dict:
+def _merge(base, override):
     result = dict(base)
     for key, value in override.items():
         result[key] = (_merge(result[key], value)
@@ -23,59 +26,184 @@ def _merge(base: dict, override: dict) -> dict:
     return result
 
 
-def load_config(path: str | Path, overrides: dict | None = None, *, overlays=()) -> dict:
+def _check_keys(value, schema, prefix=""):
+    if not isinstance(value, dict):
+        raise ValueError(f"{prefix or 'config'} must be a mapping")
+    for key in value.keys() - schema.keys():
+        raise ValueError(f"Unknown configuration key: {prefix + '.' if prefix else ''}{key}")
+    for key, item in value.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if path in ("model.kwargs", "parameter_gate_result", "protocol.gallery_sessions", "protocol.probe_sessions"):
+            if not isinstance(item, dict):
+                raise ValueError(f"{path} must be a mapping")
+        elif isinstance(schema[key], dict):
+            _check_keys(item, schema[key], path)
+
+
+def _number(path, value, minimum=0, maximum=None, *, integer=False, inclusive=True):
+    kinds = (int,) if integer else (int, float)
+    if type(value) not in kinds or not math.isfinite(value):
+        raise ValueError(f"{path} must be a finite {'integer' if integer else 'number'}")
+    if value < minimum or (not inclusive and value == minimum) or (maximum is not None and value > maximum):
+        raise ValueError(f"{path} is outside its supported range")
+
+
+def _text(path, value, optional=False):
+    if optional and value is None:
+        return
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{path} must be a nonempty string")
+
+
+def validate_config(config):
+    config = deepcopy(config)
+    defaults = _read_yaml(PROJECT_ROOT / "configs/base.yaml")
+    schema = deepcopy(defaults)
+    schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None)
+    schema["preprocessing"].update({k: None for k in
+        ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value")})
+    schema["pilot"] = dict.fromkeys(("database", "pause_after_epochs", "max_cross_entropy", "min_training_accuracy", "output_dir"))
+    schema["validation"] = dict.fromkeys(("protocol_id", "preprocessing_id", "target_fmr", "calibration_protocol_id", "selection_calibration_pool"))
+    schema["data_provenance"] = dict.fromkeys(("manifest_sha256", "filter_id", "subset_id", "subset_fraction",
+        "class_mapping_id", "sampler_id", "preprocessing_id", "augmentation_id", "subset_seed", "sampler_seed", "split_seed", "pilot_rows_id"))
+    schema["parameter_gate_result"] = {}  # Recorded measurement, never an experiment option.
+    _check_keys(config, schema)
+    for section in defaults:
+        if section not in config:
+            raise ValueError(f"Missing configuration section: {section}")
+    m, r, d, t, p = (config[k] for k in ("model", "runtime", "data", "training", "protocol"))
+    for key in ("name", "timm_name"):
+        _text(f"model.{key}", m.get(key))
+    if m["initialization"] not in ("scratch", "imagenet"):
+        raise ValueError("model.initialization must be scratch or imagenet")
+    if m.get("scratch_only", False) and m["initialization"] != "scratch":
+        raise ValueError("This model is scratch-only")
+    if "scratch_only" in m and type(m["scratch_only"]) is not bool:
+        raise ValueError("model.scratch_only must be boolean")
+    if type(m["input_size"]) is not int or m["input_size"] not in (224, 288):
+        raise ValueError("model.input_size must be 224 or 288")
+    for key in ("embedding_dim", "feature_dim"):
+        _number(f"model.{key}", m.get(key), 1, integer=True)
+    if m["num_classes"] is not None:
+        _number("model.num_classes", m["num_classes"], 1, integer=True)
+    _text("model.checkpoint_revision", m["checkpoint_revision"], optional=True)
+    # No hand-maintained timm argument allowlist.
+    if not all(isinstance(k, str) for k in m["kwargs"]):
+        raise ValueError("model.kwargs keys must be timm argument names")
+    if "patch_size" in m["kwargs"]:
+        patch = m["kwargs"]["patch_size"]
+        _number("model.kwargs.patch_size", patch, 1, integer=True)
+        if m["input_size"] % patch:
+            raise ValueError("patch_size must divide input_size")
+    for key in ("batch_size", "extraction_batch_size", "num_threads"):
+        _number(f"runtime.{key}", r[key], 1, integer=True)
+    if not isinstance(r["device"], str) or not re.fullmatch(r"cpu|mps|cuda(?::[0-9]+)?", r["device"]):
+        raise ValueError("runtime.device must be cpu, mps, cuda, or cuda:N")
+    for section, values, keys in (("runtime", r, ("seed",)), ("data", d, ("split_seed", "subset_seed", "sampler_seed", "protocol_seed"))):
+        for key in keys:
+            _number(f"{section}.{key}", values[key], 0, 2**32-1, integer=True)
+    invariants = {"split_policy": "existing_manifest", "splits": {"train": "train", "validation": "val", "test": "test"},
+        "person_column": "group", "identity_column": "identity", "subset_unit": "person", "stratify_by": "database",
+        "nested_subsets": True, "exclude_nupt": True, "thu_view": "FV2", "mmcbnu_view": "ROIs", "fv_usm_view": "extractedvein"}
+    for key, expected in invariants.items():
+        if d[key] != expected or (type(expected) is bool and type(d[key]) is not bool):
+            raise ValueError(f"data.{key} is a methodological invariant: {expected}")
+    sources = {"finger_vein_database", "fv_usm", "mmcbnu", "thu"}
+    if not isinstance(d["sources"], list) or not d["sources"] or any(not isinstance(s, str) or s not in sources for s in d["sources"]) or len(set(d["sources"])) != len(d["sources"]):
+        raise ValueError("data.sources must select unique eligible vein databases")
+    _number("data.subset_fraction", d["subset_fraction"], 0, 1, inclusive=False)
+    if not isinstance(d["subset_fractions"], list) or not d["subset_fractions"]:
+        raise ValueError("data.subset_fractions must be a nonempty grid")
+    for value in d["subset_fractions"]:
+        _number("data.subset_fractions", value, 0, 1, inclusive=False)
+    if len(set(d["subset_fractions"])) != len(d["subset_fractions"]):
+        raise ValueError("data.subset_fractions must not contain duplicates")
+    if t["optimizer"] != "adamw" or t["loss"] != "cross_entropy_batch_hard_triplet":
+        raise ValueError("training supports adamw and cross_entropy_batch_hard_triplet")
+    for key in ("max_epochs", "validation_interval"):
+        _number(f"training.{key}", t[key], 1, integer=True)
+    for key in ("warmup_epochs", "head_warmup_epochs"):
+        _number(f"training.{key}", t[key], 0, t["max_epochs"], integer=True)
+    for key in ("identities_per_batch", "acquisitions_per_identity"):
+        _number(f"training.{key}", t[key], 2, integer=True)
+    if t["batches_per_epoch"] is not None:
+        _number("training.batches_per_epoch", t["batches_per_epoch"], 1, integer=True)
+    for key in ("scratch_lr", "backbone_lr", "head_lr", "gradient_clip_norm"):
+        _number(f"training.{key}", t[key], 0, inclusive=False)
+    for key in ("weight_decay", "triplet_margin", "triplet_weight"):
+        _number(f"training.{key}", t[key], 0)
+    if type(t["mixed_precision"]) is not bool:
+        raise ValueError("training.mixed_precision must be boolean")
+    _number("protocol.target_fmr", p["target_fmr"], 0)
+    if p["target_fmr"] >= 1:
+        raise ValueError("protocol.target_fmr must be in [0,1)")
+    for key in ("enrolled_person_fraction", "validation_calibration_fraction"):
+        if p[key] is not None:
+            _number(f"protocol.{key}", p[key], 0, inclusive=False)
+            if p[key] >= 1:
+                raise ValueError(f"protocol.{key} must be in (0,1)")
+    for key, minimum in (("max_people_per_database", 2), ("max_probes_per_identity", 1)):
+        if p[key] is not None:
+            _number(f"protocol.{key}", p[key], minimum, integer=True)
+    for key in ("gallery_sessions", "probe_sessions"):
+        if not isinstance(p[key], dict) or set(p[key]) - sources:
+            raise ValueError(f"protocol.{key} must map eligible database names to sessions")
+        for session in p[key].values():
+            _text(f"protocol.{key}", session)
+    if set(p["gallery_sessions"]) != set(p["probe_sessions"]) or "fv_usm" not in p["gallery_sessions"]:
+        raise ValueError("Session policy needs paired gallery/probe sessions, including FV-USM")
+    if any(p["gallery_sessions"][db] == p["probe_sessions"][db] for db in p["gallery_sessions"]):
+        raise ValueError("Gallery/probe sessions must differ")
+    if type(config["occlusion"]["enabled"]) is not bool or config["occlusion"]["enabled"]:
+        raise ValueError("occlusion.enabled=true is not implemented; keep false")
+    if config["selector"]["mode"] != "none":
+        raise ValueError("selector.mode supports only none; subdivision is not implemented")
+    tracking = config["tracking"]
+    if type(tracking["enabled"]) is not bool or tracking["mode"] not in (None, "online", "offline", "disabled"):
+        raise ValueError("Invalid tracking.enabled/mode")
+    for key in ("project", "entity", "name"):
+        _text(f"tracking.{key}", tracking[key], optional=key != "project")
+    if not isinstance(tracking["tags"], list) or any(not isinstance(tag, str) for tag in tracking["tags"]):
+        raise ValueError("tracking.tags must be a list of strings")
+    gate = config["parameter_gate"]
+    if type(gate["enabled"]) is not bool:
+        raise ValueError("parameter_gate.enabled must be boolean")
+    _number("parameter_gate.target", gate["target"], 0, inclusive=False)
+    _number("parameter_gate.ceiling", gate["ceiling"], 0, inclusive=False)
+    if not gate["target"] <= gate["ceiling"] < 1:
+        raise ValueError("Parameter gate requires 0 < target <= ceiling < 1")
+    for key in ("reference", "control"):
+        _text(f"parameter_gate.{key}", gate[key])
+    if not isinstance(gate["transformers"], list) or not gate["transformers"]:
+        raise ValueError("parameter_gate.transformers must list canonical config paths")
+    for path in gate["transformers"]:
+        _text("parameter_gate.transformers", path)
+    if "pilot" in config:
+        pilot = config["pilot"]
+        if pilot.keys() != schema["pilot"].keys():
+            raise ValueError("pilot settings must include all pilot YAML fields")
+        if pilot["database"] not in d["sources"]:
+            raise ValueError("pilot.database must be an enabled data source")
+        _number("pilot.pause_after_epochs", pilot["pause_after_epochs"], 1, t["max_epochs"]-1, integer=True)
+        _number("pilot.max_cross_entropy", pilot["max_cross_entropy"], 0)
+        _number("pilot.min_training_accuracy", pilot["min_training_accuracy"], 0, 1)
+        _text("pilot.output_dir", pilot["output_dir"])
+    for section, keys in (("data", ("root", "manifest", "artifact_dir")), ("runtime", ("output_dir",)), ("protocol", ("output_dir",))):
+        for key in keys:
+            _text(f"{section}.{key}", config[section][key])
+            config[section][key] = str((PROJECT_ROOT / config[section][key]).resolve())
+    config["preprocessing"] = resolve_preprocessing(m, config["preprocessing"])
+    return config
+
+
+def load_config(path, overrides=None, *, overlays=()):
     path = Path(path).resolve()
     config = _read_yaml(path)
     parent = config.pop("extends", None)
-    base = _read_yaml(path.parent / parent) if parent else {}
+    base = _read_yaml(path.parent / parent) if parent else _read_yaml(PROJECT_ROOT / "configs/base.yaml")
     if "extends" in base:
         raise ValueError("Only one shared base config is supported")
-    base = _merge(base, config)
+    result = _merge(base, config)
     for overlay in overlays:
-        base = _merge(base, _read_yaml(Path(overlay)))
-    base = _merge(base, overrides or {})
-
-    model, runtime = base["model"], base["runtime"]
-    for key in ("name", "timm_name"):
-        if not isinstance(model[key], str) or not model[key].strip():
-            raise ValueError(f"model.{key} must be a nonempty string")
-    if model["initialization"] not in ("scratch", "imagenet"):
-        raise ValueError("model.initialization must be scratch or imagenet")
-    if model["input_size"] not in (224, 288):
-        raise ValueError("model.input_size must be 224 or 288")
-    sizes = {key: model[key] for key in ("embedding_dim", "feature_dim")}
-    sizes.update({key: runtime[key] for key in ("batch_size", "num_threads")})
-    if model["num_classes"] is not None:
-        sizes["num_classes"] = model["num_classes"]
-    for key, value in sizes.items():
-        if type(value) is not int or value <= 0:
-            raise ValueError(f"{key} must be a positive integer")
-    if type(runtime["seed"]) is not int or not 0 <= runtime["seed"] < 2**32:
-        raise ValueError("runtime.seed must be an integer in [0, 2**32)")
-    if "patch_size" in model["kwargs"]:
-        patch = model["kwargs"]["patch_size"]
-        if type(patch) is not int or patch <= 0 or model["input_size"] % patch:
-            raise ValueError("patch_size must be a positive divisor of input_size")
-    data, occlusion = base["data"], base["occlusion"]
-    if data["split_policy"] != "existing_manifest":
-        raise ValueError("Use existing_manifest splits; this pipeline does not resplit prepared data")
-    if not 0 < data["subset_fraction"] <= 1:
-        raise ValueError("data.subset_fraction must be in (0, 1]")
-    if not data["subset_fractions"] or any(not 0 < f <= 1 for f in data["subset_fractions"]):
-        raise ValueError("data.subset_fractions must be in (0, 1]")
-    splits = list(data["splits"].values())
-    if len(splits) != 3 or len(set(splits)) != 3:
-        raise ValueError("Train/validation/test must select three different manifest splits")
-    if type(occlusion["enabled"]) is not bool:
-        raise ValueError("occlusion.enabled must be true or false")
-    if not occlusion["types"] or set(occlusion["types"]) - {"block", "scattered"}:
-        raise ValueError("occlusion.types must select block and/or scattered")
-    if not occlusion["fractions"] or any(not 0 < f < 1 for f in occlusion["fractions"]):
-        raise ValueError("occlusion.fractions must be in (0, 1)")
-    if type(occlusion["placements"]) is not int or occlusion["placements"] < 1:
-        raise ValueError("occlusion.placements must be positive")
-    for section, keys in (("data", ("root", "manifest", "artifact_dir")), ("runtime", ("output_dir",)), ("protocol", ("output_dir",))):
-        for key in keys:
-            base[section][key] = str((PROJECT_ROOT / base[section][key]).resolve())
-    base["preprocessing"] = resolve_preprocessing(model, base.get("preprocessing"))
-    return base
+        result = _merge(result, _read_yaml(overlay))
+    return validate_config(_merge(result, overrides or {}))

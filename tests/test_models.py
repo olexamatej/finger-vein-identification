@@ -35,14 +35,12 @@ class ModelPipelineTests(unittest.TestCase):
         config = load_config(CONFIGS / "deit_tiny.yaml", overlays=[
             PROJECT_ROOT / "configs/data/quarter.yaml",
             PROJECT_ROOT / "configs/data/fv_usm.yaml",
-            PROJECT_ROOT / "configs/occlusion/block.yaml",
             PROJECT_ROOT / "configs/ablations/deit_patch8.yaml",
         ])
         self.assertEqual(config["data"]["subset_fraction"], 0.25)
         self.assertEqual(config["data"]["sources"], ["fv_usm"])
         self.assertEqual(config["data"]["splits"]["validation"], "val")
-        self.assertTrue(config["occlusion"]["enabled"])
-        self.assertEqual(config["occlusion"]["types"], ["block"])
+        self.assertFalse(config["occlusion"]["enabled"])
         self.assertEqual(config["model"]["kwargs"]["patch_size"], 8)
         self.assertEqual(config["model"]["kwargs"]["depth"], 12)
         self.assertTrue(config["model"]["kwargs"]["dynamic_img_size"])

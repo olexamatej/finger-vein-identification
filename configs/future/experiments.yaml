@@ -1,0 +1,2 @@
+# Planning notes only; not a runnable config or override.
+training_seeds: [42, 67, 69]
