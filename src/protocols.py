@@ -15,6 +15,13 @@ def _ordered(rows, seed, tag):
     return sorted(rows, key=lambda r: (fingerprint([seed, tag, r["archive"], r["member"]]), r["path"]))
 
 
+def _unique_pixels(rows):
+    unique = {}
+    for row in rows:
+        unique.setdefault(row["pixel_sha256"], row)
+    return list(unique.values())
+
+
 def _partition(rows):
     return {"rows": rows, "identities": [r["identity"] for r in rows],
             "people": [r["group"] for r in rows], "pixel_sha256": [r["pixel_sha256"] for r in rows],
@@ -24,6 +31,8 @@ def _partition(rows):
 def build_protocol(rows, split, kind, settings, seed, *, pool="shared"):
     if split not in ("val", "test") or kind not in ("closed", "open"):
         raise ValueError("Protocols require val/test and closed/open")
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("protocol_seed must be an integer in [0,2**32)")
     by_database = defaultdict(list)
     for row in rows:
         if row["split"] == split:
@@ -46,27 +55,25 @@ def build_protocol(rows, split, kind, settings, seed, *, pool="shared"):
         gallery_session = settings["gallery_sessions"].get(db)
         probe_session = settings["probe_sessions"].get(db)
         for identity, acquisitions in sorted(fingers.items()):
-            unique, hashes = [], set()
-            for row in _ordered(acquisitions, seed, "acquisition"):
-                if row["pixel_sha256"] in hashes:
-                    excluded["duplicate_pixels"] += 1
-                else:
-                    unique.append(row)
-                    hashes.add(row["pixel_sha256"])
+            ordered = _ordered(acquisitions, seed, "acquisition")
+            unique = _unique_pixels(ordered)
+            if len(ordered) != len(unique):
+                excluded["duplicate_pixels"] += len(ordered) - len(unique)
             if len(unique) < 2:
                 excluded["finger_fewer_than_two_acquisitions"] += 1
                 continue
-            candidates = [r for r in unique if gallery_session is None or r["session"] == gallery_session]
+            candidates = [r for r in ordered if gallery_session is None or r["session"] == gallery_session]
             if not candidates:
                 excluded["finger_missing_gallery_session"] += 1
                 continue
-            gallery = candidates[0]
-            probes = [r for r in unique if r["pixel_sha256"] != gallery["pixel_sha256"]
-                      and (probe_session is None or r["session"] == probe_session)]
-            if not probes:
+            probe_candidates = _unique_pixels([r for r in ordered if probe_session is None or r["session"] == probe_session])
+            for gallery in candidates:
+                probes = [r for r in probe_candidates if r["pixel_sha256"] != gallery["pixel_sha256"]]
+                if probes:
+                    eligible[identity] = (gallery, probes, probe_candidates)
+                    break
+            else:
                 excluded["finger_missing_probe_acquisition_or_session"] += 1
-                continue
-            eligible[identity] = (gallery, probes, unique)
         eligible_people = sorted({g["group"] for g, _, _ in eligible.values()},
                                  key=lambda p: (fingerprint([seed, pool, db, "enrollment", p]), p))
         enrolled = set(eligible_people)

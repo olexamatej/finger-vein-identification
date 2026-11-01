@@ -91,3 +91,15 @@ Tokens are `HF_TOKEN` and `WANDB_API_KEY`; neither belongs in YAML or Git.
 ```bash
 HF_HUB_OFFLINE=1 uv run python -m unittest discover -s tests -v
 ```
+
+Bounded overfit + resume + **validation-only** integration pilot (fresh output):
+
+```bash
+HF_HUB_OFFLINE=1 uv run python scripts/pilot.py \
+  --config configs/experiments/deit_tiny.yaml --override configs/pilots/overfit.yaml \
+  --output checkpoints/overfit-pilot
+```
+
+The YAML fixes its tiny training batch, epoch budget and validation limits.
+Reports/calibration/gallery go to `runs/pilots/overfit-pilot/`. This is a pipeline
+check, not a recognition benchmark. No test metrics or experiment matrix run.

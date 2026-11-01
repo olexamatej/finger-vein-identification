@@ -27,6 +27,8 @@ def main():
     args = parser.parse_args()
     if args.dry_run and (args.batches or args.resume):
         parser.error("--dry-run cannot be combined with --batches or --resume")
+    if args.calibration_protocol and not args.validation:
+        parser.error("--calibration-protocol requires --validation")
     config = load_config(args.config, overlays=args.override)
     if args.dry_run:
         config["model"].update(initialization="scratch", num_classes=2)
