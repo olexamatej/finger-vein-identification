@@ -8,7 +8,7 @@ import torch
 from src.checkpoints import load_model
 
 
-def _checkpoint_hash(path):
+def checkpoint_hash(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -25,7 +25,7 @@ def encode(model, images: torch.Tensor, batch_size: int = 64) -> torch.Tensor:
     return embeddings
 
 
-def enroll(checkpoint, batches, output, *, device="cpu") -> dict:
+def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None) -> dict:
     """Batches contain preprocessed images and stable finger-identity strings."""
     model, _ = load_model(checkpoint, device)
     embeddings, identities = [], []
@@ -38,7 +38,7 @@ def enroll(checkpoint, batches, output, *, device="cpu") -> dict:
         raise ValueError("Gallery is empty")
     # Sorting defines tie-breaking independently of enrollment batch order.
     order = sorted(range(len(identities)), key=lambda i: identities[i])
-    gallery = {"checkpoint_sha256": _checkpoint_hash(checkpoint),
+    gallery = {"checkpoint_sha256": checkpoint_hash(checkpoint), "preprocessing_id": preprocessing_id,
                "identities": [identities[i] for i in order],
                "embeddings": torch.cat(embeddings)[order]}
     output = Path(output)
@@ -47,7 +47,8 @@ def enroll(checkpoint, batches, output, *, device="cpu") -> dict:
     return gallery
 
 
-def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu") -> list[dict]:
+def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
+          calibration_path=None, database=None, preprocessing_id=None) -> list[dict]:
     """Nearest enrolled finger; optional externally calibrated acceptance threshold.
 
     threshold=None performs closed-set matching. A numeric threshold enables
@@ -56,16 +57,26 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu") -> 
     if threshold is not None and not math.isfinite(threshold):
         raise ValueError("Cosine threshold must be finite (values above 1 reject all probes)")
     gallery = torch.load(gallery_path, map_location="cpu", weights_only=True)
-    if gallery["checkpoint_sha256"] != _checkpoint_hash(checkpoint):
+    if gallery["checkpoint_sha256"] != checkpoint_hash(checkpoint):
         raise ValueError("Gallery belongs to a different model checkpoint")
     model, _ = load_model(checkpoint, device)
+    if preprocessing_id is not None and gallery.get("preprocessing_id") != preprocessing_id:
+        raise ValueError("Gallery preprocessing does not match probe preprocessing")
+    if calibration_path is not None:
+        from src.evaluation import load_calibration
+        if threshold is not None or not database or not preprocessing_id:
+            raise ValueError("Calibrated matching requires database/preprocessing_id and no manual threshold")
+        artifact = load_calibration(calibration_path, gallery["checkpoint_sha256"], preprocessing_id=preprocessing_id)
+        if database not in artifact["databases"]:
+            raise ValueError("No calibration for the requested database")
+        threshold = artifact["databases"][database]["threshold"]
     probes = encode(model, images)
     enrolled = gallery["embeddings"]
     if enrolled.ndim != 2 or enrolled.shape[0] != len(gallery["identities"]) or enrolled.shape[1] != probes.shape[1] or not len(enrolled):
         raise ValueError("Invalid gallery shapes")
     if not torch.isfinite(enrolled).all() or not torch.allclose(enrolled.norm(dim=-1), torch.ones(len(enrolled)), atol=1e-5):
         raise ValueError("Gallery embeddings must be finite and normalized")
-    scores, indices = (probes @ enrolled.T).max(dim=1)
+    scores, indices = (probes.double() @ enrolled.double().T).clamp(-1, 1).max(dim=1)
     matches = []
     for score, index in zip(scores.tolist(), indices.tolist()):
         identity = gallery["identities"][index]

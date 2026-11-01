@@ -171,7 +171,8 @@ identity ani identické obrázky neprekrývajú medzi sadami.
 
 The pipeline is `load_config` -> `build_model` -> model forward. It stops at
 embeddings. Training/checkpoint/matching entry points are described below; full
-evaluation remains a later stage in [plan.md](plan.md).
+evaluation on supplied protocols is available below. The broader research stages
+remain in [plan.md](plan.md).
 
 `configs/base.yaml` holds shared defaults. Each YAML in `configs/experiments/`
 extends that base and defines its own model identifier, expected feature width,
@@ -335,8 +336,9 @@ Optionally pass `validate(model)` to `train`. It must use validation embeddings
 and return `{"fnmr": ..., "rank1": ...}`, with macro FNMR at the validation-only
 calibrated FMR and macro closed-set rank-1. The loop saves `best.pt` for lowest
 FNMR, breaking ties with higher rank-1. Without that callback, it saves latest
-only, without claiming a best model. Protocol generation, calibration and metrics
-are not implemented by the callback interface.
+only, without claiming a best model. Use make_validator from src/evaluation.py
+for the supplied-protocol validation path described below. Protocol construction
+remains external.
 
 For a synthetic one-step check, or an already-prepared tensor-batch bundle:
 
@@ -373,8 +375,8 @@ stores normalized embeddings and the checkpoint hash. Matching rejects a gallery
 from another checkpoint, uses cosine similarity, and breaks score ties by sorted
 identity. `threshold=None` is closed-set nearest-neighbor matching; a supplied
 validation-calibrated threshold enables rejection (`identity: null`). Equality is
-accepted. Full calibration artifacts and database-specific operating points are
-still separate work. Use the same externally prepared normalization, size, and
+accepted. The evaluation module below supplies checkpoint-bound calibration
+artifacts with separate database thresholds. Use the same externally prepared normalization, size, and
 channel handling for training, enrollment, and probes.
 
 The same operations are available for externally saved tensors:
@@ -392,7 +394,7 @@ uv run python scripts/infer.py match --checkpoint checkpoints/my-run/latest.pt \
 Occlusion, grayscale enhancement, resizing, and other input changes belong in an
 external preparation step or loader transform. The training and matching code
 receives the resulting tensors. This completes the requested model lifecycle;
-full evaluation/reporting, experiment orchestration, explanation/latency studies,
+extended metrics/reporting, experiment orchestration, explanation/latency studies,
 and subdivision from the broader plan remain future work.
 
 ## Weights & Biases and Hugging Face credentials
@@ -434,3 +436,118 @@ run when resuming. The context manager finishes a run on success or failure.
 
 W&B credentials and modes follow the SDK's
 [environment variables](https://github.com/wandb/wandb/blob/main/wandb/env.py).
+
+## Validation, calibration, and evaluation
+
+`src/evaluation.py` evaluates externally prepared gallery/probe protocols. It
+reports each database and macro averages for verification FMR/FNMR, closed-set
+rank-1/rank-5, known-probe correct-and-accepted rate (DIR), unknown-probe FPIR,
+and unknown rejection. Pairwise FMR and search FPIR have different denominators.
+Counts and empirical FMR resolution accompany the rates. Missing denominators
+produce JSON null; rank-5 is null when the gallery has fewer than five identities.
+Macro averages include databases with a defined value for each metric.
+
+A protocol bundle saved with `torch.save(bundle, path)` has this structure:
+
+```python
+bundle = {
+    "split": "val",  # "test" only for final evaluation
+    "protocol_id": "frozen-validation-protocol-v1",
+    "preprocessing_id": "grayscale-letterbox224-imagenet-v1",
+    "databases": {
+        "fv_usm": {
+            "gallery": {
+                "images": gallery_images,       # normalized [G,3,H,W] tensors
+                "identities": gallery_finger_ids,  # stable string IDs; one row per finger
+                "sample_keys": gallery_sample_keys,
+            },
+            "probes": {
+                "images": probe_images,
+                "identities": probe_finger_ids,  # includes unknown fingers for open-set metrics
+                "sample_keys": probe_sample_keys,
+            },
+            "pairs": verification_pairs,  # int64 [N,2]: (probe index, gallery index)
+        },
+    },
+}
+```
+
+Sample keys must be unique and gallery/probe acquisitions disjoint. Known probes
+have identities present in the gallery; unknown probes do not. Verification
+pairs are fixed externally before scoring and may include unknown fingers as
+impostors. Calibration needs genuine and impostor pairs in every database.
+Do not omit same-person/different-finger impostors or add cross-database pairs.
+Database filtering, person-disjoint splits, session rules, decoded-image duplicate
+checks, and choosing these assignments remain external preparation responsibilities.
+No protocol generator or dataset scan is added by this step.
+
+For cached embeddings, replace each `images` field with normalized
+`embeddings: [N,D]` and add `checkpoint_sha256` at the bundle root. The CLI checks
+that hash against the checkpoint. Image bundles are embedded using the selected
+checkpoint. `preprocessing_id` is your stable identifier for the full external
+transform/settings; change it when preprocessing changes. Protocol IDs must also
+change when sample assignments or pairs change. IDs describe provenance supplied
+by the caller; they do not inspect or enforce the external transforms themselves.
+
+Train with a prepared validation **image** bundle:
+
+```bash
+uv run python scripts/train.py --config configs/experiments/deit_tiny.yaml \
+  --batches /private/train-batches.pt --validation /private/validation-protocol.pt \
+  --output checkpoints/my-run
+```
+
+Set `model.num_classes` in YAML before real training. The Python equivalent is
+`train(config, train_loader, output, validate=make_validator(validation_bundle))`.
+The callback re-embeds the fixed validation images every epoch, calibrates to the
+configured target FMR (default 0.01), and returns macro FNMR/rank-1 for `best.pt`
+selection. It rejects test bundles and precomputed embeddings from a previous
+model. The same validation pool supplies selection and calibration; that reuse,
+target FMR, protocol ID, and preprocessing ID are recorded in the checkpoint.
+Resume rejects changes to this validation metadata.
+
+After training, calibrate the selected checkpoint once, then evaluate it:
+
+```bash
+uv run python scripts/evaluate.py --mode calibrate --split val \
+  --checkpoint checkpoints/my-run/best.pt --input /private/validation-protocol.pt \
+  --target-fmr 0.01 --output runs/my-run/calibration.json
+
+uv run python scripts/evaluate.py --mode evaluate --split test \
+  --checkpoint checkpoints/my-run/best.pt --input /private/test-protocol.pt \
+  --calibration runs/my-run/calibration.json --output runs/my-run/test-metrics.json
+```
+
+Calibration accepts validation only. Acceptance is `score >= threshold`; threshold
+ties are conservative so achieved validation FMR never exceeds the target. If no
+false accepts are allowed, the threshold is above the largest impostor score,
+even when that score is 1. Scores use float64 comparisons consistently across
+calibration, evaluation, and calibrated inference. A threshold with zero allowed
+false accepts is valid even with few pairs; the reported pair count/resolution
+shows how much evidence is available at the target operating point.
+
+Calibration JSON records its checkpoint hash, validation protocol, preprocessing,
+score convention, and per-database thresholds/counts. Evaluation rejects a wrong
+checkpoint, changed preprocessing ID, or missing database threshold, and applies
+the saved thresholds unchanged. Artifact/report writes refuse existing paths.
+Validation and test protocol IDs may differ; evaluation never recalibrates.
+
+For inference with the same artifact, enroll with `--preprocessing-id` matching
+the protocol, then supply calibration instead of a hand-written threshold:
+
+```bash
+uv run python scripts/infer.py enroll --checkpoint checkpoints/my-run/best.pt \
+  --input /private/gallery-batches.pt --gallery runs/my-run/gallery.pt \
+  --preprocessing-id grayscale-letterbox224-imagenet-v1
+
+uv run python scripts/infer.py match --checkpoint checkpoints/my-run/best.pt \
+  --input /private/probes.pt --gallery runs/my-run/gallery.pt \
+  --calibration runs/my-run/calibration.json --database fv_usm \
+  --preprocessing-id grayscale-letterbox224-imagenet-v1
+```
+
+The current scorer builds a probe-by-gallery cosine matrix. Chunked large-gallery
+scoring, ROC/DET/EER, confidence intervals, person-level bootstrap, occlusion
+execution, protocol generation and publication reports remain later work.
+Synthetic tests cover training -> best checkpoint -> calibration -> enrollment ->
+matching -> test metrics; their values are fixtures, not real biometric accuracy.

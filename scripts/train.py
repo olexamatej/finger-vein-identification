@@ -9,6 +9,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.config import load_config
 from src.training import train
+from src.evaluation import make_validator
 
 
 def main():
@@ -18,6 +19,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--batches", type=Path, help="A torch-saved list of (preprocessed images, labels) batches")
     parser.add_argument("--resume", type=Path)
+    parser.add_argument("--validation", type=Path, help="Prepared validation image protocol bundle")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.dry_run and (args.batches or args.resume):
@@ -33,7 +35,11 @@ def main():
         batches = torch.load(args.batches, map_location="cpu", weights_only=True)
     else:
         parser.error("Provide --batches or --dry-run")
-    _, history = train(config, batches, args.output, resume=args.resume)
+    validate = None
+    if args.validation:
+        bundle = torch.load(args.validation, map_location="cpu", weights_only=True)
+        validate = make_validator(bundle, config["protocol"]["target_fmr"])
+    _, history = train(config, batches, args.output, resume=args.resume, validate=validate)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),
                       "history": history}, indent=2))
 
