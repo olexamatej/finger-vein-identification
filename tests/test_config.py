@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import yaml
+
 from src.config import PROJECT_ROOT, load_config
 from src.data import person_subsets
 
@@ -16,6 +18,8 @@ class ConfigContractTests(unittest.TestCase):
                    ({"runtime":{"extration_batch_size":2}},"runtime.extration_batch_size"),
                    ({"preprocessing":{"augmentation":{"rotaton_degrees":2}}},"rotaton_degrees"),
                    ({"occlusion":{"enabled":True}},"occlusion.enabled"),
+                   ({"occlusion":{"enabled":0}},"occlusion.enabled"),
+                   ({"occlusion":{"enabled":False,"fractions":[.25]}},"occlusion.enabled"),
                    ({"selector":{"mode":"guided"}},"selector.mode"),
                    ({"training":{"seeds":[42]}},"training.seeds"),
                    ({"training":{"optimizer":"sgd"}},"training supports"),
@@ -26,6 +30,15 @@ class ConfigContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,message):
                     load_config(MODEL,override)
                 resolver.assert_not_called()
+
+    def test_old_resolved_config_loads_without_the_disabled_occlusion_placeholder(self):
+        expected = load_config(MODEL)
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "resolved-config.yaml"
+            legacy.write_text(yaml.safe_dump({**expected, "occlusion": {"enabled": False}}))
+            actual = load_config(legacy)
+        self.assertNotIn("occlusion", actual)
+        self.assertEqual(actual, expected)
 
     def test_native_model_kwargs_are_not_a_project_allowlist(self):
         config=load_config(MODEL,{"model":{"kwargs":{"qk_norm":True}}})

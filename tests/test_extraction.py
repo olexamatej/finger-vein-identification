@@ -15,6 +15,7 @@ from src.config import PROJECT_ROOT, extraction_override, load_config
 from src.evaluation import embed_protocol, make_validator
 from src.extraction import encode, encode_images
 from src.inference import enroll_protocol
+from src.occlusion import RectangleOcclusion
 from src.protocols import load_protocol, prepare_protocols
 from src.data import make_training_loader
 from src.training import train
@@ -50,6 +51,53 @@ class ExtractionTests(unittest.TestCase):
                 for database in result["databases"].values():
                     self.assertEqual(database["target_fmr"], .25 if not override else .5)
                     self.assertLessEqual(database["achieved_fmr"], database["target_fmr"])
+
+    def test_probe_occlusion_cli_keeps_clean_metrics_and_calibration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, paths, _ = self.prepare(root)
+            args = ["--split", "val", "--checkpoint", str(checkpoint), "--input", paths["val-open"]]
+            calibration = root / "calibration.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                evaluate_cli(["--mode", "calibrate", "--split", "val", "--checkpoint", str(checkpoint),
+                              "--input", paths["val-closed"], "--output", str(calibration)])
+                evaluate_args = ["--mode", "evaluate", "--calibration", str(calibration), *args]
+                evaluate_cli([*evaluate_args, "--output", str(root / "clean.json")])
+                evaluate_cli([*evaluate_args, "--output", str(root / "masked.json"),
+                              "--occlusion-percent", "25", "--occlusion-rectangles", "4"])
+            result = json.loads((root / "masked.json").read_text())
+            occlusion = result.pop("occlusion")
+            self.assertEqual(result, json.loads((root / "clean.json").read_text()))
+            self.assertEqual(len(occlusion["placements"]), 5)
+            for placement in occlusion["placements"]:
+                for db, metrics in placement["databases"].items():
+                    self.assertEqual(metrics["threshold"], result["databases"][db]["threshold"])
+                    self.assertAlmostEqual(placement["covered_percent"][db]["mean"], 25, delta=2)
+
+    def test_rectangles_mask_only_content_and_are_reproducible(self):
+        geometry = {"padding_ltrb": [3, 2, 3, 2], "resized_size": [40, 20]}
+        content = torch.zeros(1, 24, 46, dtype=torch.bool)
+        content[:, 2:22, 3:43] = True
+        occlusion = RectangleOcclusion(25, 4)
+        images = [torch.ones(3, 24, 46) for _ in range(3)]
+        for image, placement in zip(images, (0, 0, 1)):
+            covered = occlusion.apply(image, content, geometry, "probe-key", placement)
+            self.assertAlmostEqual(covered, 25, delta=2)
+            self.assertEqual(covered, 100 * int((image[0] == 0).sum()) / 800)
+            self.assertTrue((image[:, ~content[0]] == 1).all())
+        torch.testing.assert_close(images[0], images[1])
+        self.assertFalse(torch.equal(images[0], images[2]))
+
+    def test_single_pixel_high_content_respects_requested_area(self):
+        geometry = {"padding_ltrb": [0, 1, 0, 1], "resized_size": [224, 1]}
+        content = torch.zeros(1, 3, 224, dtype=torch.bool)
+        content[:, 1] = True
+        for count in (1, 4):
+            with self.subTest(count=count):
+                image = torch.ones(3, 3, 224)
+                covered = RectangleOcclusion(10, count).apply(image, content, geometry, "thin-probe", 0)
+                self.assertAlmostEqual(covered, 10, delta=1)
+                self.assertTrue((image[:, ~content[0]] == 1).all())
 
     def test_legacy_checkpoint_uses_shared_default_and_overrides_remain_bounded(self):
         with tempfile.TemporaryDirectory() as temporary:

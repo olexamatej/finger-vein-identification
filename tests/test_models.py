@@ -40,7 +40,6 @@ class ModelPipelineTests(unittest.TestCase):
         self.assertEqual(config["data"]["subset_fraction"], 0.25)
         self.assertEqual(config["data"]["sources"], ["fv_usm"])
         self.assertEqual(config["data"]["splits"]["validation"], "val")
-        self.assertFalse(config["occlusion"]["enabled"])
         self.assertEqual(config["model"]["kwargs"]["patch_size"], 8)
         self.assertEqual(config["model"]["kwargs"]["depth"], 12)
         self.assertTrue(config["model"]["kwargs"]["dynamic_img_size"])
@@ -57,7 +56,6 @@ class ModelPipelineTests(unittest.TestCase):
             report, output = inspect_model(config)
             self.assertEqual(report["patches"]["count"], 784)
             self.assertEqual(report["patches"]["grid"], [28, 28])
-            self.assertFalse(report["occlusion_applied"])
             self.assertEqual(report["output_shapes"]["z"], [2, 256])
             self.assertEqual(load_config(output / "resolved-config.yaml"), config)
 
@@ -66,8 +64,6 @@ class ModelPipelineTests(unittest.TestCase):
                           {"model": {"num_classes": True}}, {"runtime": {"seed": -1}},
                           {"data": {"subset_fraction": 0}},
                           {"data": {"split_policy": "resplit"}},
-                          {"occlusion": {"enabled": "yes"}},
-                          {"occlusion": {"fractions": [1.2]}},
                           {"model": {"kwargs": {"patch_size": 15}}}):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 load_config(CONFIGS / "deit_tiny.yaml", overrides)

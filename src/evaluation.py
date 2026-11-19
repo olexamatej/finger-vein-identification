@@ -188,6 +188,35 @@ def embed_protocol(model, bundle):
     return {**bundle, "databases": databases}
 
 
+def evaluate_occlusion(model, bundle, clean_embeddings, calibration, checkpoint_sha256, occlusion):
+    """Score five reproducible placements against the already embedded clean gallery."""
+    from src.data import ManifestDataset
+    from src.extraction import extract
+
+    placements = []
+    for placement in range(5):
+        databases, coverage = {}, {}
+        for database, protocol in bundle["databases"].items():
+            clean = clean_embeddings["databases"][database]
+            probes = ManifestDataset(protocol["probes"]["rows"], bundle["data_root"], model.preprocessing)
+            prepared = extract(model, probes, occlusion=occlusion, placement=placement)
+            databases[database] = {**clean, "probes": {
+                **clean["probes"], "embeddings": prepared["embeddings"]}}
+            percents = prepared["covered_percent"]
+            coverage[database] = {"mean": sum(percents) / len(percents),
+                                  "min": min(percents), "max": max(percents)}
+        result = evaluate({**clean_embeddings, "databases": databases}, calibration, checkpoint_sha256)
+        placements.append({"placement": placement, "covered_percent": coverage,
+                           "databases": result["databases"], "macro": result["macro"]})
+    mean_macro = {}
+    for metric in RATES:
+        values = [row["macro"][metric] for row in placements if row["macro"][metric] is not None]
+        mean_macro[metric] = sum(values) / len(values) if values else None
+    return {"method": "rectangle-occlusion-v1", "requested_percent": occlusion.percent,
+            "rectangles": occlusion.rectangles, "seed": occlusion.seed,
+            "mean_macro": mean_macro, "placements": placements}
+
+
 def make_validator(bundle, target_fmr, calibration_bundle=None):
     """Use the current model on a fixed validation protocol for best.pt selection."""
     _check_protocol(bundle)
