@@ -72,10 +72,6 @@ training:
 protocol:
   target_fmr: 0.01
   enrolled_person_fraction: 0.6666666667
-occlusion:
-  types: [block, scattered]
-  fractions: [0.1, 0.25, 0.4, 0.6]
-  placements: 5
 ```
 
 Treat optimization defaults as pilot settings. Expose equal-size validation
@@ -268,13 +264,14 @@ subset, mask, and model-training seeds.
 
 ## 9. Occlusion
 
+- Set the target coverage and rectangle count with `--occlusion-percent` and
+  `--occlusion-rectangles` in the evaluation CLI. Each evaluation reports clean
+  metrics and five reproducible placements for the requested settings.
 - Evaluate clean probes plus block/scattered masks at 10/25/40/60% of valid
   content area. Keep the gallery clean and exclude letterbox padding from area.
-- Generate five deterministic placements per probe/severity. Persist normalized
-  coordinates/seeds; reuse them across models and resolutions. Record actual
-  masked fractions after rasterization/rounding.
-- Block masks use a contiguous rectangle. Scattered masks use a common
-  normalized input-space grid independent of each model's tokenizer.
+- Use one rectangle for a contiguous block and multiple nonoverlapping
+  rectangles for scattered coverage. The placement seed and sample key are
+  independent of the model tokenizer. Record the measured coverage after rounding.
 - Fill masked normalized pixels with zero. Core training has no synthetic
   occlusion. Actual transformer token removal is a separately labeled optional
   experiment, not the common CNN comparison.

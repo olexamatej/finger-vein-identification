@@ -63,9 +63,7 @@ protocol:
   max_people_per_database: null
   max_probes_per_identity: null
   validation_calibration_fraction: null  # null = explicitly shared selection/calibration pool
-# Unsupported phases: activation fails explicitly.
-occlusion:
-  enabled: false
+# Token selectors are unsupported.
 selector:
   mode: none
 

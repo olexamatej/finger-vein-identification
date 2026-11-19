@@ -3,7 +3,7 @@
 Finger-vein embeddings: DeiT-Tiny, SHViT-S1 and ConvNeXt-Femto.
 Settings live in `configs/base.yaml`, per-model YAMLs and independent overrides.
 Unknown project keys and unsupported activations fail early; `model.kwargs` goes
-to timm. Occlusion/selector extensions are not implemented. See [plan.md](plan.md)
+to timm. Token selector extensions are not implemented. See [plan.md](plan.md)
 and [model references](used-models.md). Private data/artifacts stay ignored.
 
 Run from the repository root in Linux/WSL:
@@ -69,6 +69,13 @@ calibrated match rejects another database's gallery. For protocol enrollment use
 `infer.py enroll --checkpoint PATH --protocol val-open.json --database fv_usm
 --gallery runs/gallery.pt`; person/protocol metadata are saved with the gallery.
 Test scoring is deferred; the CLI requires explicit `--final-test` to allow it.
+
+Add `--occlusion-percent 25 --occlusion-rectangles 4` to the evaluation command
+above (with a fresh output path) to cover about 25% of each probe's image content
+with four rectangles. One rectangle gives a contiguous block. The result includes
+clean metrics and five repeatable randomized placements under `occlusion`, along
+with measured coverage. The gallery stays clean and evaluation reuses the saved
+calibration thresholds. Masked values are set to zero after normalization.
 
 Raw-image inference uses the saved grayscale/letterbox/normalization contract:
 

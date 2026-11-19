@@ -57,6 +57,11 @@ def _text(path, value, optional=False):
 
 def validate_config(config):
     config = deepcopy(config)
+    # Older resolved configurations recorded this disabled placeholder.
+    if "occlusion" in config:
+        legacy = config.pop("occlusion")
+        if not isinstance(legacy, dict) or legacy.keys() != {"enabled"} or legacy["enabled"] is not False:
+            raise ValueError("occlusion.enabled was removed; use evaluation CLI options for occlusion")
     defaults = _read_yaml(PROJECT_ROOT / "configs/base.yaml")
     schema = deepcopy(defaults)
     schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None)
@@ -157,8 +162,6 @@ def validate_config(config):
         raise ValueError("Session policy needs paired gallery/probe sessions, including FV-USM")
     if any(p["gallery_sessions"][db] == p["probe_sessions"][db] for db in p["gallery_sessions"]):
         raise ValueError("Gallery/probe sessions must differ")
-    if type(config["occlusion"]["enabled"]) is not bool or config["occlusion"]["enabled"]:
-        raise ValueError("occlusion.enabled=true is not implemented; keep false")
     if config["selector"]["mode"] != "none":
         raise ValueError("selector.mode supports only none; subdivision is not implemented")
     tracking = config["tracking"]

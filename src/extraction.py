@@ -26,23 +26,28 @@ def encode(model, images, batch_size=None):
     return embeddings
 
 
-def extract(model, source, *, with_geometry=False, batch_size=None):
+def extract(model, source, *, with_geometry=False, batch_size=None, occlusion=None, placement=0):
+    dataset = hasattr(source, "sample")
+    if occlusion is not None and not dataset:
+        raise ValueError("Occlusion requires manifest samples with content masks and stable sample keys")
     if isinstance(source, torch.Tensor):
         return {"embeddings": encode(model, source, batch_size),
                 "preprocessing_id": preprocessing_id(model.preprocessing)}
     if isinstance(source, (str, Path, Image.Image)):
         source = [source]
-    dataset = hasattr(source, "sample")
     if dataset and getattr(source, "training", False):
         raise ValueError("Extraction requires a deterministic evaluation dataset")
     size = _batch_size(model, batch_size, len(source))
-    embeddings, masks, geometry = [], [], []
+    embeddings, masks, geometry, covered = [], [], [], []
     for start in range(0, len(source), size):
         if dataset:
             samples = [source.sample(i) for i in range(start, min(start+size, len(source)))]
             images = torch.stack([sample["image"] for sample in samples])
             content_masks = torch.stack([sample["content_mask"] for sample in samples])
             geometries = [sample["geometry"] for sample in samples]
+            if occlusion is not None:
+                for image, mask, sample in zip(images, content_masks, samples):
+                    covered.append(occlusion.apply(image, mask, sample["geometry"], sample["sample_key"], placement))
         else:
             images, content_masks, geometries = prepare_images(source[start:start+size], model.preprocessing)
         embeddings.append(encode(model, images, size))
@@ -52,6 +57,8 @@ def extract(model, source, *, with_geometry=False, batch_size=None):
     result = {"embeddings": torch.cat(embeddings), "preprocessing_id": preprocessing_id(model.preprocessing)}
     if with_geometry:
         result.update(content_masks=torch.cat(masks), geometry=geometry)
+    if occlusion is not None:
+        result["covered_percent"] = covered
     return result
 
 

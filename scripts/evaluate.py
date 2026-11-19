@@ -8,8 +8,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
 from src.config import extraction_override
-from src.evaluation import calibrate, embed_protocol, evaluate, load_calibration, write_result
+from src.evaluation import calibrate, embed_protocol, evaluate, evaluate_occlusion, load_calibration, write_result
 from src.inference import checkpoint_hash
+from src.occlusion import RectangleOcclusion
 from src.protocols import load_protocol
 
 
@@ -23,6 +24,8 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--calibration", type=Path)
     parser.add_argument("--target-fmr", type=float)
+    parser.add_argument("--occlusion-percent", type=float, help="Total percent of probe content to cover")
+    parser.add_argument("--occlusion-rectangles", type=int, help="Number of nonoverlapping rectangles per probe")
     parser.add_argument("--final-test", action="store_true", help="Explicitly permit final test evaluation")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args(argv)
@@ -34,6 +37,16 @@ def main(argv=None):
         parser.error("Evaluation uses the saved threshold; --target-fmr is calibration-only")
     if args.split == "test" and not args.final_test:
         parser.error("Test evaluation requires an explicit --final-test phase")
+    occlusion = None
+    if args.occlusion_percent is not None or args.occlusion_rectangles is not None:
+        if args.occlusion_percent is None or args.occlusion_rectangles is None:
+            parser.error("Supply both --occlusion-percent and --occlusion-rectangles")
+        if args.mode != "evaluate" or args.input.suffix != ".json":
+            parser.error("Occlusion needs --mode evaluate with a frozen JSON protocol")
+        try:
+            occlusion = RectangleOcclusion(args.occlusion_percent, args.occlusion_rectangles)
+        except ValueError as error:
+            parser.error(str(error))
     size = extraction_override(args.override)
     model, checkpoint = load_model(args.checkpoint, args.device, extraction_batch_size=size)
     if args.input.suffix == ".json":
@@ -42,6 +55,7 @@ def main(argv=None):
         bundle = torch.load(args.input, map_location="cpu", weights_only=True)
     if bundle["split"] != args.split:
         parser.error("--split does not match the protocol bundle")
+    original_bundle = bundle
     fingerprint = checkpoint_hash(args.checkpoint)
     if any("images" in protocol[partition] or "rows" in protocol[partition] for protocol in bundle["databases"].values()
            for partition in ("gallery", "probes")):
@@ -53,6 +67,8 @@ def main(argv=None):
     else:
         artifact = load_calibration(args.calibration, fingerprint, preprocessing_id=bundle["preprocessing_id"])
         result = evaluate(bundle, artifact, fingerprint)
+        if occlusion is not None:
+            result["occlusion"] = evaluate_occlusion(model, original_bundle, bundle, artifact, fingerprint, occlusion)
     result["extraction_batch_size"] = model.extraction_batch_size
     write_result(args.output, result)
     print(f"Saved {args.mode} result to {args.output}")
