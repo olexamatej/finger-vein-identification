@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
 from src.config import extraction_override
 from src.evaluation import calibrate, embed_protocol, evaluate, evaluate_occlusion, load_calibration, write_result
+from src.explanation_evaluation import evaluate_explanations
 from src.inference import checkpoint_hash
 from src.occlusion import RectangleOcclusion
 from src.protocols import load_protocol
@@ -26,6 +27,8 @@ def main(argv=None):
     parser.add_argument("--target-fmr", type=float)
     parser.add_argument("--occlusion-percent", type=float, help="Total percent of probe content to cover")
     parser.add_argument("--occlusion-rectangles", type=int, help="Number of nonoverlapping rectangles per probe")
+    parser.add_argument("--verify-explanations", choices=("attention", "score"),
+                        help="Compare removal of top, bottom, and random regions")
     parser.add_argument("--final-test", action="store_true", help="Explicitly permit final test evaluation")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args(argv)
@@ -37,6 +40,8 @@ def main(argv=None):
         parser.error("Evaluation uses the saved threshold; --target-fmr is calibration-only")
     if args.split == "test" and not args.final_test:
         parser.error("Test evaluation requires an explicit --final-test phase")
+    if args.verify_explanations and (args.mode != "evaluate" or args.input.suffix != ".json"):
+        parser.error("Explanation verification needs --mode evaluate with a frozen JSON protocol")
     occlusion = None
     if args.occlusion_percent is not None or args.occlusion_rectangles is not None:
         if args.occlusion_percent is None or args.occlusion_rectangles is None:
@@ -69,6 +74,9 @@ def main(argv=None):
         result = evaluate(bundle, artifact, fingerprint)
         if occlusion is not None:
             result["occlusion"] = evaluate_occlusion(model, original_bundle, bundle, artifact, fingerprint, occlusion)
+        if args.verify_explanations:
+            result["explanations"] = evaluate_explanations(
+                model, original_bundle, bundle, artifact, fingerprint, score=args.verify_explanations == "score")
     result["extraction_batch_size"] = model.extraction_batch_size
     write_result(args.output, result)
     print(f"Saved {args.mode} result to {args.output}")

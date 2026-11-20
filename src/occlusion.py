@@ -58,3 +58,42 @@ def _tiles(x, y, width, height, count, horizontal=False):
     else:
         yield from _tiles(x, y, cut, height, first, True)
         yield from _tiles(x + cut, y, width - cut, height, second, True)
+
+
+def ranked_region_masks(ranking, content, *, percent, seed, sample_key, repeats):
+    """Rank common grid cells, then take exactly the same valid area for each mask."""
+    import torch
+    from torch.nn import functional as F
+
+    valid = content.squeeze(0).flatten().nonzero().flatten()
+    count = max(1, round(len(valid) * percent / 100))
+    surface = F.interpolate(ranking[None, None].float(), size=content.shape[-2:],
+                            mode="bilinear", align_corners=False).flatten()
+    cells = torch.arange(196).float().reshape(1, 1, 14, 14)
+    indices = F.interpolate(cells, size=content.shape[-2:], mode="nearest").flatten()[valid].long()
+    totals = torch.bincount(indices, weights=surface[valid], minlength=196)
+    areas = torch.bincount(indices, minlength=196)
+    averages = totals / areas.clamp_min(1)
+    orders = {"top": averages, "bottom": -averages}
+    for repeat in range(repeats):
+        cells = list(range(196))
+        random.Random(f"ranked-occlusion-v1:{seed}:{sample_key}:{repeat}").shuffle(cells)
+        orders[f"random_{repeat}"] = torch.tensor(cells)
+    for key, scores in orders.items():
+        chosen = valid[torch.argsort(scores[indices], descending=True, stable=True)[:count]]
+        mask = torch.zeros_like(content)
+        mask.flatten()[chosen] = True
+        yield key, mask
+
+
+def replace_regions(images, masks, content, fill):
+    """Fill with normalized zero, or a box blur that excludes letterbox pixels."""
+    from torch.nn import functional as F
+
+    if fill == "zero":
+        return images.masked_fill(masks, 0)
+    if fill == "blur":
+        weights = F.avg_pool2d(content.float(), 11, stride=1, padding=5)
+        blurred = F.avg_pool2d(images * content, 11, stride=1, padding=5) / weights.clamp_min(1e-6)
+        return images.where(~masks, blurred)
+    raise ValueError(f"Unknown occlusion fill: {fill}")
