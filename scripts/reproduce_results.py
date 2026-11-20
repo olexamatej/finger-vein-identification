@@ -1,0 +1,111 @@
+"""Freeze a study, run selected phases, and regenerate its comparison reports."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data import fingerprint
+from src.experiments import (all_runs, benchmark_run, build_plan, evaluate_run, freeze_inputs,
+                             read_json, run_dir, select_embedding, store_once, study_protocols, train_run)
+from src.reporting import generate_report
+
+
+@contextmanager
+def _study_lock(root):
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".lock").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", required=True, choices=("plan", "train", "evaluate", "select", "benchmark", "report", "plots"))
+    parser.add_argument("--manifest", type=Path, help="Study YAML, required for plan")
+    parser.add_argument("--output", type=Path, required=True, help="Study directory under runs/")
+    parser.add_argument("--split", choices=("val", "test"), default="val")
+    parser.add_argument("--final-test", action="store_true")
+    parser.add_argument("--run-id", action="append", help="Limit train, evaluate val, or benchmark to named runs")
+    parser.add_argument("--image", type=Path, help="One image for benchmark mode")
+    parser.add_argument("--device", default="cpu", help="Benchmark device")
+    parser.add_argument("--warmup", type=int, default=30, help="Benchmark warmup iterations")
+    parser.add_argument("--iterations", type=int, default=200, help="Benchmark measured iterations")
+    args = parser.parse_args(argv)
+    if args.mode == "plan" and args.manifest is None:
+        parser.error("plan requires --manifest")
+    if args.mode != "plan" and args.manifest is not None:
+        parser.error("Use --manifest with plan; other modes read the frozen plan")
+    if args.split == "test" and (args.mode != "evaluate" or not args.final_test or args.run_id):
+        parser.error("Final test requires --mode evaluate --split test --final-test and the full frozen run list")
+    if args.final_test and args.split != "test":
+        parser.error("--final-test requires --split test")
+    if args.run_id and args.mode not in ("train", "evaluate", "benchmark"):
+        parser.error("--run-id is supported by train, evaluate val, and benchmark")
+    if args.mode == "benchmark" and (args.image is None or args.warmup < 0 or args.iterations < 1):
+        parser.error("benchmark requires --image, nonnegative warmup, and positive iterations")
+
+    root = args.output.resolve()
+    with _study_lock(root):
+        plan_file = root / "study.json"
+        if args.mode == "plan":
+            store_once(plan_file, build_plan(args.manifest))
+        plan = read_json(plan_file)
+        runs = all_runs(root, plan)
+        if args.mode == "plan":
+            pending = 0
+            if plan["embedding"] and not (root / "embedding-selection.json").exists():
+                seeds = {entry["config"]["runtime"]["seed"] for entry in runs if "core" in entry["groups"]}
+                pending = len(plan["embedding"]["dimensions"]) * len(seeds)
+            result = {"runs": len(runs), "pending_embedding_runs": pending,
+                      "run_ids": [entry["id"] for entry in runs]}
+        elif args.mode in ("report", "plots"):
+            result = generate_report(root, runs, root / "report")
+        elif args.mode == "select":
+            result = {"runs": len(select_embedding(root, plan))}
+        else:
+            if args.run_id:
+                requested = set(args.run_id)
+                runs = [entry for entry in runs if entry["id"] in requested]
+                if len(runs) != len(requested):
+                    parser.error("Unknown --run-id; use plan to list available IDs")
+            config = runs[0]["config"]
+            if args.mode == "benchmark":
+                for entry in runs:
+                    benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations)
+            else:
+                freeze_inputs(root, config)
+                validation = study_protocols(root, config, "val")
+                if args.mode == "train":
+                    for entry in runs:
+                        print(f"Train/resume {entry['id']}", flush=True)
+                        train_run(root, entry, validation)
+                else:
+                    paths = validation
+                    if args.split == "test":
+                        if plan["embedding"] and not (root / "embedding-selection.json").exists():
+                            parser.error("Complete embedding selection before final test")
+                        for entry in runs:
+                            directory = run_dir(root, entry)
+                            if not all((directory / f"val-{kind}.json").is_file() for kind in ("closed", "open")):
+                                parser.error(f"Complete validation first for {entry['id']}")
+                            evaluate_run(root, entry, validation, validation, "val")
+                        paths = study_protocols(root, config, "test")
+                        store_once(root / "final-test.json", {
+                            "plan_id": fingerprint(plan),
+                            "runs": {entry["id"]: read_json(run_dir(root, entry) / "trained.json")["checkpoint_sha256"]
+                                     for entry in runs},
+                            "validation_protocols": read_json(root / "val-protocols.json"),
+                            "test_protocols": read_json(root / "test-protocols.json"),
+                        })
+                    for entry in runs:
+                        print(f"Evaluate {args.split} {entry['id']}", flush=True)
+                        evaluate_run(root, entry, validation, paths, args.split)
+            result = {"runs": len(runs), "mode": args.mode, "split": args.split}
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

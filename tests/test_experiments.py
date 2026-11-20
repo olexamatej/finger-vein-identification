@@ -1,0 +1,101 @@
+"""Default matrix expansion and a restartable offline experiment study."""
+import contextlib
+import csv
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+import yaml
+
+from scripts.reproduce_results import main
+from src.config import PROJECT_ROOT
+from src.data import make_training_loader
+from src.evaluation import make_validator
+from src.experiments import build_plan, read_json, run_dir, study_protocols
+from src.protocols import load_protocol
+from src.training import train
+from test_data import fixture
+
+
+class StudyTests(unittest.TestCase):
+    def test_default_matrix_has_63_ready_runs_and_6_pending_width_variants(self):
+        path = PROJECT_ROOT / "configs/studies/finger_vein.yaml"
+        plan = build_plan(path)
+        self.assertEqual(len(plan["runs"]), 63)
+        self.assertEqual(sum("core" in run["groups"] for run in plan["runs"]), 54)
+        self.assertEqual(sum("resolution" in run["groups"] for run in plan["runs"]), 18)
+        self.assertEqual(len(plan["embedding"]["dimensions"]), 2)
+        self.assertEqual(plan, build_plan(path))
+
+    def test_cli_resumes_selects_width_freezes_test_and_reports_without_data(self):
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(temporary)
+            rows, _ = fixture(root)
+            manifest = root / "study.yaml"
+            manifest.write_text(yaml.safe_dump({
+                "models": {"deit": "configs/experiments/deit_tiny.yaml"},
+                "initializations": ["scratch"], "data_fractions": [1], "seeds": [9],
+                "baseline": {"input_size": 224, "embedding_dim": 8},
+                "embedding": {"candidates": ["deit"], "dimensions": [4], "data_fraction": 1},
+                "overrides": {"model": {"kwargs": {"depth": 1}},
+                              "parameter_gate": {"enabled": False},
+                              "data": {"root": str(root), "manifest": str(root / "manifest.csv"),
+                                       "artifact_dir": str(root / "artifacts"), "sources": ["fv_usm"]},
+                              "training": {"max_epochs": 2, "warmup_epochs": 0,
+                                           "identities_per_batch": 2, "acquisitions_per_identity": 2,
+                                           "batches_per_epoch": 1},
+                              "protocol": {"gallery_sessions": {"fv_usm": "1"},
+                                           "probe_sessions": {"fv_usm": "2"}}},
+            }))
+            study = root / "study"
+
+            def phase(mode, *flags):
+                main(["--mode", mode, "--output", str(study), *flags])
+
+            def rejected(mode, *flags):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    phase(mode, *flags)
+
+            phase("plan", "--manifest", str(manifest))
+            plan = read_json(study / "study.json")
+            entry = plan["runs"][0]
+            directory = run_dir(study, entry)
+            paths = study_protocols(study, entry["config"], "val")
+            config, loader, _ = make_training_loader(entry["config"])
+            validator = make_validator(load_protocol(paths["val-closed"], config), config["protocol"]["target_fmr"])
+            train(config, loader, directory, validate=validator, stop_after=1)
+            phase("report")
+            self.assertIn("partial", (study / "report/runs.csv").read_text())
+            phase("train")
+            self.assertEqual(read_json(directory / "trained.json")["epochs"], 2)
+            latest = directory / "latest.pt"
+            before = latest.stat().st_mtime_ns
+            phase("train")
+            self.assertEqual(latest.stat().st_mtime_ns, before)
+            rejected("evaluate", "--split", "test")
+            rejected("evaluate", "--split", "test", "--final-test")
+            self.assertFalse((study / "test-protocols.json").exists())
+            phase("evaluate")
+            phase("select")
+            self.assertEqual(len(read_json(study / "embedding-selection.json")["runs"]), 2)
+            phase("train")
+            phase("evaluate")
+            phase("evaluate", "--split", "test", "--final-test")
+            self.assertEqual(len(read_json(study / "final-test.json")["runs"]), 2)
+            probe = root / rows[0]["path"]
+            phase("benchmark", "--image", str(probe), "--warmup", "0", "--iterations", "2")
+            (root / "manifest.csv").unlink()
+            phase("report")
+            report = study / "report"
+            with (report / "summary.csv").open(newline="") as stream:
+                summary = list(csv.DictReader(stream))
+            macros = [row for row in summary if row["database"] == "macro"]
+            self.assertEqual(len(macros), 8)
+            self.assertTrue(all(row["completed"] == row["planned"] == "1" for row in macros))
+            self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
+            self.assertTrue((report / "latency-1.png").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

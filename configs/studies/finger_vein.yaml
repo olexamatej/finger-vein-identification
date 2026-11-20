@@ -1,0 +1,20 @@
+models:
+  deit_tiny: configs/experiments/deit_tiny.yaml
+  shvit_s1: configs/experiments/shvit_s1.yaml
+  convnext_femto: configs/experiments/convnext_femto.yaml
+initializations: [scratch, imagenet]
+data_fractions: [0.25, 0.5, 1.0]
+seeds: [42, 67, 69]
+baseline: {input_size: 224, embedding_dim: 256}
+overrides: {}
+resolution:
+  input_sizes: [288]
+  initialization: imagenet
+  data_fraction: 1.0
+embedding:
+  candidates: [deit_tiny, shvit_s1]
+  dimensions: [128, 512]
+  data_fraction: 1.0
+matched_control:
+  enabled: false
+  config: configs/controls/convnext_matched.yaml
