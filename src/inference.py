@@ -52,7 +52,8 @@ def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None, 
 
 
 def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
-          calibration_path=None, database=None, preprocessing_id=None, extraction_batch_size=None) -> list[dict]:
+          calibration_path=None, database=None, preprocessing_id=None, extraction_batch_size=None,
+          explanation_dir=None, score_explanation=False) -> list[dict]:
     """Nearest enrolled finger; optional externally calibrated acceptance threshold.
 
     threshold=None performs closed-set matching. A numeric threshold enables
@@ -92,6 +93,18 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
     if not torch.isfinite(enrolled).all() or not torch.allclose(enrolled.norm(dim=-1), torch.ones(len(enrolled)), atol=1e-5):
         raise ValueError("Gallery embeddings must be finite and normalized")
     scores, indices = (probes.double() @ enrolled.double().T).clamp(-1, 1).max(dim=1)
+    explanations = None
+    if explanation_dir is not None:
+        from src.explain import export_explanations
+        if prepared is None:
+            raise ValueError("Explanations require raw probe image paths")
+        paths = [images] if isinstance(images, (str, Path)) else images
+        targets = enrolled[indices] if score_explanation else None
+        score_targets = None
+        if score_explanation:
+            score_targets = [{"identity": gallery["identities"][index], "cosine": score}
+                             for index, score in zip(indices.tolist(), scores.tolist())]
+        explanations = export_explanations(model, paths, explanation_dir, targets=targets, score_targets=score_targets)
     matches = []
     for score, index in zip(scores.tolist(), indices.tolist()):
         identity = gallery["identities"][index]
@@ -103,6 +116,8 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
             result.update(geometry=prepared["geometry"][index],
                           valid_content_pixels=int(prepared["content_masks"][index].sum()),
                           preprocessing_id=prepared["preprocessing_id"])
+        if explanations is not None:
+            result["explanation"] = explanations[len(matches)]
         matches.append(result)
     return matches
 

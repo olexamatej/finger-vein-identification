@@ -88,6 +88,48 @@ uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
   --image /private/probe.png --gallery runs/gallery.pt
 ```
 
+Add `--explanation-dir outputs/attention` to `infer.py encode` or `infer.py match`
+with raw images and a DeiT or SHViT checkpoint. Use a new directory. Each image
+gets a numbered PNG overlay at its original dimensions and a `.pt` file
+containing the numerical map, native grids, content mask and resize geometry.
+DeiT saves last-layer CLS-to-patch attention and uses attention rollout for the
+overlay. SHViT averages incoming spatial attention per block and combines the
+resized block maps. These maps describe the model's attention on one image.
+
+For an explanation tied to the match score, add `--explanation-method score`
+to `infer.py match` with `--explanation-dir`. This also works with ConvNeXt. The
+map shows positive gradient-times-input contributions to the cosine score
+against the nearest clean gallery embedding. The match output identifies that
+gallery entry even when the threshold rejects the probe.
+
+To verify explanations with the same frozen protocol and calibration used for
+ordinary evaluation, run:
+
+```bash
+uv run python scripts/evaluate.py --mode evaluate --split val \
+  --checkpoint checkpoints/deit/best.pt --input runs/protocols/ID/val-open.json \
+  --calibration runs/deit/calibration.json --verify-explanations attention \
+  --output runs/deit/attention-check.json
+```
+
+Use `--verify-explanations score` to verify cosine score attribution, including
+with a ConvNeXt checkpoint. Each clean probe supplies one fixed map. A common
+14×14 grid ranks regions by the mean map value over valid pixels in each cell
+for top and bottom masks, alongside five seeded random masks. Every
+variant covers the same 20% of valid input pixels, rounded to a whole pixel.
+The last selected grid cell can be partial. The two fills are normalized zero
+and an 11×11 box blur computed from valid image content. The experiment keeps
+the gallery and calibration fixed.
+
+Under `explanations.fills`, compare `top`, `bottom` and the random runs against
+the clean metrics at the top level. The report includes actual coverage,
+rank-1, FNMR and the other standard metrics, with mean cosine score changes for
+genuine pairs, impostor pairs and the fixed clean match. A drop under top
+masking that exceeds both controls under both fills supports the map's usefulness
+on that protocol. A compact or visually striking heatmap alone cannot establish
+that result. The extra model passes make this check slower than ordinary
+evaluation. Keep exported overlays and map files private.
+
 `runtime.extraction_batch_size` controls validation, evaluation, enrollment and
 image inference, independently of the training P×K batch. Saved checkpoints use
 their recorded value; legacy checkpoints without it use the shared base YAML

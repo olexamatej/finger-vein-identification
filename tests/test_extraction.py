@@ -8,14 +8,18 @@ import unittest
 from unittest.mock import patch
 
 import torch
+from PIL import Image
 
 from scripts.evaluate import main as evaluate_cli
+from scripts.infer import main as infer_cli
 from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, extraction_override, load_config
 from src.evaluation import embed_protocol, make_validator
+from src.explain import attention_maps, score_maps
 from src.extraction import encode, encode_images
 from src.inference import enroll_protocol
-from src.occlusion import RectangleOcclusion
+from src.models import build_model
+from src.occlusion import RectangleOcclusion, ranked_region_masks, replace_regions
 from src.protocols import load_protocol, prepare_protocols
 from src.data import make_training_loader
 from src.training import train
@@ -73,6 +77,97 @@ class ExtractionTests(unittest.TestCase):
                 for db, metrics in placement["databases"].items():
                     self.assertEqual(metrics["threshold"], result["databases"][db]["threshold"])
                     self.assertAlmostEqual(placement["covered_percent"][db]["mean"], 25, delta=2)
+
+    def test_explanation_clis_export_maps_and_verify_with_frozen_thresholds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, paths, config = self.prepare(root)
+            protocol = load_protocol(paths["val-open"], config)
+            row = protocol["databases"]["fv_usm"]["probes"]["rows"][0]
+            image = root / row["path"]
+            calibration, report, gallery = (root / name for name in ("calibration.json", "report.json", "gallery.pt"))
+            common = ["--checkpoint", str(checkpoint), "--split", "val"]
+            enroll_protocol(checkpoint, paths["val-open"], gallery, "fv_usm")
+            with contextlib.redirect_stdout(io.StringIO()):
+                infer_cli(["encode", "--checkpoint", str(checkpoint), "--image", str(image),
+                           "--output", str(root / "embedding.pt"), "--explanation-dir", str(root / "attention")])
+                infer_cli(["match", "--checkpoint", str(checkpoint), "--image", str(image), "--gallery", str(gallery),
+                           "--explanation-dir", str(root / "score"), "--explanation-method", "score"])
+                evaluate_cli([*common, "--mode", "calibrate", "--input", paths["val-closed"],
+                              "--output", str(calibration)])
+                evaluate_cli([*common, "--mode", "evaluate", "--input", paths["val-open"],
+                              "--output", str(report), "--calibration", str(calibration),
+                              "--verify-explanations", "attention"])
+            with Image.open(image) as original, Image.open(root / "attention/0000.png") as overlay:
+                self.assertEqual(overlay.size, original.size)
+            saved = torch.load(root / "attention/0000.pt", weights_only=True)
+            self.assertEqual(set(saved["native_grids"]), {"cls_last", "cls_rollout"})
+            score = torch.load(root / "score/0000.pt", weights_only=True)
+            self.assertEqual(score["method"], "cosine_gradient_x_input")
+            self.assertIn("identity", score["score_target"])
+            result = json.loads(report.read_text())
+            explained = result["explanations"]
+            self.assertEqual(explained["random_repeats"], 5)
+            self.assertAlmostEqual(explained["covered_percent"]["fv_usm"]["mean"], 20, delta=.01)
+            for fill in explained["fills"].values():
+                self.assertEqual(len(fill), 8)
+                for key in ("top", "bottom", "random_4"):
+                    self.assertEqual(fill[key]["databases"]["fv_usm"]["threshold"],
+                                     result["databases"]["fv_usm"]["threshold"])
+                    self.assertIn("genuine_mean", fill[key]["score_delta_by_database"]["fv_usm"])
+
+    def test_ranked_masks_have_equal_area_and_preserve_unselected_pixels(self):
+        content = torch.zeros(1, 28, 28, dtype=torch.bool)
+        content[:, 4:24] = True
+        ranking = torch.arange(196).reshape(14, 14)
+        args = dict(percent=20, seed=42, sample_key="fixture", repeats=5)
+        masks = dict(ranked_region_masks(ranking, content, **args))
+        self.assertEqual(len(masks), 7)
+        self.assertFalse((masks["top"] & masks["bottom"]).any())
+        self.assertFalse(torch.equal(masks["random_0"], masks["random_1"]))
+        for key, mask in ranked_region_masks(ranking, content, **args):
+            torch.testing.assert_close(mask, masks[key])
+            self.assertEqual(int(mask.sum()), 112)
+            self.assertFalse((mask & ~content).any())
+        image = torch.ones(1, 3, 28, 28)
+        for fill in ("zero", "blur"):
+            actual = replace_regions(image, masks["top"][None], content[None], fill)
+            torch.testing.assert_close(actual[active := ~masks["top"][None].expand_as(image)], image[active])
+            self.assertEqual(float(actual[~active].mean()), 0.0 if fill == "zero" else 1.0)
+
+    def test_grid_ranking_preserves_sparse_attribution_and_ignores_padding(self):
+        content = torch.zeros(1, 56, 56, dtype=torch.bool)
+        content[:, 2:] = True
+        ranking = torch.zeros(56, 56)
+        ranking[55, 55] = 1
+        ranking[1, 1] = 100
+        masks = dict(ranked_region_masks(ranking, content, percent=1, seed=42,
+                                        sample_key="sparse", repeats=1))
+        self.assertTrue(masks["top"][0, 55, 55])
+        self.assertFalse(masks["bottom"][0, 55, 55])
+        self.assertFalse((masks["top"] & ~content).any())
+
+    def test_shvit_attention_and_convnext_score_maps(self):
+        torch.set_num_threads(2)
+        for name, size in (("shvit_s1", 288), ("convnext_femto", 224)):
+            with self.subTest(model=name):
+                config = load_config(PROJECT_ROOT / f"configs/experiments/{name}.yaml",
+                                     {"model": {"initialization": "scratch", "input_size": size}})
+                model = build_model(config["model"]).eval()
+                image = torch.randn(1, 3, size, size)
+                original = encode(model, image)
+                if name == "shvit_s1":
+                    embedding, ranking, native = attention_maps(model, image)
+                    torch.testing.assert_close(embedding, original)
+                    self.assertGreater(len({grid.shape for grid in native.values()}), 1)
+                    torch.testing.assert_close(ranking.sum(), torch.tensor(1.0))
+                else:
+                    with self.assertRaisesRegex(ValueError, "no supported attention"):
+                        attention_maps(model, image)
+                    ranking = score_maps(model, image, original.roll(1, dims=1))
+                    self.assertEqual(ranking.shape, (1, size, size))
+                    self.assertTrue(torch.isfinite(ranking).all())
+                    self.assertGreater(float(ranking.max()), 0)
 
     def test_rectangles_mask_only_content_and_are_reproducible(self):
         geometry = {"padding_ltrb": [3, 2, 3, 2], "resized_size": [40, 20]}

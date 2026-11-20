@@ -9,6 +9,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
 from src.config import extraction_override
+from src.explain import export_explanations
 from src.inference import checkpoint_hash, encode_images, enroll, enroll_protocol, match
 
 
@@ -24,12 +25,18 @@ def main(argv=None):
     parser.add_argument("--identity", action="append", help="Stable finger ID for each --image during enrollment")
     parser.add_argument("--gallery", type=Path)
     parser.add_argument("--output", type=Path, help="Embedding/mask/geometry output for encode")
+    parser.add_argument("--explanation-dir", type=Path, help="New directory for probe overlays and maps")
+    parser.add_argument("--explanation-method", choices=("attention", "score"), default="attention")
     parser.add_argument("--threshold", type=float)
     parser.add_argument("--calibration", type=Path)
     parser.add_argument("--database")
     parser.add_argument("--preprocessing-id")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args(argv)
+    if args.explanation_dir and (not args.image or args.mode == "enroll"):
+        parser.error("--explanation-dir requires raw --image input in encode or match mode")
+    if args.explanation_method == "score" and (not args.explanation_dir or args.mode != "match"):
+        parser.error("Score attribution requires match and --explanation-dir")
     size = extraction_override(args.override)
     if args.mode == "encode":
         if not args.image or not args.output:
@@ -37,10 +44,15 @@ def main(argv=None):
         model, _ = load_model(args.checkpoint, args.device, extraction_batch_size=size)
         encoded = encode_images(model, args.image)
         encoded["checkpoint_sha256"] = checkpoint_hash(args.checkpoint)
+        if args.explanation_dir:
+            encoded["explanations"] = export_explanations(model, args.image, args.explanation_dir)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         torch.save(encoded, args.output)
-        print(json.dumps({"output": str(args.output), "embedding_shape": list(encoded["embeddings"].shape),
-                          "mask_shape": list(encoded["content_masks"].shape), "preprocessing_id": encoded["preprocessing_id"]}))
+        result = {"output": str(args.output), "embedding_shape": list(encoded["embeddings"].shape),
+                  "mask_shape": list(encoded["content_masks"].shape), "preprocessing_id": encoded["preprocessing_id"]}
+        if args.explanation_dir:
+            result["explanations"] = encoded["explanations"]
+        print(json.dumps(result))
         return
     if not args.gallery:
         parser.error("enroll/match requires --gallery")
@@ -65,7 +77,9 @@ def main(argv=None):
     else:
         print(json.dumps(match(args.checkpoint, inputs, args.gallery,
                                threshold=args.threshold, device=args.device, calibration_path=args.calibration,
-                               database=args.database, preprocessing_id=args.preprocessing_id, extraction_batch_size=size), indent=2))
+                               database=args.database, preprocessing_id=args.preprocessing_id, extraction_batch_size=size,
+                               explanation_dir=args.explanation_dir,
+                               score_explanation=args.explanation_method == "score"), indent=2))
 
 
 if __name__ == "__main__":
