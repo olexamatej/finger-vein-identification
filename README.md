@@ -159,6 +159,65 @@ checkpoint hash, input shape, dtype, device, CPU/accelerator, PyTorch/CUDA
 versions and CPU threads. Warmup runs are discarded. Use the same device,
 image, input size, precision and thread count when comparing checkpoints.
 
+### Experiment studies
+
+Copy `configs/studies/finger_vein.yaml` to set up a study. Use project-relative
+or absolute model config paths. `overrides` uses the same sections as ordinary
+model YAML, so a smoke study can set a small epoch budget, select a single data
+source or change `runtime.device`. The default uses seeds 42, 67 and 69. It
+plans 54 core runs and nine new 288 px runs, reusing the 224 px baselines.
+The six 128/512-dimensional runs are added after validation chooses their
+baseline. Set `matched_control.enabled: true` before planning to add the nine
+scratch-only matched ConvNeXt runs. Omit `resolution` or `embedding` for a study
+without that comparison.
+
+```bash
+study=runs/studies/finger-vein
+uv run python scripts/reproduce_results.py --mode plan \
+  --manifest configs/studies/finger_vein.yaml --output "$study"
+uv run python scripts/reproduce_results.py --mode train --output "$study"
+uv run python scripts/reproduce_results.py --mode evaluate --output "$study"
+uv run python scripts/reproduce_results.py --mode select --output "$study"
+uv run python scripts/reproduce_results.py --mode train --output "$study"
+uv run python scripts/reproduce_results.py --mode evaluate --output "$study"
+uv run python scripts/reproduce_results.py --mode report --output "$study"
+```
+
+`plan` validates and freezes the run configurations without training. Use a
+different output directory for a changed plan. Each run has a stable ID and
+its own checkpoint and JSON files under `runs/<id>/` inside the study. Use
+`--run-id ID` (repeatable) to limit training, validation or benchmarking.
+Training resumes from `latest.pt` and skips verified completed checkpoints.
+All runs share the prepared manifest and frozen protocols. Evaluation picks
+`best.pt`, saves the validation calibration and scores closed and open
+protocols separately. When using disjoint validation pools, the selection pool
+provides validation metrics and the calibration pool supplies thresholds.
+`select` freezes the candidate with the lowest mean validation FNMR, breaking
+ties by highest mean rank-1 and then by name. Each candidate needs a result for
+every configured seed.
+
+After completing validation and the planned embedding variants, explicitly
+start final test scoring with:
+
+```bash
+uv run python scripts/reproduce_results.py --mode evaluate --split test \
+  --final-test --output "$study"
+```
+
+The test phase freezes the retained checkpoint hashes and protocol IDs before
+scoring. It uses the saved validation thresholds. To add latency measurements,
+run `--mode benchmark --image /private/probe.png --device cpu --output "$study"`
+with the same image and device for every run. This phase is optional.
+
+`report` reads saved artifacts and writes tables and PNG figures in `report/`.
+`runs.csv` lists missing, partial and completed phases. `metrics.csv` contains
+individual results per seed and database. `summary.csv` reports completed versus
+planned seed counts and the mean and sample standard deviation, with a blank
+standard deviation for one observation. Graphs show data size, resolution and
+embedding width separately for validation and test. Latency tables and figures
+group only matching measurement setups. Reports can be regenerated without the
+dataset, checkpoint files or model execution.
+
 `encode` saves embeddings, content masks and geometry. Augmentation is training
 only: +/-5 degrees, +/-5% translation, +/-5% brightness; contrast remains off.
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
