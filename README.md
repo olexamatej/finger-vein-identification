@@ -137,6 +137,28 @@ default. Explicit overrides take precedence; invalid batch sizes are rejected.
 For inference/evaluation only, override batching with
 `--override configs/runtime/small_extraction.yaml` (no model/data changes).
 
+Measure latency for one image using a trained checkpoint:
+
+```bash
+uv run python scripts/benchmark.py --checkpoint checkpoints/deit/best.pt \
+  --image /private/probe.png --device cuda:0 --num-threads 2 \
+  --warmup 30 --iterations 200 --output runs/deit/latency.json
+```
+
+Use `--device cpu` for CPU timing. The **embedding** measurement times
+`model.encode()` on one image tensor already on the device, including embedding
+normalization. Each CUDA measurement waits for queued work before starting the
+timer and for the embedding computation before stopping it. The **preprocessing**
+measurement separately times opening and decoding the same image and preparing
+its CPU tensor using the checkpoint transforms. Repeated reads may use the
+filesystem cache. Checkpoint loading, device transfers, gallery search and
+explanation rendering are outside both measurements.
+
+The JSON reports median and nearest-rank p95 in milliseconds, along with model,
+checkpoint hash, input shape, dtype, device, CPU/accelerator, PyTorch/CUDA
+versions and CPU threads. Warmup runs are discarded. Use the same device,
+image, input size, precision and thread count when comparing checkpoints.
+
 `encode` saves embeddings, content masks and geometry. Augmentation is training
 only: +/-5 degrees, +/-5% translation, +/-5% brightness; contrast remains off.
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
