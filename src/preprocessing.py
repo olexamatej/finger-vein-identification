@@ -12,18 +12,60 @@ from torchvision.transforms import InterpolationMode
 from torchvision.transforms import functional as TF
 
 
+def _roi_box(value):
+    if value is None:
+        return None
+    if (not isinstance(value, (list, tuple)) or len(value) != 4
+            or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1 for v in value)):
+        raise ValueError("preprocessing.roi needs [left, top, right, bottom] fractions in [0, 1]")
+    left, top, right, bottom = map(float, value)
+    if not (left < right and top < bottom):
+        raise ValueError("preprocessing.roi must have positive width and height")
+    return None if (left, top, right, bottom) == (0, 0, 1, 1) else [left, top, right, bottom]
+
+
+def _intensity_settings(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("preprocessing.intensity must be a mapping or null")
+    mode = value.get("mode", "none")
+    if mode == "none" and value.keys() <= {"mode"}:
+        return None
+    if mode == "autocontrast" and value.keys() <= {"mode", "cutoff"}:
+        cutoff = value.get("cutoff", 0)
+        if type(cutoff) not in (int, float) or not math.isfinite(cutoff) or not 0 <= cutoff < 50:
+            raise ValueError("preprocessing.intensity.cutoff must be in [0, 50)")
+        return {"mode": mode, "cutoff": float(cutoff)}
+    if mode == "fixed" and value.keys() <= {"mode", "brightness", "contrast"}:
+        factors = {key: value.get(key, 1) for key in ("brightness", "contrast")}
+        for key, factor in factors.items():
+            if type(factor) not in (int, float) or not math.isfinite(factor) or not 0 < factor <= 4:
+                raise ValueError(f"preprocessing.intensity.{key} must be in (0, 4]")
+        if all(factor == 1 for factor in factors.values()):
+            return None
+        return {"mode": mode, **{key: float(factor) for key, factor in factors.items()}}
+    raise ValueError("Invalid options for preprocessing.intensity; choose none, fixed, or autocontrast")
+
+
 def resolve_preprocessing(model_config: dict, options: dict | None = None) -> dict:
     weights = timm.get_pretrained_cfg(model_config["timm_name"])
     settings = {"version": 1, "mean": list(weights.mean), "std": list(weights.std),
                 "interpolation": weights.interpolation, "input_size": model_config["input_size"],
                 "grayscale": "repeat_three_channels", "resize": "aspect_ratio_letterbox", "padding_value": 0.0}
     options = options or {}
-    unknown = options.keys() - (settings.keys() | {"augmentation"})
+    unknown = options.keys() - (settings.keys() | {"augmentation", "roi", "intensity"})
     if unknown:
         raise ValueError(f"Unsupported preprocessing options: {sorted(unknown)}")
     for key, expected in settings.items():
         if key in options and options[key] != expected:
             raise ValueError(f"preprocessing.{key} must match the checkpoint/core preprocessing: {expected}")
+    roi = _roi_box(options.get("roi"))
+    intensity = _intensity_settings(options.get("intensity"))
+    if roi is not None:
+        settings["roi"] = roi
+    if intensity is not None:
+        settings["intensity"] = intensity
     augmentation = {"enabled": False, "rotation_degrees": 0.0, "translation_fraction": 0.0,
                     "brightness": 0.0, "contrast": 0.0}
     overrides = options.get("augmentation", {})
@@ -52,6 +94,21 @@ def _uniform(radius):
 
 def prepare_image(image: Image.Image, preprocessing: dict, *, training=False):
     image = ImageOps.exif_transpose(image).convert("L")
+    original_width, original_height = image.size
+    roi = preprocessing.get("roi")
+    crop = None
+    if roi is not None:
+        left, top, right, bottom = roi
+        crop = [math.floor(left * original_width), math.floor(top * original_height),
+                math.ceil(right * original_width), math.ceil(bottom * original_height)]
+        image = image.crop(crop)
+    intensity = preprocessing.get("intensity")
+    if intensity is not None:
+        if intensity["mode"] == "autocontrast":
+            image = ImageOps.autocontrast(image, cutoff=intensity["cutoff"])
+        else:
+            image = ImageEnhance.Brightness(image).enhance(intensity["brightness"])
+            image = ImageEnhance.Contrast(image).enhance(intensity["contrast"])
     width, height = image.size
     augmentation = preprocessing.get("augmentation", {})
     active = training and augmentation.get("enabled", False)
@@ -82,12 +139,14 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False):
         tensor = TF.affine(tensor, angle, translate, 1.0, [0.0, 0.0], interpolation=InterpolationMode.BILINEAR, fill=0)
         mask = TF.affine(mask.float(), angle, translate, 1.0, [0.0, 0.0], interpolation=InterpolationMode.NEAREST, fill=0).bool()
         tensor.masked_fill_(~mask, 0)
-    geometry = {"original_size": [width, height], "resized_size": [new_width, new_height],
+    geometry = {"original_size": [original_width, original_height], "resized_size": [new_width, new_height],
                 "padding_ltrb": [left, top, size - new_width - left, size - new_height - top],
                 "scale_xy": [new_width / width, new_height / height],
                 "affine": {"angle_degrees": angle, "translation_xy": translate,
                            "center_xy": [size / 2, size / 2]},
                 "photometric": {"brightness": brightness, "contrast": contrast}}
+    if crop is not None:
+        geometry["crop_ltrb"] = crop
     return tensor, mask, geometry
 
 

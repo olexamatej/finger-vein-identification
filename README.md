@@ -218,8 +218,61 @@ embedding width separately for validation and test. Latency tables and figures
 group only matching measurement setups. Reports can be regenerated without the
 dataset, checkpoint files or model execution.
 
-`encode` saves embeddings, content masks and geometry. Augmentation is training
-only: +/-5 degrees, +/-5% translation, +/-5% brightness; contrast remains off.
+### Preprocessing parameters
+
+`encode` saves embeddings, content masks and geometry. The default uses the
+whole image and applies grayscale, aspect-ratio resize with letterbox padding,
+and checkpoint normalization. To try a fixed ROI or an intensity variant, put
+the settings in a YAML override and pass it to training with `--override`:
+
+```yaml
+preprocessing:
+  roi: [0.05, 0.10, 0.95, 0.90]  # left, top, right, bottom as image fractions
+  intensity:
+    mode: autocontrast
+    cutoff: 1                    # trim 1% from each end of the intensity histogram
+```
+
+| Key under `preprocessing` | Default | Accepted values and effect |
+| --- | --- | --- |
+| `roi` | `null` | `null` keeps the whole image. A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
+| `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. |
+| `intensity.brightness` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 darkens, 1 has no effect, and above 1 brightens. |
+| `intensity.contrast` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 reduces contrast, 1 has no effect, and above 1 increases contrast. |
+| `intensity.cutoff` | `0` | Only for `autocontrast`. Percentage from 0 up to, but excluding, 50. A value of 1 ignores 1% of pixels at each end of the histogram when setting the stretch limits. |
+
+Automatic grayscale range adjustment is available as `autocontrast`. There is
+no separate `autointensity` mode or automatic brightness target. To change only
+contrast, use `intensity: {mode: fixed, contrast: 1.15}`. Use `roi: null` and
+`intensity: null` to clear inherited settings. YAML overrides merge mappings,
+so clear the intensity section before switching modes if an earlier override
+adds fields specific to its mode.
+
+ROI coordinates refer to the image after EXIF orientation correction. The
+pipeline rounds outward, records the pixel box in `crop_ltrb`, and projects
+explanation overlays back into that box. Intensity processing runs on the crop
+before resize and normalization. The pipeline fixes grayscale conversion, the
+resize policy and padding. Interpolation and normalization statistics come from
+the backbone configuration. The checkpoint records all these settings.
+
+The checkpoint stores these deterministic transforms. Validation, inference and
+enrollment reuse them automatically. Train and recalibrate each new variant.
+For an ROI comparison on sources already supplied as ROI images, start with
+the full prepared image as the baseline. Train an otherwise identical run with
+only the ROI changed, use the same training seeds and compare validation FNMR
+and rank-1 per database. Isolate intensity changes in separate runs.
+
+Random augmentation applies only in training and has separate settings.
+The defaults below come from `configs/base.yaml`.
+
+| Key under `preprocessing.augmentation` | Default | Accepted values and effect |
+| --- | --- | --- |
+| `enabled` | `true` | Boolean. Set to `false` to disable all random transformations. |
+| `rotation_degrees` | `5.0` | From 0 to 180. Maximum absolute angle in degrees. |
+| `translation_fraction` | `0.05` | From 0 to 1. Maximum shift along either axis as a fraction of the model input size. |
+| `brightness` | `0.05` | From 0 to 1. Maximum deviation from a brightness factor of 1 in either direction. |
+| `contrast` | `0.0` | From 0 to 1. Maximum deviation from a contrast factor of 1 in either direction. |
+
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
 Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20%
 gate are saved before training. The stock CNN remains a pretrained reference;

@@ -100,7 +100,14 @@ def save_overlay(image_path, ranking, content, geometry, output):
     heat = Image.fromarray((valid * 255).byte().numpy())
     with Image.open(image_path) as original:
         original = ImageOps.exif_transpose(original).convert("RGB")
-    heat = heat.resize(original.size, Image.Resampling.BILINEAR)
+    crop = geometry.get("crop_ltrb")
+    if crop is None:
+        heat = heat.resize(original.size, Image.Resampling.BILINEAR)
+    else:
+        x0, y0, x1, y1 = crop
+        overlay_mask = Image.new("L", original.size)
+        overlay_mask.paste(heat.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR), (x0, y0))
+        heat = overlay_mask
     tint = Image.new("RGB", original.size, (255, 88, 16))
     Image.composite(tint, original, heat.point(lambda value: value * 0.65)).save(Path(output))
 
