@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-eval
+#PBS -j oe
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l walltime=04:00:00
+
+set -euo pipefail
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+source jobs/common.sh
+: "${JOB_CHECKPOINT:?Set JOB_CHECKPOINT to best.pt}"
+: "${JOB_INPUT:?Set JOB_INPUT to the frozen evaluation protocol}"
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to a new JSON output path}"
+
+mode=${JOB_MODE:-evaluate}
+split=${JOB_SPLIT:-val}
+[[ $mode == calibrate || $mode == evaluate ]] || job_error "JOB_MODE must be calibrate or evaluate"
+[[ $split == val || $split == test ]] || job_error "JOB_SPLIT must be val or test"
+if [[ $split == test && ( $mode != evaluate || ${JOB_FINAL_TEST:-0} != 1 ) ]]; then
+    job_error "Test scoring requires JOB_MODE=evaluate and JOB_FINAL_TEST=1"
+fi
+JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+args=(--mode "$mode" --split "$split" --device "$JOB_DEVICE"
+      --checkpoint "$JOB_CHECKPOINT" --input "$JOB_INPUT" --output "$JOB_OUTPUT")
+if [[ $mode == evaluate ]]; then
+    : "${JOB_CALIBRATION:?Set JOB_CALIBRATION to the saved validation calibration JSON}"
+    args+=(--calibration "$JOB_CALIBRATION")
+fi
+if [[ $split == test ]]; then
+    args+=(--final-test)
+fi
+if [[ -n ${JOB_OVERRIDE:-} ]]; then
+    args+=(--override "$JOB_OVERRIDE")
+fi
+if [[ -n ${JOB_OCCLUSION_PERCENT:-}${JOB_OCCLUSION_RECTANGLES:-} ]]; then
+    : "${JOB_OCCLUSION_PERCENT:?Supply both rectangle occlusion settings}"
+    : "${JOB_OCCLUSION_RECTANGLES:?Supply both rectangle occlusion settings}"
+    args+=(--occlusion-percent "$JOB_OCCLUSION_PERCENT" --occlusion-rectangles "$JOB_OCCLUSION_RECTANGLES")
+fi
+if [[ -n ${JOB_VERIFY_EXPLANATIONS:-} ]]; then
+    args+=(--verify-explanations "$JOB_VERIFY_EXPLANATIONS")
+fi
+job_init
+"$job_python" -u scripts/evaluate.py "${args[@]}"

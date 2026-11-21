@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-train
+#PBS -j oe
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l walltime=24:00:00
+
+set -euo pipefail
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+source jobs/common.sh
+: "${JOB_CONFIG:?Set JOB_CONFIG to the model YAML}"
+: "${JOB_VALIDATION:?Set JOB_VALIDATION to the frozen closed validation protocol}"
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to the persistent checkpoint directory}"
+
+JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+job_init
+printf 'runtime:\n  device: "%s"\n  num_threads: %s\n' "$JOB_DEVICE" "$job_threads" > "$job_tmp/runtime.yaml"
+args=(--config "$JOB_CONFIG" --validation "$JOB_VALIDATION" --output "$JOB_OUTPUT")
+if [[ -n ${JOB_OVERRIDE:-} ]]; then
+    args+=(--override "$JOB_OVERRIDE")
+fi
+args+=(--override "$job_tmp/runtime.yaml")
+if [[ -n ${JOB_CALIBRATION_PROTOCOL:-} ]]; then
+    args+=(--calibration-protocol "$JOB_CALIBRATION_PROTOCOL")
+fi
+
+mkdir -p "$JOB_OUTPUT"
+# Hold this lock for the lifetime of the training process.
+exec 9>"$JOB_OUTPUT/.pbs-train.lock"
+flock -n 9 || job_error "Training is already running in $JOB_OUTPUT"
+if [[ -f $JOB_OUTPUT/latest.pt ]]; then
+    args+=(--resume "$JOB_OUTPUT/latest.pt")
+fi
+"$job_python" -u scripts/train.py "${args[@]}"
