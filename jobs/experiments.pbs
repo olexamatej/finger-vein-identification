@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-study
+#PBS -j oe
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l walltime=24:00:00
+
+set -euo pipefail
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+source jobs/common.sh
+: "${JOB_MODE:?Set JOB_MODE to plan, train, evaluate, select, benchmark or report}"
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to the persistent study directory}"
+
+case "$JOB_MODE" in
+    train|evaluate|benchmark) JOB_DEVICE=${JOB_DEVICE:-cuda:0} ;;
+    plan|select|report|plots) JOB_DEVICE=${JOB_DEVICE:-cpu} ;;
+    *) job_error "Unsupported study phase: $JOB_MODE" ;;
+esac
+args=(--mode "$JOB_MODE" --output "$JOB_OUTPUT")
+if [[ $JOB_MODE == plan ]]; then
+    args+=(--manifest "${JOB_MANIFEST:-configs/studies/finger_vein.yaml}")
+fi
+if [[ -n ${JOB_RUN_ID:-} ]]; then
+    args+=(--run-id "$JOB_RUN_ID")
+fi
+if [[ $JOB_MODE == evaluate ]]; then
+    split=${JOB_SPLIT:-val}
+    args+=(--split "$split")
+    if [[ $split == test ]]; then
+        [[ ${JOB_FINAL_TEST:-0} == 1 && -z ${JOB_RUN_ID:-} ]] ||
+            job_error "Test scoring requires JOB_FINAL_TEST=1 and the full frozen run list"
+        args+=(--final-test)
+    fi
+fi
+if [[ $JOB_MODE == benchmark ]]; then
+    : "${JOB_IMAGE:?Set JOB_IMAGE to one benchmark image}"
+    args+=(--device "$JOB_DEVICE" --image "$JOB_IMAGE"
+           --warmup "${JOB_WARMUP:-30}" --iterations "${JOB_ITERATIONS:-200}")
+fi
+job_init
+if [[ $JOB_MODE == train || $JOB_MODE == evaluate ]]; then
+    # The Python runner uses the frozen device and thread count, not CLI overrides.
+    "$job_python" - "$JOB_OUTPUT" "$JOB_DEVICE" "$job_threads" "${JOB_RUN_ID:-}" <<'PY'
+import sys
+from pathlib import Path
+
+from src.experiments import all_runs, read_json
+
+root, device, threads, run_id = sys.argv[1:]
+root = Path(root)
+def normalize(value):
+    return "cuda:0" if value == "cuda" else value
+
+for run in all_runs(root, read_json(root / "study.json")):
+    if run_id and run["id"] != run_id:
+        continue
+    runtime = run["config"]["runtime"]
+    if normalize(runtime["device"]) != normalize(device) or runtime["num_threads"] > int(threads):
+        raise SystemExit(f"{run['id']} needs runtime {runtime['device']} with {runtime['num_threads']} threads. "
+                         "Match JOB_DEVICE and reserve enough CPUs, or plan a new study.")
+PY
+fi
+"$job_python" -u scripts/reproduce_results.py "${args[@]}"

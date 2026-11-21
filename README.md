@@ -161,6 +161,9 @@ image, input size, precision and thread count when comparing checkpoints.
 
 ### Experiment studies
 
+To run training, evaluation or study phases on MetaCentrum, use the
+[PBS jobs and cluster setup guide](jobs/README.md).
+
 Copy `configs/studies/finger_vein.yaml` to set up a study. Use project-relative
 or absolute model config paths. `overrides` uses the same sections as ordinary
 model YAML, so a smoke study can set a small epoch budget, select a single data
@@ -222,12 +225,12 @@ dataset, checkpoint files or model execution.
 
 `encode` saves embeddings, content masks and geometry. The default uses the
 whole image and applies grayscale, aspect-ratio resize with letterbox padding,
-and checkpoint normalization. To try a fixed ROI or an intensity variant, put
+and checkpoint normalization. To enable automatic ROI or an intensity variant, put
 the settings in a YAML override and pass it to training with `--override`:
 
 ```yaml
 preprocessing:
-  roi: [0.05, 0.10, 0.95, 0.90]  # left, top, right, bottom as image fractions
+  roi: auto
   intensity:
     mode: autocontrast
     cutoff: 1                    # trim 1% from each end of the intensity histogram
@@ -235,7 +238,7 @@ preprocessing:
 
 | Key under `preprocessing` | Default | Accepted values and effect |
 | --- | --- | --- |
-| `roi` | `null` | `null` keeps the whole image. A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
+| `roi` | `null` | `null` keeps the whole image. `auto` detects the finger using LeeMask. A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
 | `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. |
 | `intensity.brightness` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 darkens, 1 has no effect, and above 1 brightens. |
 | `intensity.contrast` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 reduces contrast, 1 has no effect, and above 1 increases contrast. |
@@ -261,6 +264,43 @@ For an ROI comparison on sources already supplied as ROI images, start with
 the full prepared image as the baseline. Train an otherwise identical run with
 only the ROI changed, use the same training seeds and compare validation FNMR
 and rank-1 per database. Isolate intensity changes in separate runs.
+
+Set `roi: auto` under `preprocessing` or use
+`--override configs/preprocessing/lee_mask.yaml` to enable automatic ROI.
+The [Lee edge-filter method](https://www.idiap.ch/software/bob/docs/bob/docs/v8.0.0/bob/bob.bio.vein/doc/api.html)
+finds opposite edges in the two halves of a grayscale image. This implementation
+uses the existing SciPy dependency, checks both edge polarities and uses the
+long image axis as the presumed finger direction. It estimates the mask before
+intensity adjustment. The mask follows the image
+resize, and background values are scaled after normalization. Training
+augmentation then transforms the masked image as usual.
+
+For custom settings, use a mapping such as
+`roi: {mode: auto, background_gain: 0.2}`.
+
+| Key under `preprocessing.roi` in `mode: auto` | Default | Accepted values and effect |
+| --- | --- | --- |
+| `filter_height` | `4` | Even integer ≥ 2. Height of the signed edge filter in source pixels. |
+| `filter_width` | `40` | Positive integer. Smoothing width along the assumed finger axis, capped at the source length. |
+| `min_edge_strength` | `0.02` | Fraction in (0, 1]. Minimum local intensity difference at each edge. |
+| `min_valid_fraction` | `0.8` | Fraction in (0, 1]. Minimum proportion of columns with two reliable edges. Remaining columns use interpolated edge positions. |
+| `background_gain` | `0` | Fraction in [0, 1]. Zero suppresses normalized background values and one disables the transform. |
+
+If the detector finds too few reliable edge pairs or the input is too small,
+the image passes through without masking. Image geometry reports
+`lee_mask.applied` and the retained `foreground_fraction` before resize.
+This estimate is separate from the letterbox content mask used by occlusion.
+The transform keeps the input dimensions and attention-overlay coordinates.
+It assumes the finger crosses the frame along its long axis and can miss
+irregular, off-centre or rotated fingers. Inspect mask coverage per source
+before enabling it on mixed datasets or already cropped ROI images.
+
+LeeMask has no trainable weights. The segmentation policy is stored in new
+checkpoints under its existing `lee_mask` field, so older resolved settings and
+preprocessing IDs remain compatible. Use the same policy for
+training, enrollment, validation, calibration and inference. Compare masked
+and unmasked runs on the same validation protocol with a separately calibrated
+threshold for each. The transform leaves token count and patch size unchanged.
 
 Random augmentation applies only in training and has separate settings.
 The defaults below come from `configs/base.yaml`.

@@ -4,6 +4,7 @@
 
 # Local Python environments and caches.
 /.venv/
+/.venv-cuda/
 /venv/
 /.tools/
 /.cache/

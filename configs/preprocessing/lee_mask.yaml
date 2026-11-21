@@ -1,0 +1,3 @@
+# Automatic ROI using the Lee contour mask. Start with raw finger-vein images.
+preprocessing:
+  roi: auto

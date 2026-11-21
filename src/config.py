@@ -18,10 +18,13 @@ def _read_yaml(path):
     return value
 
 
-def _merge(base, override):
+def _merge(base, override, *, preprocessing=False):
     result = dict(base)
+    if preprocessing and "roi" in override and "lee_mask" not in override:
+        # A new ROI choice supersedes an inherited, already-resolved LeeMask.
+        result.pop("lee_mask", None)
     for key, value in override.items():
-        result[key] = (_merge(result[key], value)
+        result[key] = (_merge(result[key], value, preprocessing=key == "preprocessing")
                        if isinstance(result.get(key), dict) and isinstance(value, dict) else value)
     return result
 
@@ -67,7 +70,7 @@ def validate_config(config):
     schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None)
     schema["preprocessing"].update({k: None for k in
         ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value",
-         "roi", "intensity")})
+         "roi", "intensity", "lee_mask")})
     schema["pilot"] = dict.fromkeys(("database", "pause_after_epochs", "max_cross_entropy", "min_training_accuracy", "output_dir"))
     schema["validation"] = dict.fromkeys(("protocol_id", "preprocessing_id", "target_fmr", "calibration_protocol_id", "selection_calibration_pool"))
     schema["data_provenance"] = dict.fromkeys(("manifest_sha256", "filter_id", "subset_id", "subset_fraction",
