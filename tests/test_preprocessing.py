@@ -13,6 +13,7 @@ from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.data import ManifestDataset, make_training_loader
 from src.evaluation import embed_protocol
+from src.explain import save_overlay
 from src.inference import encode_images, enroll, match
 from src.models import build_model
 from src.preprocessing import prepare_image, prepare_images, preprocessing_id, resolve_preprocessing
@@ -89,7 +90,11 @@ class PreprocessingTests(unittest.TestCase):
     def test_invalid_options_and_validation_augmentation_are_rejected(self):
         cfg = self.config()
         for options in ({"mean": [0, 0, 0]}, {"resize": "crop"},
-                        {"augmentation": {"brightness": -1}}, {"clahe": True}):
+                        {"augmentation": {"brightness": -1}}, {"clahe": True},
+                        {"roi": [.9, 0, .1, 1]}, {"roi": [True, 0, 1, 1]},
+                        {"intensity": {"mode": "fixed", "contrast": -1}},
+                        {"intensity": {"mode": "autocontrast", "cutoff": 50}},
+                        {"intensity": {"mode": "autocontrast", "brightness": 2}}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 resolve_preprocessing(cfg["model"], options)
         with self.assertRaisesRegex(ValueError, "train rows"):
@@ -98,12 +103,60 @@ class PreprocessingTests(unittest.TestCase):
         modified["augmentation"]["brightness"] = .2
         self.assertEqual(preprocessing_id(cfg["preprocessing"]), preprocessing_id(modified))
 
+    def test_roi_and_intensity_are_deterministic_and_identity_presets_keep_legacy_id(self):
+        cfg = self.config()
+        legacy = cfg["preprocessing"]
+        identity = resolve_preprocessing(cfg["model"], {
+            **legacy, "roi": [0, 0, 1, 1], "intensity": {"mode": "fixed", "contrast": 1},
+        })
+        self.assertEqual(identity, legacy)
+        self.assertEqual(preprocessing_id(identity), preprocessing_id(legacy))
+        image = Image.new("L", (8, 6), 15)
+        image.paste(60, (2, 0, 4, 3))
+        image.paste(120, (4, 0, 6, 3))
+        for intensity, expected in (({"mode": "fixed", "brightness": 2}, (120, 240)),
+                                    ({"mode": "autocontrast", "cutoff": 1}, (0, 255))):
+            with self.subTest(intensity=intensity):
+                options = {"roi": [.25, 0, .75, .5], "intensity": intensity,
+                           "augmentation": {"enabled": False}}
+                settings = resolve_preprocessing(cfg["model"], options)
+                tensor, mask, geometry = prepare_image(image, settings, training=True)
+                inference, _, _ = prepare_image(image, settings)
+                torch.testing.assert_close(tensor, inference, rtol=0, atol=0)
+                self.assertEqual(geometry["original_size"], [8, 6])
+                self.assertEqual(geometry["crop_ltrb"], [2, 0, 6, 3])
+                self.assertEqual(geometry["resized_size"], [224, 168])
+                self.assertEqual(int(mask.sum()), 224 * 168)
+                recovered = (tensor[0, 112, [30, 194]] * settings["std"][0] + settings["mean"][0]) * 255
+                torch.testing.assert_close(recovered, torch.tensor(expected, dtype=torch.float32))
+                self.assertNotEqual(preprocessing_id(settings), preprocessing_id(legacy))
+
+    def test_overlay_is_mapped_back_to_the_roi_offset(self):
+        cfg = self.config()
+        settings = resolve_preprocessing(cfg["model"], {"roi": [.25, .5, .75, 1]})
+        original = Image.new("RGB", (32, 24), (50, 50, 50))
+        _, mask, geometry = prepare_image(original, settings)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.png"
+            output = Path(directory) / "overlay.png"
+            original.save(source)
+            save_overlay(source, torch.tensor([[0., 1.], [0., 1.]]), mask, geometry, output)
+            with Image.open(output) as overlay:
+                self.assertEqual(overlay.size, original.size)
+                changed = np.any(np.asarray(overlay) != np.asarray(original), axis=-1)
+                self.assertFalse(changed[:12].any())
+                self.assertFalse(changed[:, :8].any())
+                self.assertFalse(changed[:, 24:].any())
+                self.assertTrue(changed[18, 22])
+
     def test_dataset_and_raw_inference_match_and_checkpoint_restores_settings(self):
         # Reuse the manifest fixture; no real validation/test images are decoded.
         from test_data import fixture
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             rows, raw = fixture(root)
+            raw["preprocessing"].update(roi=[.125, 0, .875, 1],
+                                        intensity={"mode": "fixed", "brightness": 1.1, "contrast": 1.2})
             cfg, loader, _ = make_training_loader(raw)
             model, _ = train(cfg, loader, root / "run", stop_after=1)
             model, saved = load_model(root / "run/latest.pt")

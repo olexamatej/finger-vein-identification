@@ -66,7 +66,8 @@ def validate_config(config):
     schema = deepcopy(defaults)
     schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None)
     schema["preprocessing"].update({k: None for k in
-        ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value")})
+        ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value",
+         "roi", "intensity")})
     schema["pilot"] = dict.fromkeys(("database", "pause_after_epochs", "max_cross_entropy", "min_training_accuracy", "output_dir"))
     schema["validation"] = dict.fromkeys(("protocol_id", "preprocessing_id", "target_fmr", "calibration_protocol_id", "selection_calibration_pool"))
     schema["data_provenance"] = dict.fromkeys(("manifest_sha256", "filter_id", "subset_id", "subset_fraction",
