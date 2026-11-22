@@ -39,14 +39,18 @@ def _cpu_name():
 
 
 @torch.inference_mode()
-def benchmark_extraction(model, image_path, *, warmup=30, iterations=200):
-    """Benchmark one model-resident tensor and time CPU image preparation separately."""
+def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precision="fp32"):
+    """Benchmark resident encode and end-to-end inference, with fixed measurable boundaries."""
     if type(warmup) is not int or warmup < 0:
         raise ValueError("Warmup must be a nonnegative integer")
     if type(iterations) is not int or iterations < 1:
         raise ValueError("Iterations must be a positive integer")
 
+    if precision not in ("fp32", "bf16", "fp16"):
+        raise ValueError("Benchmark precision must be fp32, bf16, or fp16")
+    dtype = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}[precision]
     model.eval()
+    model.to(dtype=dtype)
     parameter = next(model.parameters())
     device = parameter.device
     hardware = {"cpu": _cpu_name(), "platform": platform.platform(),
@@ -61,29 +65,79 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200):
     elif device.type != "cpu":
         raise ValueError(f"Unsupported benchmark device: {device}")
 
+    process_rss_before = _process_peak_rss()
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+    from src.caching import sha256_file
+    image_sha256 = sha256_file(image_path)
+    keys = [image_sha256]
+
     def prepare():
         return prepare_images(image_path, model.preprocessing)[0]
 
-    images = prepare().to(device=device, dtype=parameter.dtype)
+    cpu_images, content_masks, _ = prepare_images(image_path, model.preprocessing)
+    content_masks = content_masks[:, 0]
+    def encode_tensor(images):
+        return model.encode(images, keys=keys, content_masks=content_masks)
+    images = cpu_images.to(device=device, dtype=dtype)
     if images.ndim != 4 or images.shape[0] != 1:
         raise ValueError("Benchmark needs exactly one image")
-    extraction = _measure_latency(lambda: model.encode(images), warmup, iterations, synchronize=synchronize)
-    embedding = model.encode(images)
+    extraction = _measure_latency(lambda: encode_tensor(images), warmup, iterations, synchronize=synchronize)
+    transfer = _measure_latency(lambda: cpu_images.to(device=device, dtype=dtype), warmup, iterations,
+                                synchronize=synchronize)
+    def end_to_end():
+        encode_tensor(prepare().to(device=device, dtype=dtype))
+    complete = _measure_latency(end_to_end, warmup, iterations, synchronize=synchronize)
+    embedding = encode_tensor(images)
     if not torch.isfinite(embedding).all():
         raise ValueError("Model returned a nonfinite embedding")
 
     preprocessing = _measure_latency(prepare, warmup, iterations)
+    from torch.utils.flop_counter import FlopCounterMode
+    counter = FlopCounterMode(display=False)
+    with counter:
+        encode_tensor(images)
+    flops = counter.get_total_flops()
+    if not isinstance(flops, int) or flops <= 0:
+        raise ValueError("Compute profiler did not count model operations; do not compare zero FLOPs")
+    if device.type == "cuda":
+        memory = {"device_peak_allocated_bytes": torch.cuda.max_memory_allocated(device),
+                  "device_peak_reserved_bytes": torch.cuda.max_memory_reserved(device),
+                  "device_allocated_bytes": torch.cuda.memory_allocated(device),
+                  "device_reserved_bytes": torch.cuda.memory_reserved(device)}
+    else:
+        memory = {"device_peak_allocated_bytes": None, "device_peak_reserved_bytes": None,
+                  "device_allocated_bytes": None, "device_reserved_bytes": None}
+    memory["process_peak_rss_bytes"] = _process_peak_rss()
+    memory["process_peak_rss_before_bytes"] = process_rss_before
+    memory["model_parameter_bytes"] = sum(p.numel() * p.element_size() for p in model.parameters())
     return {
-        "embedding": extraction, "preprocessing": preprocessing,
+        "embedding": extraction, "preprocessing": preprocessing, "device_transfer": transfer,
+        "end_to_end": complete,
+        "precision": precision, "parameter_counts": model.parameter_counts(), "memory": memory,
+        "compute": {"forward_flops": flops, "forward_macs": None,
+                    "method": "torch.utils.flop_counter.FlopCounterMode",
+                    "scope": "one batch-1 normalized model.encode call",
+                    "warning": "Counts include intercepted operations; custom/unregistered kernels need source inspection. MACs are not inferred by dividing FLOPs."},
         "warmup": warmup, "iterations": iterations, "p95_method": "nearest_rank",
         "batch_size": 1, "input_shape": list(images.shape), "embedding_dim": embedding.shape[-1],
         "preprocessing_id": preprocessing_id(model.preprocessing),
+        "image_sha256": image_sha256, "selector": getattr(model, "selector", None),
         "device": str(device), "dtype": str(parameter.dtype).removeprefix("torch."),
         "torch_num_threads": torch.get_num_threads(),
         "float32_matmul_precision": torch.get_float32_matmul_precision(),
         "torch_version": str(torch.__version__), "torch_cuda_version": torch.version.cuda,
         "hardware": hardware,
     }
+
+
+def _process_peak_rss():
+    """Process-lifetime high-water RSS, explicitly not an isolated model allocation."""
+    import resource
+    import sys
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(value if sys.platform == "darwin" else value * 1024)
 
 
 def parameter_gate(config, model):

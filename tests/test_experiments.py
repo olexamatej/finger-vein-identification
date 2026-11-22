@@ -12,21 +12,40 @@ from scripts.reproduce_results import main
 from src.config import PROJECT_ROOT
 from src.data import make_training_loader
 from src.evaluation import make_validator
-from src.experiments import build_plan, read_json, run_dir, study_protocols
+from src.experiments import analysis_selected, build_plan, read_json, run_dir, study_protocols
 from src.protocols import load_protocol
 from src.training import train
 from test_data import fixture
 
 
 class StudyTests(unittest.TestCase):
-    def test_default_matrix_has_63_ready_runs_and_6_pending_width_variants(self):
+    def test_default_matrix_has_72_ready_runs_and_6_pending_width_variants(self):
         path = PROJECT_ROOT / "configs/studies/finger_vein.yaml"
         plan = build_plan(path)
-        self.assertEqual(len(plan["runs"]), 63)
+        self.assertEqual(len(plan["runs"]), 72)
         self.assertEqual(sum("core" in run["groups"] for run in plan["runs"]), 54)
         self.assertEqual(sum("resolution" in run["groups"] for run in plan["runs"]), 18)
+        self.assertEqual(sum("matched" in run["groups"] for run in plan["runs"]), 9)
+        self.assertEqual(sum(analysis_selected(run, plan["analysis"]) for run in plan["runs"]), 9)
         self.assertEqual(len(plan["embedding"]["dimensions"]), 2)
         self.assertEqual(plan, build_plan(path))
+
+    def test_optional_subdivision_preserves_core_and_adds_matched_modes(self):
+        original = build_plan(PROJECT_ROOT / "configs/studies/finger_vein.yaml")
+        extended = build_plan(PROJECT_ROOT / "configs/studies/finger_vein_subdivision.yaml")
+        self.assertEqual(len(extended["runs"]), 78)
+        retained = {run["id"]: run for run in extended["runs"]}
+        self.assertEqual({run["id"]: run for run in original["runs"]},
+                         {run_id: run for run_id, run in retained.items() if "subdivision" not in run["groups"][0]})
+        for mode in ("random", "guided"):
+            runs = [run for run in extended["runs"] if f"subdivision_{mode}" in run["groups"]]
+            self.assertEqual(len(runs), 3)
+            self.assertTrue(all(run["base_model"] == "deit_tiny" for run in runs))
+            self.assertTrue(all(run["config"]["model"]["initialization"] == "imagenet" for run in runs))
+            self.assertTrue(all(run["config"]["selector"]["mode"] == mode for run in runs))
+            self.assertEqual(len({run["config"]["runtime"]["seed"] for run in runs}), 3)
+        self.assertEqual(sum(analysis_selected(run, extended["analysis"]) for run in extended["runs"]), 15)
+        self.assertEqual(sum(analysis_selected(run, original["analysis"]) for run in original["runs"]), 9)
 
     def test_cli_resumes_selects_width_freezes_test_and_reports_without_data(self):
         with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
@@ -37,6 +56,9 @@ class StudyTests(unittest.TestCase):
                 "models": {"deit": "configs/experiments/deit_tiny.yaml"},
                 "initializations": ["scratch"], "data_fractions": [1], "seeds": [9],
                 "baseline": {"input_size": 224, "embedding_dim": 8},
+                "subdivision": {"model": "deit", "modes": ["random"], "initialization": "scratch",
+                                "data_fraction": 1, "input_sizes": [224], "embedding_dim": 8,
+                                "selector": {"fraction": 0.1, "subdivision_factor": 2, "inference_draws": 1}},
                 "embedding": {"candidates": ["deit"], "dimensions": [4], "data_fraction": 1},
                 "overrides": {"model": {"kwargs": {"depth": 1}},
                               "parameter_gate": {"enabled": False},
@@ -78,11 +100,15 @@ class StudyTests(unittest.TestCase):
             self.assertFalse((study / "test-protocols.json").exists())
             phase("evaluate")
             phase("select")
-            self.assertEqual(len(read_json(study / "embedding-selection.json")["runs"]), 2)
+            selection = read_json(study / "embedding-selection.json")
+            self.assertEqual(len(selection["runs"]), 3)
+            self.assertEqual(sum("core" in run["groups"] and "embedding" in run["groups"]
+                                              and (run["config"].get("selector") or {}).get("mode", "none") == "none"
+                                              for run in selection["runs"]), 1)
             phase("train")
             phase("evaluate")
             phase("evaluate", "--split", "test", "--final-test")
-            self.assertEqual(len(read_json(study / "final-test.json")["runs"]), 2)
+            self.assertEqual(len(read_json(study / "final-test.json")["runs"]), 3)
             probe = root / rows[0]["path"]
             phase("benchmark", "--image", str(probe), "--warmup", "0", "--iterations", "2")
             (root / "manifest.csv").unlink()
@@ -91,7 +117,9 @@ class StudyTests(unittest.TestCase):
             with (report / "summary.csv").open(newline="") as stream:
                 summary = list(csv.DictReader(stream))
             macros = [row for row in summary if row["database"] == "macro"]
-            self.assertEqual(len(macros), 8)
+            self.assertEqual(len(macros), 12)
+            self.assertEqual(sum(row["selector_mode"] == "none" for row in macros), 8)
+            self.assertEqual(sum(row["selector_mode"] == "random" for row in macros), 4)
             self.assertTrue(all(row["completed"] == row["planned"] == "1" for row in macros))
             self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
             self.assertTrue((report / "latency-1.png").is_file())

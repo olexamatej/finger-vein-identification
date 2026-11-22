@@ -1,15 +1,22 @@
 """Create tables and figures without loading model checkpoints or image data."""
 from collections import defaultdict
 import csv
+from itertools import combinations
 import json
+from pathlib import Path
 from statistics import mean, stdev
 
+from src.artifacts import atomic_write_text, sha256
 from src.evaluation import RATES
-from src.experiments import read_json, run_dir
+from src.experiments import analysis_selected, read_json, run_dir
 
-SETTINGS = ("model", "initialization", "data_fraction", "input_size", "embedding_dim")
+SETTINGS = ("model", "initialization", "data_fraction", "input_size", "embedding_dim", "selector_mode")
 CONDITIONS = (*SETTINGS, "split", "protocol", "database")
-LATENCY = ("median_ms", "p95_ms", "preprocessing_median_ms")
+LATENCY = ("median_ms", "p95_ms", "preprocessing_median_ms", "device_transfer_median_ms",
+           "end_to_end_median_ms", "end_to_end_p95_ms", "peak_allocated_bytes", "forward_flops")
+INTERVAL_FIELDS = tuple(f"{metric}_{bound}" for metric in RATES if metric != "eer" for bound in ("ci_lower", "ci_upper"))
+DELTA_FIELDS = tuple(f"{metric}_delta_vs_clean" for metric in RATES)
+ANALYSIS_COMMON = ("run_id", *SETTINGS, "seed", "split", "protocol", "database")
 
 
 def _write_csv(path, fields, rows):
@@ -22,7 +29,8 @@ def _write_csv(path, fields, rows):
 def _settings(entry):
     cfg = entry["config"]
     return dict(zip(SETTINGS, (entry["model"], cfg["model"]["initialization"],
-                    cfg["data"]["subset_fraction"], cfg["model"]["input_size"], cfg["model"]["embedding_dim"])))
+                    cfg["data"]["subset_fraction"], cfg["model"]["input_size"], cfg["model"]["embedding_dim"],
+                    (cfg.get("selector") or {}).get("mode", "none"))))
 
 
 def _summary(rows, metrics):
@@ -39,9 +47,19 @@ def _metric_fields(metrics):
     return [f"{metric}_{suffix}" for metric in metrics for suffix in ("mean", "std", "n")]
 
 
-def generate_report(root, entries, output):
+OCCLUSION_FIELDS = (*ANALYSIS_COMMON, "type", "percent", "rectangles", "placement_count",
+                    "covered_percent_mean", "covered_percent_min", "covered_percent_max",
+                    *_metric_fields(RATES), *DELTA_FIELDS)
+EXPLANATION_FIELDS = (*ANALYSIS_COMMON, "method", "fill", "region", "random_repetitions",
+                      "requested_percent", "covered_percent_mean", "covered_percent_min", "covered_percent_max",
+                      *_metric_fields(RATES), "genuine_score_delta", "impostor_score_delta",
+                      "fixed_clean_match_score_delta", *DELTA_FIELDS)
+
+
+def generate_report(root, entries, output, analysis=None):
     output.mkdir(parents=True, exist_ok=True)
-    runs, records, latencies = [], [], []
+    runs, records, latencies, provenance, curves = [], [], [], [], []
+    occlusion_records, explanation_records = [], []
     for entry in entries:
         directory = run_dir(root, entry)
         settings = _settings(entry)
@@ -49,7 +67,9 @@ def generate_report(root, entries, output):
         checkpoint = read_json(marker)["checkpoint_sha256"] if marker.exists() else None
         run = {"run_id": entry["id"], **settings, "seed": entry["config"]["runtime"]["seed"],
                "studies": " ".join(entry["groups"]), "train": "complete" if checkpoint else (
-                   "partial" if (directory / "latest.pt").exists() else "missing")}
+                   "partial" if (directory / "latest.pt").exists() else "missing"),
+               "analysis_required": analysis_selected(entry, analysis)}
+        main_results = {}
         for split in ("val", "test"):
             for protocol in ("closed", "open"):
                 path = directory / f"{split}-{protocol}.json"
@@ -57,13 +77,53 @@ def generate_report(root, entries, output):
                 if not path.exists():
                     continue
                 result = read_json(path)
+                main_results[split, protocol] = result
                 if not checkpoint or (result["checkpoint_sha256"], result["split"]) != (checkpoint, split):
                     raise ValueError(f"Evaluation provenance differs: {path}")
                 run[f"{split}_{protocol}"] = "complete"
+                raw_scores = result.get("raw_scores")
+                if raw_scores:
+                    raw_path = directory / raw_scores["path"] if not Path(raw_scores["path"]).is_absolute() else Path(raw_scores["path"])
+                    if not raw_path.is_file() or sha256(raw_path) != raw_scores["sha256"]:
+                        raise ValueError(f"Raw-score provenance differs: {raw_path}")
+                provenance.append({"run_id": entry["id"], "split": split, "protocol": protocol,
+                                   "checkpoint_sha256": checkpoint, "protocol_id": result["protocol_id"],
+                                   "calibration_protocol_id": result["calibration_protocol_id"],
+                                   "calibration_sha256": result.get("calibration_sha256"),
+                                   "preprocessing_id": result["preprocessing_id"],
+                                   "raw_scores_path": str(raw_scores["path"]) if raw_scores else None,
+                                   "raw_scores_sha256": raw_scores["sha256"] if raw_scores else None,
+                                   "code_revision": result.get("code_revision"), "dependency_hash": result.get("dependency_hash")})
                 for database, values in {"macro": result["macro"], **result["databases"]}.items():
+                    intervals = values.get("uncertainty", {})
                     records.append({"run_id": entry["id"], **settings, "seed": run["seed"], "split": split,
                                     "protocol": protocol, "database": database,
-                                    **{key: values.get(key) for key in RATES}})
+                                    **{key: values.get(key) for key in RATES},
+                                    **{f"{key}_{bound}": intervals.get(key, {}).get("lower" if bound == "ci_lower" else "upper")
+                                       for key in RATES if key != "eer" for bound in ("ci_lower", "ci_upper")}})
+                    if database == "macro":
+                        curves.append({"run_id": entry["id"], **settings, "seed": run["seed"],
+                                       "split": split, "protocol": protocol,
+                                       **{key: values.get(key) for key in ("roc", "det", "cmc")}})
+        for method in ("occlusion", "explanations"):
+            for split in ("val", "test"):
+                for protocol in ("closed", "open"):
+                    key = f"{method}_{split}_{protocol}"
+                    path = directory / f"{key}.json"
+                    run[key] = "missing"
+                    if not path.exists():
+                        continue
+                    document = read_json(path)
+                    reference = main_results.get((split, protocol))
+                    if (not reference or document["checkpoint_sha256"] != checkpoint
+                            or document["protocol_id"] != reference["protocol_id"]
+                            or document["calibration_sha256"] != reference["calibration_sha256"]):
+                        raise ValueError(f"Analysis provenance differs: {path}")
+                    run[key] = "complete"
+                    if method == "occlusion":
+                        occlusion_records.extend(_occlusion_rows(entry, run, document, reference))
+                    else:
+                        explanation_records.extend(_explanation_rows(entry, run, document, reference))
         latency_files = sorted(directory.glob("latency-*.json"))
         run["latency_reports"] = len(latency_files)
         runs.append(run)
@@ -74,14 +134,31 @@ def generate_report(root, entries, output):
             # Compare identical measurement setups, including the probe and software stack.
             cohort = {key: result[key] for key in (
                 "image_sha256", "device", "hardware", "dtype", "torch_num_threads", "warmup",
-                "iterations", "torch_version", "torch_cuda_version", "float32_matmul_precision")}
+                "iterations", "torch_version", "torch_cuda_version", "float32_matmul_precision",
+                *(('precision',) if "precision" in result else ()))}
+            if "precision" in result:
+                cohort["precision"] = result["precision"]
             latencies.append({"run_id": entry["id"], **settings, "seed": run["seed"],
                               "cohort": json.dumps(cohort, sort_keys=True),
-                              **result["embedding"], "preprocessing_median_ms": result["preprocessing"]["median_ms"]})
+                              **result["embedding"], "preprocessing_median_ms": result["preprocessing"]["median_ms"],
+                              "device_transfer_median_ms": result.get("device_transfer", {}).get("median_ms"),
+                              "end_to_end_median_ms": result.get("end_to_end", {}).get("median_ms"),
+                              "end_to_end_p95_ms": result.get("end_to_end", {}).get("p95_ms"),
+                              "peak_allocated_bytes": result.get("memory", {}).get("device_peak_allocated_bytes"),
+                              "forward_flops": result.get("compute", {}).get("forward_flops")})
 
     _write_csv(output / "runs.csv", list(runs[0]), runs)
-    _write_csv(output / "metrics.csv", ("run_id", *SETTINGS, "seed", "split", "protocol", "database", *RATES), records)
+    _write_csv(output / "metrics.csv", ("run_id", *SETTINGS, "seed", "split", "protocol", "database", *RATES, *INTERVAL_FIELDS), records)
     _write_csv(output / "latency.csv", ("run_id", *SETTINGS, "seed", "cohort", *LATENCY), latencies)
+    _write_csv(output / "occlusion.csv", OCCLUSION_FIELDS, occlusion_records)
+    _write_csv(output / "explanations.csv", EXPLANATION_FIELDS, explanation_records)
+    _write_csv(output / "provenance.csv", ("run_id", "split", "protocol", "checkpoint_sha256", "protocol_id",
+                                            "calibration_protocol_id", "calibration_sha256", "preprocessing_id",
+                                            "raw_scores_path", "raw_scores_sha256", "code_revision", "dependency_hash"), provenance)
+    paired = _paired_deltas(records)
+    _write_csv(output / "paired-deltas.csv", ("seed", "split", "protocol", "database", "initialization",
+                                               "data_fraction", "input_size", "embedding_dim", "left_model",
+                                               "right_model", "metric", "left", "right", "delta_right_minus_left"), paired)
 
     groups = defaultdict(list)
     planned = defaultdict(int)
@@ -106,10 +183,217 @@ def generate_report(root, entries, output):
     latency_summary = [{**dict(zip((*SETTINGS, "cohort"), key)), **_summary(values, LATENCY)}
                        for key, values in sorted(groups.items())]
     _write_csv(output / "latency-summary.csv", (*SETTINGS, "cohort", *_metric_fields(LATENCY)), latency_summary)
+    warnings = [{"type": "incomplete_run", "run_id": run["run_id"], "train": run["train"],
+                 "val_closed": run["val_closed"], "val_open": run["val_open"]}
+                for run in runs if run["train"] != "complete" or any(
+                    run[f"val_{kind}"] != "complete" for kind in ("closed", "open"))]
+    warnings.extend({"type": "analysis_missing", "run_id": run["run_id"], "analysis": method,
+                     "split": "val", "protocol": protocol}
+                    for run in runs if run["analysis_required"]
+                    for method, enabled in (("occlusion", analysis["occlusion"]),
+                                            ("explanations", analysis["explanations"])) if enabled
+                    for protocol in ("closed", "open") if run[f"{method}_val_{protocol}"] != "complete")
+    warnings.extend({"type": "person_bootstrap_missing", "run_id": row["run_id"],
+                     "split": row["split"], "protocol": row["protocol"], "database": row["database"]}
+                    for row in records if row["fnmr_ci_lower"] is None)
+    atomic_write_text(output / "warnings.json", json.dumps(warnings, indent=2) + "\n")
     _plot(output, summary, latency_summary, entries)
+    _plot_biometric_curves(output, curves)
+    _plot_analysis(output, occlusion_records, explanation_records)
     return {"runs": len(runs), "evaluations": sum(
         row[f"{split}_{kind}"] == "complete" for row in runs
-        for split in ("val", "test") for kind in ("closed", "open")), "latency_reports": len(latencies)}
+        for split in ("val", "test") for kind in ("closed", "open")), "latency_reports": len(latencies),
+            "warnings": len(warnings), "occlusion_rows": len(occlusion_records),
+            "explanation_rows": len(explanation_records)}
+
+
+def _scope(document, database):
+    return document["macro"] if database == "macro" else document["databases"][database]
+
+
+def _clean_deltas(stats, clean):
+    return {f"{metric}_delta_vs_clean": (stats[f"{metric}_mean"] - clean[metric]
+                                         if stats[f"{metric}_mean"] is not None and clean.get(metric) is not None else None)
+            for metric in RATES}
+
+
+def _coverage(values, database):
+    if database != "macro":
+        return values[database]
+    return {"mean": mean(item["mean"] for item in values.values()),
+            "min": min(item["min"] for item in values.values()),
+            "max": max(item["max"] for item in values.values())}
+
+
+def _analysis_identity(entry, run, document, database):
+    return {"run_id": entry["id"], **_settings(entry), "seed": run["seed"],
+            "split": document["split"], "protocol": document["protocol_kind"], "database": database}
+
+
+def _occlusion_rows(entry, run, document, clean):
+    rows = []
+    for condition in document["conditions"]:
+        scopes = ["macro", *condition["placements"][0]["databases"]]
+        coverage = [{"mean": mean(place["covered_percent"][db]["mean"] for db in place["covered_percent"]),
+                     "min": min(place["covered_percent"][db]["min"] for db in place["covered_percent"]),
+                     "max": max(place["covered_percent"][db]["max"] for db in place["covered_percent"])}
+                    for place in condition["placements"]]
+        for database in scopes:
+            observations = [_scope(place, database) for place in condition["placements"]]
+            stats = _summary(observations, RATES)
+            covered = _coverage(condition["placements"][0]["covered_percent"], database)
+            all_coverage = coverage if database == "macro" else [place["covered_percent"][database]
+                                                                 for place in condition["placements"]]
+            covered = {"mean": mean(item["mean"] for item in all_coverage),
+                       "min": min(item["min"] for item in all_coverage),
+                       "max": max(item["max"] for item in all_coverage)}
+            rows.append({**_analysis_identity(entry, run, document, database), "type": condition["type"],
+                         "percent": condition["percent"], "rectangles": condition["rectangles"],
+                         "placement_count": len(condition["placements"]),
+                         "covered_percent_mean": covered["mean"], "covered_percent_min": covered["min"],
+                         "covered_percent_max": covered["max"], **stats, **_clean_deltas(stats, _scope(clean, database))})
+    return rows
+
+
+def _explanation_rows(entry, run, document, clean):
+    rows = []
+    databases = ["macro", *document["fills"]["zero"]["top"]["databases"]]
+    coverage = {}
+    for database in databases:
+        covered = _coverage(document["covered_percent"], database)
+        coverage[database] = covered
+    for fill, variants in document["fills"].items():
+        for region in ("top", "bottom", "random_mean"):
+            keys = [f"random_{index}" for index in range(document["random_repeats"])] if region == "random_mean" else [region]
+            for database in databases:
+                observations = [_scope(variants[key], database) for key in keys]
+                stats = _summary(observations, RATES)
+                deltas = []
+                for key in keys:
+                    values = variants[key].get("score_delta_by_database", {})
+                    if database != "macro" and database in values:
+                        deltas.append(values[database])
+                def score_mean(name):
+                    values = [row[name] for row in deltas if row.get(name) is not None]
+                    return mean(values) if values else None
+                rows.append({**_analysis_identity(entry, run, document, database), "method": document["method"],
+                             "fill": fill, "region": region,
+                             "random_repetitions": len(keys) if region == "random_mean" else 0,
+                             "requested_percent": document["requested_percent"],
+                             "covered_percent_mean": coverage[database]["mean"],
+                             "covered_percent_min": coverage[database]["min"],
+                             "covered_percent_max": coverage[database]["max"], **stats,
+                             "genuine_score_delta": score_mean("genuine_mean"),
+                             "impostor_score_delta": score_mean("impostor_mean"),
+                             "fixed_clean_match_score_delta": score_mean("fixed_clean_match_mean"),
+                             **_clean_deltas(stats, _scope(clean, database))})
+    return rows
+
+
+def _plot_analysis(output, occlusion, explanations):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    groups = defaultdict(list)
+    for row in occlusion:
+        if row["database"] == "macro":
+            key = (row["split"], row["protocol"], row["type"], row["model"], row["initialization"],
+                   row["data_fraction"], row["input_size"], row["embedding_dim"])
+            groups[key].append(row)
+    for key, rows in groups.items():
+        split, protocol, kind, model = key[:4]
+        figure = Figure(figsize=(8, 5), layout="constrained")
+        FigureCanvasAgg(figure)
+        axes = figure.subplots(1, 2)
+        percentages = sorted({row["percent"] for row in rows})
+        for column, metric in enumerate(("fnmr", "rank1")):
+            values = [[row[f"{metric}_mean"] for row in rows if row["percent"] == percent
+                       and row[f"{metric}_mean"] is not None] for percent in percentages]
+            if all(values):
+                axes[column].errorbar(percentages, [mean(items) for items in values], marker="o")
+            axes[column].set(xlabel="Occluded content (%)", ylabel=metric.upper(), ylim=(0, 1))
+        figure.suptitle(f"{split}/{protocol} {kind}: {model}; mean over placements and seeds")
+        stem = f"occlusion-{split}-{protocol}-{kind}-{model}-{key[4]}-{key[5]}-{key[6]}-{key[7]}"
+        figure.savefig(output / f"{stem}.png")
+    groups = defaultdict(list)
+    for row in explanations:
+        if row["database"] == "macro":
+            key = (row["split"], row["protocol"], row["model"], row["fill"])
+            groups[key].append(row)
+    for (split, protocol, model, fill), rows in groups.items():
+        figure = Figure(figsize=(8, 5), layout="constrained")
+        FigureCanvasAgg(figure)
+        ax = figure.subplots()
+        ordered = sorted(rows, key=lambda row: (row["region"], row["seed"]))
+        labels = [f"{row['region']} / seed {row['seed']}" for row in ordered]
+        ax.bar(range(len(ordered)), [row["fnmr_mean"] for row in ordered])
+        ax.set_xticks(range(len(ordered)), labels, rotation=35, ha="right")
+        ax.set(ylabel="Macro FNMR", ylim=(0, 1), title=f"{split}/{protocol}: {model}, {fill} fill")
+        figure.savefig(output / f"explanation-{split}-{protocol}-{model}-{fill}.png")
+
+
+def _paired_deltas(records):
+    groups = defaultdict(list)
+    for row in records:
+        key = tuple(row[key] for key in ("seed", "split", "protocol", "database", "initialization",
+                                        "data_fraction", "input_size", "embedding_dim"))
+        groups[key].append(row)
+    output = []
+    for key, rows in sorted(groups.items()):
+        for left, right in combinations(sorted(rows, key=lambda row: row["model"]), 2):
+            if left["model"] == right["model"] or left["run_id"] == right["run_id"]:
+                continue
+            for metric in RATES:
+                if left[metric] is not None and right[metric] is not None:
+                    output.append({**dict(zip(("seed", "split", "protocol", "database", "initialization",
+                                               "data_fraction", "input_size", "embedding_dim"), key)),
+                                   "left_model": left["model"], "right_model": right["model"],
+                                   "metric": metric, "left": left[metric], "right": right[metric],
+                                   "delta_right_minus_left": right[metric] - left[metric]})
+    return output
+
+
+def _plot_biometric_curves(output, records):
+    if not records:
+        return
+    import numpy as np
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    for kind in ("roc", "det", "cmc"):
+        scopes = sorted({(row["split"], row["protocol"]) for row in records if row.get(kind)})
+        for split, protocol in scopes:
+            groups = defaultdict(list)
+            for row in records:
+                if (row["split"], row["protocol"]) == (split, protocol) and row.get(kind):
+                    groups[tuple(row[key] for key in SETTINGS)].append(row[kind])
+            if not groups:
+                continue
+            figure = Figure(figsize=(9, 6), layout="constrained")
+            FigureCanvasAgg(figure)
+            ax = figure.subplots()
+            grid = np.linspace(0, 1, 201)
+            for setting, rows in sorted(groups.items()):
+                arrays = []
+                if kind == "cmc":
+                    width = max(len(row) for row in rows)
+                    for row in rows:
+                        arrays.append([row[min(index, len(row) - 1)] for index in range(width)])
+                    values = np.mean(np.asarray(arrays), axis=0)
+                    ax.plot(np.arange(1, width + 1), values, label=" / ".join(map(str, setting)))
+                else:
+                    x_name, y_name = ("fmr", "tmar") if kind == "roc" else ("fmr", "fnmr")
+                    for row in rows:
+                        arrays.append(np.interp(grid, np.asarray(row[x_name]), np.asarray(row[y_name])))
+                    values = np.mean(np.asarray(arrays), axis=0)
+                    ax.plot(grid, values, label=" / ".join(map(str, setting)))
+                ax.set(xlabel="Rank" if kind == "cmc" else "FMR",
+                       ylabel="CMC" if kind == "cmc" else ("1 - FNMR" if kind == "roc" else "FNMR"),
+                       title=f"{split} / {protocol}: macro {kind.upper()} (mean over seeds)")
+                ax.grid(alpha=.2)
+            if kind == "cmc":
+                ax.set_ylim(0, 1.02)
+            ax.legend(fontsize="xx-small")
+            figure.savefig(output / f"{kind}-{split}-{protocol}.png")
 
 
 def _plot(output, summary, latencies, entries):

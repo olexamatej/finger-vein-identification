@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import fingerprint
 from src.experiments import (all_runs, benchmark_run, build_plan, evaluate_run, freeze_inputs,
                              read_json, run_dir, select_embedding, store_once, study_protocols, train_run)
+from src.relocation import relocate_data
 from src.reporting import generate_report
 
 
@@ -33,7 +34,15 @@ def main(argv=None):
     parser.add_argument("--device", default="cpu", help="Benchmark device")
     parser.add_argument("--warmup", type=int, default=30, help="Benchmark warmup iterations")
     parser.add_argument("--iterations", type=int, default=200, help="Benchmark measured iterations")
+    parser.add_argument("--precision", choices=("fp32", "bf16", "fp16"), default="fp32")
+    parser.add_argument("--max-wall-hours", type=float, help="Explicit new/extended per-run training deadline")
+    parser.add_argument("--data-root", type=Path, help="Copied/scratch prepared-data root (keeps artifact hashes)")
+    parser.add_argument("--data-manifest", type=Path, help="Manifest under the relocated data layout")
     args = parser.parse_args(argv)
+    if args.data_manifest is not None and args.data_root is None:
+        parser.error("--data-manifest requires --data-root")
+    if args.max_wall_hours is not None and args.max_wall_hours <= 0:
+        parser.error("--max-wall-hours must be positive")
     if args.mode == "plan" and args.manifest is None:
         parser.error("plan requires --manifest")
     if args.mode != "plan" and args.manifest is not None:
@@ -62,7 +71,7 @@ def main(argv=None):
             result = {"runs": len(runs), "pending_embedding_runs": pending,
                       "run_ids": [entry["id"] for entry in runs]}
         elif args.mode in ("report", "plots"):
-            result = generate_report(root, runs, root / "report")
+            result = generate_report(root, runs, root / "report", plan.get("analysis"))
         elif args.mode == "select":
             result = {"runs": len(select_embedding(root, plan))}
         else:
@@ -71,17 +80,20 @@ def main(argv=None):
                 runs = [entry for entry in runs if entry["id"] in requested]
                 if len(runs) != len(requested):
                     parser.error("Unknown --run-id; use plan to list available IDs")
+            if args.data_root is not None:
+                runs = [{**entry, "config": relocate_data(entry["config"], args.data_root, args.data_manifest)}
+                        for entry in runs]
             config = runs[0]["config"]
             if args.mode == "benchmark":
                 for entry in runs:
-                    benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations)
+                    benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations, args.precision)
             else:
                 freeze_inputs(root, config)
                 validation = study_protocols(root, config, "val")
                 if args.mode == "train":
                     for entry in runs:
                         print(f"Train/resume {entry['id']}", flush=True)
-                        train_run(root, entry, validation)
+                        train_run(root, entry, validation, wall_hours=args.max_wall_hours)
                 else:
                     paths = validation
                     if args.split == "test":
@@ -91,7 +103,7 @@ def main(argv=None):
                             directory = run_dir(root, entry)
                             if not all((directory / f"val-{kind}.json").is_file() for kind in ("closed", "open")):
                                 parser.error(f"Complete validation first for {entry['id']}")
-                            evaluate_run(root, entry, validation, validation, "val")
+                            evaluate_run(root, entry, validation, validation, "val", plan.get("analysis"))
                         paths = study_protocols(root, config, "test")
                         store_once(root / "final-test.json", {
                             "plan_id": fingerprint(plan),
@@ -102,7 +114,7 @@ def main(argv=None):
                         })
                     for entry in runs:
                         print(f"Evaluate {args.split} {entry['id']}", flush=True)
-                        evaluate_run(root, entry, validation, paths, args.split)
+                        evaluate_run(root, entry, validation, paths, args.split, plan.get("analysis"))
             result = {"runs": len(runs), "mode": args.mode, "split": args.split}
     print(json.dumps(result, indent=2))
 

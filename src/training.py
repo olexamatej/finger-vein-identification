@@ -3,12 +3,14 @@ import json
 import math
 from pathlib import Path
 import random
-from time import perf_counter
+from datetime import datetime, timezone
+from time import perf_counter, time
 
 import numpy as np
 import torch
 import yaml
 
+from src.artifacts import atomic_write_text
 from src.config import validate_config
 from src.data import ManifestDataset, fingerprint
 from src.checkpoints import loader_sampler, load_model, restore_random_state, save_checkpoint
@@ -18,7 +20,8 @@ from src.benchmark import parameter_gate
 from src.tracking import log_epoch, tracking_run
 
 
-def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None, synthetic=False):
+def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None,
+          synthetic=False, wall_deadline=None):
     """Train; optionally select best by validation fnmr, then rank1.
 
     `validate(model)` must use validation-only embedding protocols and return
@@ -63,12 +66,26 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if not resume and (output / "latest.pt").exists():
         raise FileExistsError("Run already exists; resume it or choose another output directory")
     output.mkdir(parents=True, exist_ok=True)
+    from src.artifacts import write_text_once
+    from src.runtime import binding, environment_metadata
+    environment = environment_metadata()
+    environment_path = output / "environment.json"
+    if environment_path.exists():
+        if binding(json.loads(environment_path.read_text())) != binding(environment):
+            raise ValueError("Resume requires identical Python/package versions and dependency lock; use a matching environment")
+    else:
+        write_text_once(environment_path, json.dumps(environment, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    observations = getattr(loader, "runtime_observations", None)
+    if observations is not None:
+        print(json.dumps({"event": "loader_runtime", **observations}, allow_nan=False), flush=True)
     device = torch.device(config["runtime"]["device"])
     torch.set_num_threads(config["runtime"]["num_threads"])
     seed = config["runtime"]["seed"]
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+    if wall_deadline is not None and (not math.isfinite(wall_deadline) or wall_deadline <= 0):
+        raise ValueError("wall_deadline must be a finite Unix timestamp")
     checkpoint = None
     if resume:
         model, checkpoint = load_model(resume, str(device), extraction_batch_size=config["runtime"]["extraction_batch_size"])
@@ -90,11 +107,13 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         if {**config["model"], "checkpoint_revision": expected["model"]["checkpoint_revision"]} != expected["model"] or settings != expected["training"]:
             raise ValueError("Resume must use the saved model and training settings")
     else:
-        model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"]).to(device)
+        model = build_model(config["model"], preprocessing=config["preprocessing"], extraction_batch_size=config["runtime"]["extraction_batch_size"],
+                            selector=config.get("selector")).to(device)
     torch.set_num_threads(config["runtime"]["num_threads"])
+    deadline = wall_deadline if wall_deadline is not None else (checkpoint or {}).get("wall_deadline")
     resolved = {**config, "input_kind": "synthetic" if synthetic else "manifest", "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     gate = parameter_gate(config, model)
-    (output / "parameter-gate.json").write_text(json.dumps(gate, indent=2) + "\n")
+    atomic_write_text(output / "parameter-gate.json", json.dumps(gate, indent=2, allow_nan=False) + "\n")
     resolved["parameter_gate_result"] = gate
     heads = list(model.projection.parameters()) + list(model.classifier.parameters())
     transfer = config["model"]["initialization"] == "imagenet"
@@ -116,50 +135,91 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         if run is not None:
             run.summary.update({f"parameters/{key}": value for key, value in model.parameter_counts().items()})
         start, history, best = 0, [], None
+        pending = None
         if checkpoint:
             optimizer.load_state_dict(checkpoint["optimizer"])
             scheduler.load_state_dict(checkpoint["scheduler"])
             scaler.load_state_dict(checkpoint["scaler"])
-            start, history, best = checkpoint["epoch"] + 1, checkpoint["history"], checkpoint["best"]
+            pending = checkpoint.get("validation_pending")
+            start = checkpoint["epoch"] if pending is not None else checkpoint["epoch"] + 1
+            history, best = checkpoint["history"], checkpoint["best"]
+            if pending is not None:
+                if pending.get("epoch") != start or not history or "validation" in history[-1]:
+                    raise ValueError("Resume has an inconsistent pending-validation marker")
             restore_random_state(checkpoint, loader)
-        (output / "resolved-config.yaml").write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
+        atomic_write_text(output / "resolved-config.yaml", yaml.safe_dump(resolved, sort_keys=False))
         end = min(epochs, start + stop_after) if stop_after is not None else epochs
+        stopped_reason = "completed"
+        best_epoch = next((row["epoch"] for row in history if "validation" in row
+                           and (-row["validation"]["fnmr"], row["validation"]["rank1"]) == best), None)
         for epoch in range(start, end):
-            began = perf_counter()
-            model.train()
-            frozen = epoch < settings["head_warmup_epochs"]
-            model.backbone.requires_grad_(not frozen)
-            if frozen:
-                model.backbone.eval()
-            sampler = loader_sampler(loader)
-            if hasattr(sampler, "set_epoch"):
-                sampler.set_epoch(epoch)
-            totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
-            samples, updates = 0, 0
-            for images, labels in loader:
-                images, labels = images.to(device), labels.to(device)
-                optimizer.zero_grad(set_to_none=True)
-                with torch.autocast(device_type=device.type, enabled=amp):
-                    losses = embedding_loss(model(images), labels, settings)
-                if not torch.isfinite(losses["loss"]):
-                    raise RuntimeError("Nonfinite training loss")
-                scaler.scale(losses["loss"]).backward()
-                scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), settings["gradient_clip_norm"], error_if_nonfinite=True)
-                scaler.step(optimizer)
-                scaler.update()
-                samples += len(labels)
-                updates += 1
-                for key in totals:
-                    totals[key] += float(losses[key].detach()) * len(labels)
-            if not samples:
-                raise ValueError("Training loader yielded no samples")
-            row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
-                   "updates": updates, "image_exposures": samples,
-                   "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32"}
+            resuming_validation = pending is not None
+            # Validation is never interrupted between measuring candidates and publishing best/latest.
+            if not resuming_validation and deadline is not None and time() >= deadline:
+                stopped_reason = "wall_deadline"
+                break
             improved = False
-            if validate is not None and ((epoch + 1) % interval == 0 or epoch + 1 == epochs):
+            due = validate is not None and ((epoch + 1) % interval == 0 or epoch + 1 == epochs)
+            if resuming_validation:
+                if not due or validate is None:
+                    raise ValueError("Pending validation requires the original validator at the saved epoch")
+                row = history[-1]
+            else:
+                began = perf_counter()
+                model.train()
+                frozen = epoch < settings["head_warmup_epochs"]
+                model.backbone.requires_grad_(not frozen)
+                if frozen:
+                    model.backbone.eval()
+                sampler = loader_sampler(loader)
+                if hasattr(sampler, "set_epoch"):
+                    sampler.set_epoch(epoch)
+                totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
+                samples, updates = 0, 0
+                for batch in loader:
+                    images, labels = batch[:2]
+                    images, labels = images.to(device), labels.to(device)
+                    if len(batch) == 4:
+                        if getattr(model, "selector", {}).get("mode", "none") == "none":
+                            raise ValueError("Content-mask training batches require an active selector")
+                        model.backbone.set_selector_context(batch[3], batch[2].to(device), draw=0)
+                    optimizer.zero_grad(set_to_none=True)
+                    with torch.autocast(device_type=device.type, enabled=amp):
+                        losses = embedding_loss(model(images), labels, settings)
+                    if not torch.isfinite(losses["loss"]):
+                        raise RuntimeError("Nonfinite training loss")
+                    scaler.scale(losses["loss"]).backward()
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), settings["gradient_clip_norm"], error_if_nonfinite=True)
+                    scaler.step(optimizer)
+                    scaler.update()
+                    samples += len(labels)
+                    updates += 1
+                    for key in totals:
+                        totals[key] += float(losses[key].detach()) * len(labels)
+                if not samples:
+                    raise ValueError("Training loader yielded no samples")
+                row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
+                       "updates": updates, "image_exposures": samples,
+                       "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32",
+                       "seconds": perf_counter() - began}
+                usage = getattr(sampler, "last_usage", None)
+                if usage is not None:
+                    # Per-identity details are reproducible via planned_usage(epoch); checkpoints keep compact counts.
+                    row["sampler_usage"] = {key: value for key, value in usage.items() if key != "identity_image_exposures"}
+                history.append(row)
+                scheduler.step()
+                # Recovery revalidates this exact epoch before advancing; no update is lost or repeated.
+                save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
+                                epoch, history, best, loader,
+                                extra={"validation_pending": ({"epoch": epoch} if due else None),
+                                       "wall_deadline": deadline})
+            if due:
+                validation_began = perf_counter()
                 model.eval()
+                # Calibration remains fixed across candidates. Supplying a disjoint validation
+                # calibration protocol avoids reusing images for calibration; otherwise the shared-val
+                # selection bias stays documented and test remains untouched until everything freezes.
                 with torch.inference_mode():
                     metrics = validate(model)
                 if any(not math.isfinite(metrics[k]) or not 0 <= metrics[k] <= 1 for k in ("fnmr", "rank1")):
@@ -167,14 +227,35 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                 score = (-metrics["fnmr"], metrics["rank1"])
                 improved = best is None or score > best
                 if improved:
-                    best = score
+                    best, best_epoch = score, epoch
                 row["validation"] = metrics
-            row["seconds"] = perf_counter() - began
-            history.append(row)
+                row["validation_seconds"] = perf_counter() - validation_began
+                telemetry = getattr(validate, "last_telemetry", None)
+                if telemetry is not None:
+                    row["validation_telemetry"] = telemetry
+                pending = None
             log_epoch(run, row)
-            scheduler.step()
-            save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
+            save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
+                            epoch, history, best, loader,
+                            extra={"validation_pending": None, "wall_deadline": deadline})
             if improved:
-                save_checkpoint(output / "best.pt", model, optimizer, scheduler, scaler, resolved, epoch, history, best, loader)
-            (output / "history.json").write_text(json.dumps(history, indent=2) + "\n", encoding="utf-8")
+                save_checkpoint(output / "best.pt", model, optimizer, scheduler, scaler, resolved,
+                                epoch, history, best, loader,
+                                extra={"validation_pending": None, "wall_deadline": deadline})
+            atomic_write_text(output / "history.json", json.dumps(history, indent=2, allow_nan=False) + "\n")
+            if deadline is not None and time() >= deadline:
+                stopped_reason = "wall_deadline"
+                break
+        else:
+            if end < epochs:
+                stopped_reason = "epoch_boundary"
+        stopping = {"version": 1, "reason": stopped_reason, "last_saved_epoch": history[-1]["epoch"] if history else None,
+                    "best_validation_epoch": best_epoch,
+                    "best_selection": list(best) if best is not None else None,
+                    "completed_epochs": len(history), "requested_epochs": epochs,
+                    "validation_pending": pending,
+                    "wall_deadline_utc": (datetime.fromtimestamp(deadline, timezone.utc).isoformat()
+                                           if deadline is not None else None),
+                    "recorded_at_utc": datetime.now(timezone.utc).isoformat()}
+        atomic_write_text(output / "stopping.json", json.dumps(stopping, indent=2, allow_nan=False) + "\n")
         return model.eval(), history

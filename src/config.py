@@ -67,7 +67,7 @@ def validate_config(config):
             raise ValueError("occlusion.enabled was removed; use evaluation CLI options for occlusion")
     defaults = _read_yaml(PROJECT_ROOT / "configs/base.yaml")
     schema = deepcopy(defaults)
-    schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None)
+    schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None, patch_transfer=None)
     schema["preprocessing"].update({k: None for k in
         ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value",
          "roi", "intensity", "lee_mask")})
@@ -84,6 +84,8 @@ def validate_config(config):
     if "input_kind" in config and config["input_kind"] not in ("manifest", "synthetic"):
         raise ValueError("input_kind is recorded manifest/synthetic provenance")
     m, r, d, t, p = (config[k] for k in ("model", "runtime", "data", "training", "protocol"))
+    _check_keys(m, defaults["model"] | {"name": None, "timm_name": None, "feature_dim": None,
+                                          "scratch_only": None, "patch_transfer": None}, "model")
     for key in ("name", "timm_name"):
         _text(f"model.{key}", m.get(key))
     if m["initialization"] not in ("scratch", "imagenet"):
@@ -107,8 +109,26 @@ def validate_config(config):
         _number("model.kwargs.patch_size", patch, 1, integer=True)
         if m["input_size"] % patch:
             raise ValueError("patch_size must divide input_size")
-    for key in ("batch_size", "extraction_batch_size", "num_threads"):
+    transfer = m.get("patch_transfer")
+    if transfer is not None:
+        if "patch16_224" not in m["timm_name"]:
+            raise ValueError("Patch transfer requires a named patch16_224 source topology")
+        if not isinstance(transfer, dict) or set(transfer) != {"source_patch_size", "method"}:
+            raise ValueError("model.patch_transfer needs source_patch_size and method")
+        if transfer != {"source_patch_size": 16, "method": "bilinear"}:
+            raise ValueError("Only bilinear patch-16-to-patch-8 transfer is supported")
+        if m.get("kwargs", {}).get("patch_size") != 8:
+            raise ValueError("model.patch_transfer requires model.kwargs.patch_size = 8")
+    if "dynamic_img_size" in m["kwargs"] and type(m["kwargs"]["dynamic_img_size"]) is not bool:
+        raise ValueError("model.kwargs.dynamic_img_size must be boolean")
+    if m["timm_name"].startswith("deit_") and m["kwargs"].get("patch_size", 16) == 8 and transfer is None:
+        raise ValueError("deit patch-8 requires explicit patch_transfer provenance, including scratch runs")
+    for key in ("batch_size", "extraction_batch_size", "num_threads", "prefetch_factor"):
         _number(f"runtime.{key}", r[key], 1, integer=True)
+    _number("runtime.num_workers", r["num_workers"], 0, integer=True)
+    for key in ("persistent_workers", "pin_memory"):
+        if type(r[key]) is not bool:
+            raise ValueError(f"runtime.{key} must be boolean")
     if not isinstance(r["device"], str) or not re.fullmatch(r"cpu|mps|cuda(?::[0-9]+)?", r["device"]):
         raise ValueError("runtime.device must be cpu, mps, cuda, or cuda:N")
     for section, values, keys in (("runtime", r, ("seed",)), ("data", d, ("split_seed", "subset_seed", "sampler_seed", "protocol_seed"))):
@@ -166,8 +186,29 @@ def validate_config(config):
         raise ValueError("Session policy needs paired gallery/probe sessions, including FV-USM")
     if any(p["gallery_sessions"][db] == p["probe_sessions"][db] for db in p["gallery_sessions"]):
         raise ValueError("Gallery/probe sessions must differ")
-    if config["selector"]["mode"] != "none":
-        raise ValueError("selector.mode supports only none; subdivision is not implemented")
+    selector = config["selector"]
+    if selector["mode"] not in ("none", "random", "guided"):
+        raise ValueError("selector.mode supports none, random, or guided")
+    if selector["mode"] != "none" and "deit" not in m["timm_name"]:
+        raise ValueError("Subdivision currently supports only the DeiT VisionTransformer")
+    _number("selector.fraction", selector["fraction"], 0, 1, inclusive=False)
+    for key in ("subdivision_factor", "inference_draws"):
+        _number(f"selector.{key}", selector[key], 1, integer=True)
+    _number("selector.seed", selector["seed"], 0, 2**32-1, integer=True)
+    if selector["subdivision_factor"] != 2:
+        raise ValueError("This frozen subdivision contract requires subdivision_factor=2")
+    if selector["inference_draws"] > 16:
+        raise ValueError("selector.inference_draws must not exceed 16")
+    invariants = {"rounding": "ceil", "eligibility": "any_content_pixel",
+                  "position_interpolation": "bicubic", "image_interpolation": "bilinear",
+                  "training_head_policy": "uniform_last_layer_head",
+                  "inference_head_policy": "mean_cls_last_layer_heads",
+                  "aggregation": "mean_normalized_embeddings_then_l2"}
+    for key, expected in invariants.items():
+        if selector[key] != expected:
+            raise ValueError(f"Selector invariant {key} must be {expected!r}")
+    if "patch_transfer" in m and m["initialization"] == "imagenet" and m["kwargs"].get("patch_size") == 8 and transfer is None:
+        raise ValueError("ImageNet patch-8 initialization requires explicit model.patch_transfer provenance")
     tracking = config["tracking"]
     if type(tracking["enabled"]) is not bool or tracking["mode"] not in (None, "online", "offline", "disabled"):
         raise ValueError("Invalid tracking.enabled/mode")

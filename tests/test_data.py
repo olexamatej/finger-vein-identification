@@ -157,7 +157,14 @@ class DataTests(unittest.TestCase):
                     candidate = copy.deepcopy(config)
                     candidate["data"].update(subset_fraction=active, subset_fractions=grid,
                                              artifact_dir=str(root/f"artifacts-{index}"))
-                    resolved, loader, _ = make_training_loader(candidate)
+                    resolved, loader, audit = make_training_loader(candidate)
+                    self.assertEqual(loader.runtime_observations["dataloader"]["num_workers"], 0)
+                    self.assertIsNone(loader.runtime_observations["dataloader"]["prefetch_factor"])
+                    self.assertIn("training_loader_setup", loader.runtime_observations["timings_seconds"])
+                    usage = audit["sampler_epoch_zero"]["databases"]["fv_usm"]
+                    self.assertEqual(usage["batches"], 1)  # two total batches, one per database
+                    self.assertEqual(usage["identities_sampled"], resolved["training"]["identities_per_batch"])
+                    self.assertLessEqual(usage["identities_sampled"], usage["eligible_identities"])
                     people = {r["group"] for r in loader.dataset.rows}
                     artifacts = list(Path(resolved["data"]["artifact_dir"]).glob("*/subsets.json"))
                     self.assertEqual(len(artifacts), 1)
@@ -191,6 +198,11 @@ class DataTests(unittest.TestCase):
                 self.assertEqual(len({r["pixel_sha256"] for r in selected}), len(batch))
                 self.assertEqual(len({(r["archive"], r["member"]) for r in selected}), len(batch))
             self.assertEqual(seen, {r["identity"] for r in rows})
+            self.assertEqual(sampler.last_usage, sampler.planned_usage(0))
+            for database, usage in sampler.last_usage["databases"].items():
+                self.assertEqual(usage["identities_sampled"], sampler.metadata["databases"][database]["eligible_identities"])
+            self.assertEqual(sampler.metadata["train_identities"], len({row["identity"] for row in rows}))
+            self.assertIn("Classifier retains", sampler.metadata["class_usage_policy"])
             sampler.set_epoch(3)
             state = sampler.state_dict()
             other = PKBatchSampler(rows, p=5, k=4, seed=42)

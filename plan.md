@@ -395,3 +395,96 @@ Create these entry points:
   parameter mismatches are recorded/handled; calibration never uses test;
   all retained variants have frozen-protocol evaluation and reports; the 2026
   random/guided extension works, with a documented router outcome or fallback.
+
+## 14. Remaining work: handoff summary
+
+The training/data/protocol foundation is implemented. Complete these evaluation
+and automation features alongside the first baseline training runs:
+
+| Missing feature | Purpose | Integration point |
+| --- | --- | --- |
+| Occlusion: block/scattered, 10/25/40/60% | Compare robustness using clean galleries and unchanged validation thresholds. | Add `src/occlusion.py`; connect `src/evaluation.py` / `scripts/evaluate.py`; configure masks in YAML. |
+| Attention maps and independent masking checks | Explain identity decisions and compare high-attention regions with low/random regions. | Add `src/explain.py`; connect model hooks, cosine-score attribution, inference output and evaluation. |
+| Embedding extraction latency | Support the accuracy/compute recommendation required by the assignment. | Extend `src/benchmark.py` using shared extraction, warmup, synchronization, batch 1, median/p95 and recorded hardware. |
+| Experiment matrix and reproducible reports | Expand model/initialization/subset/resolution/dimension/seed combinations and regenerate results. | Add `src/experiments.py`, `src/reporting.py` and `scripts/reproduce_results.py`; store axes once in YAML and reuse saved metrics/checkpoints. |
+
+Sections 7-10 and 12 describe the intended behavior. Keep additions small;
+retain working baseline checkpoints and keep test scoring for the final phase.
+
+## 15. Optional finger ROI and image-preprocessing ablations
+
+- Basic grayscale conversion, three-channel repetition, letterboxing,
+  normalization and mild training-only brightness/contrast augmentation already
+  exist. Add optional deterministic variants in the shared preprocessing.
+- Inspect training samples first. MMCBNU ROIs, FV-USM extracted-vein images and
+  THU FV2 already use selected views; further finger/background cropping is a
+  candidate to evaluate, not a mandatory second crop for every source.
+- If useful, add configurable finger ROI extraction and grayscale intensity /
+  contrast processing (for example gamma or contrast enhancement). Keep the
+  existing pipeline as the baseline and compare retained variants separately.
+  Choose methods/settings on training/validation only.
+- Implement in `src/preprocessing.py`, before final resize/normalization.
+  `src/data.py`, `src/extraction.py` and raw-image inference must share the same
+  deterministic processing. Keep random augmentation training-only.
+- Expose options in preprocessing YAML and config validation. Save them in the
+  checkpoint and `preprocessing_id`; preserve crop coordinates, content masks
+  and original-image geometry for attention overlays and occlusion.
+- Preserve prepared images, manifest identities, acquisition hashes and splits.
+  Train retained preprocessing variants separately; do not silently change the
+  input contract of baseline checkpoints. Tokenization/patch size belongs to
+  the model configuration, independently of finger cropping.
+
+## 16. MetaCentrum PBS deployment and first training batch
+
+- Connect to `xsajko01@skirit.metacentrum.cz`. Discover persistent storage, quota,
+  modules and PBS limits. Use the frontend for staging/job management and PBS
+  compute jobs for profiling/training.
+- Transfer the current local repository by rsync or archive + scp; record its
+  revision/relevant local changes. Do not assume origin contains local commits.
+  Exclude `.venv`, `.tools`, caches and `.env`. Transfer prepared private data
+  separately with manifest/summary and verify completeness; preserve splits.
+- Add a reproducible CUDA environment while keeping local CPU setup functional.
+  Current PyTorch sources are CPU-only. Pin compatible versions, verify CUDA on
+  an allocated GPU, cache backbone weights once and prevent later uv commands
+  from reinstalling CPU wheels.
+- Add MetaCentrum YAML overrides for CUDA, CPU threads, extraction batch and
+  storage. Separate operational job limits from experiment settings. Initially
+  use AMP, P=16, K=4 and extraction batch 16; finalize from measurements.
+- Create small `jobs/profile.pbs`, `jobs/train.pbs` and a submit/resume helper.
+  Profile all three models including backward, validation and checkpoint writes.
+  Initial profiling estimate: 1 GPU with minimum 8 GB VRAM, 4 CPUs, 8 GB RAM,
+  5 GB local scratch and 30 minutes. Verify these estimates rather than treating
+  them as measured needs; check current queue routing and resource syntax.
+- Measure GPU allocated/reserved peaks, actual GPU/RAM use and epoch/validation
+  time. Select resources with roughly 20-30% headroom. Reduce extraction batch
+  first for validation OOM; keep training P/K comparable across models. Avoid
+  requesting large GPUs without measured need.
+- Prefer measured 2-4-hour allocations when appropriate; every job must stay
+  below 24 hours. Add minimal epoch/time-budget controls to the existing trainer
+  for stopping between epochs, with time reserved for validation/saving. Keep
+  total `max_epochs` and LR schedule unchanged across continuation jobs.
+- Stage image reads to `$SCRATCHDIR`; save checkpoints/results persistently
+  each epoch. Allow runtime data-path relocation while checking unchanged
+  manifest/protocol fingerprints. Verify resume and later evaluation after
+  scratch disappears: checkpoints must not require manual path edits. Clean
+  scratch after necessary results are safe; do not rely on a final signal trap
+  to copy the only checkpoint.
+- After profiling succeeds, actually submit three ImageNet fine-tuning runs:
+  DeiT-Tiny, SHViT-S1 and ConvNeXt-Femto; 25% training people, 224 input, d=256,
+  seed 42 and shared frozen validation protocols. Use full validation protocols,
+  not pilot caps. Allow at most two training jobs concurrently and one writer
+  per run. Resume unfinished runs from `latest.pt`.
+- Submit with `qsub`, monitor progress and report job IDs, queued/running/paused/
+  complete states, remote paths, resource measurements and submit/resume commands.
+  Calibrate/evaluate completed runs on validation only. Defer the full matrix
+  and final test scoring.
+- Retain logs, resolved YAML, code/dependency revisions, GPU/driver information,
+  selected epochs and completion state. Add targeted checks for job budgets,
+  resume and path relocation; document the workflow in README. Use existing
+  training code and a few PBS scripts; no new framework/custom scheduler.
+
+Follow current [GPU rules](https://docs.metacentrum.cz/en/docs/computing/gpu-comput/gpu-job),
+[queue routing](https://docs.metacentrum.cz/en/docs/computing/resources/queues),
+[scratch/signal handling](https://docs.metacentrum.cz/en/docs/computing/jobs/trap-command)
+and [uv CUDA setup](https://docs.astral.sh/uv/guides/integration/pytorch/)
+when implementing this deployment milestone.

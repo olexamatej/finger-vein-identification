@@ -12,6 +12,8 @@ from src.training import train
 from src.evaluation import make_validator
 from src.data import make_training_loader
 from src.protocols import load_protocol
+from src.relocation import relocate_data
+from time import time
 
 
 def main(argv=None):
@@ -23,7 +25,14 @@ def main(argv=None):
     parser.add_argument("--validation", type=Path, help="Frozen validation JSON protocol")
     parser.add_argument("--calibration-protocol", type=Path, help="Optional frozen validation calibration JSON protocol")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--max-wall-hours", type=float, help="New/extended wall deadline for this process")
+    parser.add_argument("--data-root", type=Path)
+    parser.add_argument("--data-manifest", type=Path)
     args = parser.parse_args(argv)
+    if args.data_manifest is not None and args.data_root is None:
+        parser.error("--data-manifest requires --data-root")
+    if args.max_wall_hours is not None and args.max_wall_hours <= 0:
+        parser.error("--max-wall-hours must be positive")
     if args.dry_run and args.resume:
         parser.error("--dry-run cannot be combined with --resume")
     if args.calibration_protocol and not args.validation:
@@ -31,7 +40,7 @@ def main(argv=None):
     for option, path in (("--validation", args.validation), ("--calibration-protocol", args.calibration_protocol)):
         if path is not None and path.suffix.lower() != ".json":
             parser.error(f"{option} requires a frozen JSON protocol (.json); tensor bundles are not supported")
-    config = load_config(args.config, overlays=args.override)
+    config = relocate_data(load_config(args.config, overlays=args.override), args.data_root, args.data_manifest)
     if args.dry_run:
         config["model"].update(initialization="scratch", num_classes=2)
         config["training"].update(max_epochs=1, warmup_epochs=0, head_warmup_epochs=0)
@@ -48,7 +57,9 @@ def main(argv=None):
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
             parser.error(f"Validation/calibration protocol must contain valid JSON: {error}")
         validate = make_validator(bundle, config["protocol"]["target_fmr"], calibration)
-    _, history = train(config, batches, args.output, resume=args.resume, validate=validate, synthetic=args.dry_run)
+    deadline = time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
+    _, history = train(config, batches, args.output, resume=args.resume, validate=validate, synthetic=args.dry_run,
+                       wall_deadline=deadline)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),
                       "history": history}, indent=2))
 

@@ -11,7 +11,7 @@ from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.data import make_training_loader
 from src.evaluation import calibrate, embed_protocol, evaluate, make_validator, write_result
-from src.inference import checkpoint_hash, enroll_protocol, match
+from src.inference import checkpoint_hash, enroll_protocol, match, predict
 from src.models import build_model
 from src.protocols import load_protocol, prepare_protocols
 from src.training import train
@@ -54,6 +54,18 @@ class FoundationIntegrationTests(unittest.TestCase):
             decisions=match(checkpoint,[root/row["path"]],root/"gallery.pt",database="fv_usm",
                             calibration_path=root/"calibration.json")
             self.assertEqual(len(decisions),1)
+            predictions=predict(checkpoint,[root/row["path"]],root/"gallery.pt",root/"prediction",
+                                database="fv_usm",calibration_path=root/"calibration.json")
+            self.assertIn(predictions[0]["decision"],("accepted","unknown"))
+            self.assertIn("nearest_person",predictions[0])
+            self.assertIn("person",predictions[0])
+            self.assertEqual(predictions[0]["embedding"],{"path":"embeddings.pt","row":0})
+            saved_embeddings=torch.load(root/"prediction/embeddings.pt",weights_only=True)
+            self.assertEqual(saved_embeddings["embeddings"].shape[0],1)
+            self.assertEqual(checkpoint_hash(checkpoint),saved_embeddings["checkpoint_sha256"])
+            self.assertTrue((root/"prediction/predictions.json").is_file())
+            with self.assertRaises(FileExistsError):
+                predict(checkpoint,[root/row["path"]],root/"gallery.pt",root/"prediction",database="fv_usm")
             self.assertEqual(saved["config"]["validation"]["protocol_id"],closed["protocol_id"])
             changed_validator=make_validator(closed,.1)
             with self.assertRaisesRegex(ValueError,"validation protocol"):
