@@ -15,6 +15,16 @@ embedding:
   candidates: [deit_tiny, shvit_s1]
   dimensions: [128, 512]
   data_fraction: 1.0
+# The measured stock ConvNeXt/SHViT mismatch (23.52%) exceeds the 20% gate.
 matched_control:
-  enabled: false
+  enabled: true
   config: configs/controls/convnext_matched.yaml
+# Required retained-model occlusion and explanation studies across all three seeds.
+analysis:
+  models: [deit_tiny, shvit_s1, convnext_femto]
+  initialization: imagenet
+  data_fraction: 1.0
+  input_size: 224
+  embedding_dim: 256
+  occlusion: true
+  explanations: true

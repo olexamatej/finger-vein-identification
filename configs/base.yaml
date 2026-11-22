@@ -12,6 +12,10 @@ runtime:
   batch_size: 2  # Synthetic inspection only; training uses P x K.
   extraction_batch_size: 64
   num_threads: 2
+  num_workers: 0
+  persistent_workers: false
+  prefetch_factor: 2
+  pin_memory: false
   output_dir: runs/model-inspection
 data:
   root: datasets/prepared
@@ -63,9 +67,22 @@ protocol:
   max_people_per_database: null
   max_probes_per_identity: null
   validation_calibration_fraction: null  # null = explicitly shared selection/calibration pool
-# Token selectors are unsupported.
+# Optional, SubViT-inspired DeiT extension; no additional learned router.
+# The defaults form one frozen selector contract. Random inference uses three
+# seeded per-image draws; guided inference is the explicit two-pass fallback.
 selector:
-  mode: none
+  mode: none  # none | random | guided (DeiT VisionTransformer only)
+  fraction: 0.1
+  subdivision_factor: 2
+  seed: 2026
+  inference_draws: 3
+  rounding: ceil
+  eligibility: any_content_pixel
+  position_interpolation: bicubic
+  image_interpolation: bilinear
+  training_head_policy: uniform_last_layer_head
+  inference_head_policy: mean_cls_last_layer_heads
+  aggregation: mean_normalized_embeddings_then_l2
 
 # Enable with --override configs/tracking/wandb.yaml.
 tracking:

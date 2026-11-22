@@ -64,7 +64,8 @@ def evaluate_explanations(model, bundle, clean, calibration, checkpoint_hash, *,
 
     results = {"zero": {}, "blur": {}}
     for (fill, key), variants in databases.items():
-        result = evaluate({**clean, "databases": variants}, calibration, checkpoint_hash)
+        result = evaluate({**clean, "databases": variants}, calibration, checkpoint_hash,
+                          include_curves=False)
         results[fill][key] = {"macro": result["macro"], "databases": result["databases"],
                               "score_delta_by_database": deltas[fill, key]}
     for fill in results.values():

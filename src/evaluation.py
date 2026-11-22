@@ -5,7 +5,11 @@ from pathlib import Path
 
 import torch
 
-RATES = ("fmr", "fnmr", "rank1", "rank5", "dir", "fpir", "unknown_rejection")
+from src.artifacts import value_hash, write_text_once, write_torch_once
+from src.statistics import bootstrap_people, cmc_curve, verification_curve
+
+RATES = ("fmr", "fnmr", "rank1", "rank5", "dir", "fpir", "unknown_rejection", "eer")
+BOOTSTRAP_RATES = tuple(key for key in RATES if key != "eer")
 
 
 def _check_protocol(bundle):
@@ -106,23 +110,46 @@ def check_calibration(artifact, checkpoint_sha256, preprocessing_id=None):
         raise ValueError("Calibration must contain finite per-database thresholds")
 
 
-def _metrics(protocol, threshold):
+def _raw_metrics(protocol, threshold):
+    """Materialize compact pair/rank facts once; all reported rates derive from them."""
     scores, pair_scores, genuine = _scores(protocol)
-    gallery_ids, probe_ids = protocol["gallery"]["identities"], protocol["probes"]["identities"]
+    gallery, probes = protocol["gallery"], protocol["probes"]
+    gallery_ids, probe_ids = gallery["identities"], probes["identities"]
+    pairs = protocol["pairs"].cpu()
     # Identity ordering makes exact cosine ties deterministic.
     order = sorted(range(len(gallery_ids)), key=lambda i: gallery_ids[i])
-    ranks = torch.argsort(scores[:, order], descending=True, stable=True)
-    known = torch.tensor([identity in gallery_ids for identity in probe_ids])
+    ranked_positions = torch.argsort(scores[:, order], descending=True, stable=True)
     correct_rank = torch.tensor([[gallery_ids[order[j]] == identity for j in row]
-                                 for identity, row in zip(probe_ids, ranks.tolist())])
-    accepted = scores.max(dim=1).values >= threshold
+                                 for identity, row in zip(probe_ids, ranked_positions.tolist())])
+    known = torch.tensor([identity in gallery_ids for identity in probe_ids])
+    rank_numbers = torch.zeros(len(probe_ids), dtype=torch.long)
+    for index in torch.nonzero(known).flatten().tolist():
+        rank_numbers[index] = int(torch.nonzero(correct_rank[index]).flatten()[0]) + 1
+    nearest_scores = scores.max(dim=1).values
+    nearest_indices = ranked_positions[:, 0].tolist()
+    nearest_identities = [gallery_ids[order[position]] for position in nearest_indices]
+    probe_accepted = nearest_scores >= threshold
+    pair_accepted = pair_scores >= threshold
+    people = list(probes.get("people", [Path(key).parent.name or key for key in probes["sample_keys"]]))
+    raw = {
+        "probes": {**{key: value for key, value in probes.items() if key != "embeddings"},
+                   "people": people, "ranks": rank_numbers, "accepted": probe_accepted,
+                   "nearest_identities": nearest_identities, "nearest_scores": nearest_scores},
+        "gallery": {key: value for key, value in gallery.items() if key != "embeddings"},
+        "pairs": {"probe": pairs[:, 0], "gallery": pairs[:, 1], "scores": pair_scores,
+                  "genuine": genuine, "accepted": pair_accepted},
+    }
     genuine_count, impostor_count = int(genuine.sum()), int((~genuine).sum())
-    false_accepts = int(((pair_scores >= threshold) & ~genuine).sum())
-    false_rejects = int(((pair_scores < threshold) & genuine).sum())
+    false_accepts = int((pair_accepted & ~genuine).sum())
+    false_rejects = int(((~pair_accepted) & genuine).sum())
     known_count, unknown_count = int(known.sum()), int((~known).sum())
-    rank1_count = int((correct_rank[:, 0] & known).sum())
-    unknown_accepts = int((accepted & ~known).sum())
-    return {
+    rank1_count = int(((rank_numbers == 1) & known).sum())
+    unknown_accepts = int((probe_accepted & ~known).sum())
+    nearest_correct = torch.tensor([nearest == identity and enrolled
+                                    for nearest, identity, enrolled in zip(nearest_identities, probe_ids, known.tolist())])
+    statistics = verification_curve(pair_scores, genuine)
+    curve = cmc_curve(rank_numbers, len(gallery_ids))
+    metrics = {
         "threshold": threshold, "gallery_size": len(gallery_ids),
         "genuine_pairs": genuine_count, "impostor_pairs": impostor_count,
         "false_accepts": false_accepts, "false_rejects": false_rejects,
@@ -131,46 +158,102 @@ def _metrics(protocol, threshold):
         "fmr_resolution": 1 / impostor_count if impostor_count else None,
         "known_probes": known_count, "unknown_probes": unknown_count,
         "rank1": rank1_count / known_count if known_count else None,
-        "rank5": float(correct_rank[known, :5].any(dim=1).double().mean()) if known_count and len(gallery_ids) >= 5 else None,
-        "dir": int((accepted & correct_rank[:, 0] & known).sum()) / known_count if known_count else None,
+        "rank5": curve[4] if curve and len(gallery_ids) >= 5 else None,
+        "dir": int((probe_accepted & nearest_correct).sum()) / known_count if known_count else None,
         "unknown_accepted": unknown_accepts,
         "fpir": unknown_accepts / unknown_count if unknown_count else None,
         "unknown_rejection": 1 - unknown_accepts / unknown_count if unknown_count else None,
+        "eer": statistics["eer"], "eer_threshold": statistics["eer_threshold"],
+        "fnmr_resolution": statistics["fnmr_resolution"],
+        "roc": statistics["roc"], "det": statistics["det"], "cmc": curve,
+        "independent_probe_people": len(set(people)),
     }
+    return metrics, raw
 
 
-def evaluate(bundle, calibration, checkpoint_sha256: str):
+def _macro(results):
+    macro = {}
+    for key in RATES:
+        values = [result[key] for result in results.values() if result[key] is not None]
+        macro[key] = sum(values) / len(values) if values else None
+    curves = [result["cmc"] for result in results.values() if result.get("cmc")]
+    if curves:
+        width = max(map(len, curves))
+        macro["cmc"] = [sum(curve[min(rank, len(curve) - 1)] for curve in curves) / len(curves)
+                        for rank in range(width)]
+    else:
+        macro["cmc"] = []
+    return macro
+
+
+def evaluate_with_scores(bundle, calibration, checkpoint_sha256: str, *, bootstrap=0, bootstrap_seed=0,
+                         include_curves=True):
     _check_protocol(bundle)
     check_calibration(calibration, checkpoint_sha256, bundle["preprocessing_id"])
     missing = bundle["databases"].keys() - calibration["databases"].keys()
     if missing:
         raise ValueError(f"No calibrated thresholds for databases: {sorted(missing)}")
-    results = {database: _metrics(protocol, calibration["databases"][database]["threshold"])
-               for database, protocol in bundle["databases"].items()}
-    macro = {}
-    for key in RATES:
-        values = [result[key] for result in results.values() if result[key] is not None]
-        macro[key] = sum(values) / len(values) if values else None
-    return {"split": bundle["split"], "protocol_id": bundle["protocol_id"],
-            "calibration_protocol_id": calibration["protocol_id"],
-            "checkpoint_sha256": checkpoint_sha256, "preprocessing_id": bundle["preprocessing_id"],
-            "databases": results, "macro": macro}
+    results, raw = {}, {}
+    for database, protocol in bundle["databases"].items():
+        results[database], raw[database] = _raw_metrics(
+            protocol, calibration["databases"][database]["threshold"])
+        if not include_curves:
+            for key in ("roc", "det", "cmc"):
+                results[database].pop(key)
+    uncertainty = bootstrap_people(raw, samples=bootstrap, seed=bootstrap_seed)
+    for database, intervals in uncertainty.items():
+        target = results.get(database)
+        if target is not None:
+            target["uncertainty"] = intervals
+    macro = _macro(results)
+    if "macro" in uncertainty:
+        macro["uncertainty"] = uncertainty["macro"]
+    result = {"split": bundle["split"], "protocol_id": bundle["protocol_id"],
+              "calibration_protocol_id": calibration["protocol_id"],
+              "calibration_sha256": value_hash(calibration),
+              "checkpoint_sha256": checkpoint_sha256, "preprocessing_id": bundle["preprocessing_id"],
+              "databases": results, "macro": macro}
+    return result, raw
+
+
+def evaluate(bundle, calibration, checkpoint_sha256: str, **kwargs):
+    result, _ = evaluate_with_scores(bundle, calibration, checkpoint_sha256, **kwargs)
+    return result
+
+
+def write_raw_scores(path, result, raw):
+    """Publish immutable model/protocol-bound pair and rank facts for downstream plots."""
+    payload = {"version": 1, "checkpoint_sha256": result["checkpoint_sha256"],
+               "protocol_id": result["protocol_id"],
+               "calibration_protocol_id": result["calibration_protocol_id"],
+               "calibration_sha256": result["calibration_sha256"],
+               "preprocessing_id": result["preprocessing_id"], "split": result["split"],
+               "score_convention": "cosine_accept_ge", "databases": raw}
+    path = Path(path)
+    from src.artifacts import sha256
+    if path.exists():
+        existing = torch.load(path, map_location="cpu", weights_only=True)
+        identity = ("version", "checkpoint_sha256", "protocol_id", "calibration_protocol_id",
+                    "calibration_sha256", "preprocessing_id", "split", "score_convention")
+        if any(existing.get(key) != payload[key] for key in identity) or "databases" not in existing:
+            raise ValueError(f"Raw-score artifact has incompatible provenance: {path}")
+    else:
+        write_torch_once(path, payload)
+    return {"path": str(path), "sha256": sha256(path)}
 
 
 def write_result(path, result):
-    """Exclusive writes keep calibration and report artifacts from being replaced."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as stream:
-        stream.write(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    """Exclusive atomic writes keep calibration and report artifacts immutable."""
+    write_text_once(path, json.dumps(result, indent=2, allow_nan=False) + "\n")
 
 
-def embed_protocol(model, bundle):
+def embed_protocol(model, bundle, *, profile=False):
     """Prepare/encode through the same bounded interface used by enrollment."""
     from src.data import ManifestDataset
     from src.extraction import extract
     _check_protocol(bundle)
     databases = {}
+    telemetry = {}
     for database, protocol in bundle["databases"].items():
         partitions = {}
         for name in ("gallery", "probes"):
@@ -179,13 +262,22 @@ def embed_protocol(model, bundle):
                 raise ValueError("Model validation requires image tensors, not cached embeddings from another model")
             source = (ManifestDataset(part["rows"], bundle["data_root"], model.preprocessing)
                       if "rows" in part else part["images"])
-            prepared = extract(model, source)
+            prepared = extract(model, source, profile=profile)
             if not isinstance(source, torch.Tensor) and prepared["preprocessing_id"] != bundle["preprocessing_id"]:
                 raise ValueError("Raw protocol preprocessing_id does not match checkpoint preprocessing")
             partitions[name] = {key: value for key, value in part.items() if key not in ("images", "rows")}
             partitions[name]["embeddings"] = prepared["embeddings"]
+            if profile:
+                for key, value in prepared["telemetry"].items():
+                    if key.endswith("_seconds") or key in ("images",):
+                        telemetry[key] = telemetry.get(key, 0) + value
         databases[database] = {**protocol, **partitions}
-    return {**bundle, "databases": databases}
+    result = {**bundle, "databases": databases}
+    if profile:
+        telemetry.update(scope="Summed gallery/probe recorded stages, not end-to-end wall time",
+                         synchronization="CUDA synchronization around transfer and encode; other devices execute synchronously")
+        result["telemetry"] = telemetry
+    return result
 
 
 def evaluate_occlusion(model, bundle, clean_embeddings, calibration, checkpoint_sha256, occlusion):
@@ -205,7 +297,8 @@ def evaluate_occlusion(model, bundle, clean_embeddings, calibration, checkpoint_
             percents = prepared["covered_percent"]
             coverage[database] = {"mean": sum(percents) / len(percents),
                                   "min": min(percents), "max": max(percents)}
-        result = evaluate({**clean_embeddings, "databases": databases}, calibration, checkpoint_sha256)
+        result = evaluate({**clean_embeddings, "databases": databases}, calibration, checkpoint_sha256,
+                          include_curves=False)
         placements.append({"placement": placement, "covered_percent": coverage,
                            "databases": result["databases"], "macro": result["macro"]})
     mean_macro = {}
@@ -215,6 +308,22 @@ def evaluate_occlusion(model, bundle, clean_embeddings, calibration, checkpoint_
     return {"method": "rectangle-occlusion-v1", "requested_percent": occlusion.percent,
             "rectangles": occlusion.rectangles, "seed": occlusion.seed,
             "mean_macro": mean_macro, "placements": placements}
+
+
+def evaluate_occlusion_grid(model, bundle, clean_embeddings, calibration, checkpoint_sha256,
+                            *, percentages=(10, 25, 40, 60), seed=42):
+    """Run the complete frozen block/scattered severity grid with clean galleries."""
+    from src.occlusion import RectangleOcclusion
+    if sorted(percentages) != [10, 25, 40, 60]:
+        raise ValueError("Required occlusion severities are exactly 10, 25, 40, 60 percent")
+    conditions = []
+    for name, rectangles in (("block", 1), ("scattered", 5)):
+        for percent in percentages:
+            variant = evaluate_occlusion(model, bundle, clean_embeddings, calibration, checkpoint_sha256,
+                                         RectangleOcclusion(percent, rectangles, seed))
+            conditions.append({"type": name, "percent": percent, "rectangles": rectangles, **variant})
+    return {"version": 1, "clean_gallery_unchanged": True, "calibration_unchanged": True,
+            "placement_count": 5, "conditions": conditions}
 
 
 def make_validator(bundle, target_fmr, calibration_bundle=None):
@@ -238,13 +347,19 @@ def make_validator(bundle, target_fmr, calibration_bundle=None):
                 raise ValueError("Separate validation pools must be person-disjoint")
 
     def validate(model):
-        embeddings = embed_protocol(model, bundle)
-        calibration_embeddings = embeddings if shared else embed_protocol(model, calibration_bundle)
+        import time
+        started = time.perf_counter()
+        embeddings = embed_protocol(model, bundle, profile=True)
+        calibration_embeddings = embeddings if shared else embed_protocol(model, calibration_bundle, profile=True)
+        telemetry = {"selection": embeddings.get("telemetry", {}),
+                     "calibration_shared": shared, "calibration": calibration_embeddings.get("telemetry", {})}
         calibration = calibrate(calibration_embeddings, "current-training-model", target_fmr)
         result = evaluate(embeddings, calibration, "current-training-model")
         metrics = result["macro"]
         if any(row[key] is None for row in result["databases"].values() for key in ("fnmr", "rank1")):
             raise ValueError("Each validation database needs genuine pairs and known probes")
+        telemetry["wall_seconds"] = time.perf_counter() - started
+        validate.last_telemetry = telemetry
         return {key: metrics[key] for key in ("fnmr", "rank1", "fmr")}
 
     validate.metadata = {key: bundle[key] for key in ("protocol_id", "preprocessing_id")}

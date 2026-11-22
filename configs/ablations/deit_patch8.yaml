@@ -1,6 +1,8 @@
 # Apply to deit_tiny.yaml. At 224 this produces 28x28=784 patches (+CLS).
-# Scratch only here. Pretrained patch-kernel transfer needs a separate ablation.
+# Scratch control by default. An explicit study override may select ImageNet;
+# both learned checkpoint and initialized kernel adaptation are fully recorded.
 model:
   initialization: scratch
+  patch_transfer: {source_patch_size: 16, method: bilinear}
   kwargs:
     patch_size: 8

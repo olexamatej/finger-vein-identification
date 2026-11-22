@@ -12,6 +12,7 @@ from PIL import Image
 import torch
 from torch.utils.data import DataLoader, Dataset, Sampler
 
+from src.caching import cache_root
 from src.preprocessing import prepare_image, preprocessing_id, resolve_preprocessing
 
 REQUIRED_COLUMNS = ("archive", "member", "database", "subject", "finger", "view", "session",
@@ -128,12 +129,14 @@ def person_subsets(rows, settings):
 
 
 class ManifestDataset(Dataset):
-    def __init__(self, rows, root, preprocessing, class_mapping=None, *, training=False):
+    def __init__(self, rows, root, preprocessing, class_mapping=None, *, training=False, with_masks=False):
         if training and any(row["split"] != "train" for row in rows):
             raise ValueError("Random augmentation is allowed only for train rows")
         self.training = training
+        self.with_masks = with_masks
         self.rows, self.root = rows, Path(root)
         self.preprocessing, self.class_mapping = preprocessing, class_mapping
+        self.cache_statistics = {"hits": 0, "misses": 0, "writes": 0, "skipped": 0}
 
     def __len__(self):
         return len(self.rows)
@@ -143,17 +146,39 @@ class ManifestDataset(Dataset):
         content = (self.root / row["path"]).read_bytes()
         if hashlib.sha256(content).hexdigest() != row["sha256"]:
             raise ValueError("Prepared image bytes no longer match the manifest SHA256")
-        with Image.open(io.BytesIO(content)) as image:
-            tensor, mask, geometry = prepare_image(image, self.preprocessing, training=self.training)
+        sample_key = fingerprint([row["archive"], row["member"]])
+        cache = None if self.training else cache_root()
+        value = None
+        identity = {"version": 1, "source_sha256": row["sha256"], "pixel_sha256": row["pixel_sha256"],
+                    "sample_key": sample_key, "preprocessing_id": preprocessing_id(self.preprocessing)}
+        if cache is not None:
+            from src.caching import read, validate_prepared
+            value = read(cache[0], "preprocessed-v1", identity)
+            if value is not None:
+                validate_prepared(value, self.preprocessing)
+                self.cache_statistics["hits"] += 1
+                tensor, mask, geometry = value["image"], value["content_mask"], value["geometry"]
+            else:
+                self.cache_statistics["misses"] += 1
+        if cache is None or value is None:
+            with Image.open(io.BytesIO(content)) as image:
+                tensor, mask, geometry = prepare_image(image, self.preprocessing, training=self.training)
+        if cache is not None and value is None:
+            from src.caching import write
+            stored = write(*cache, "preprocessed-v1", identity,
+                           {"image": tensor, "content_mask": mask, "geometry": geometry})
+            self.cache_statistics["writes" if stored else "skipped"] += 1
         return {"image": tensor, "content_mask": mask, "geometry": geometry,
                 **{key: row[key] for key in ("identity", "group", "database", "session", "pixel_sha256")},
-                "sample_key": fingerprint([row["archive"], row["member"]])}
+                "sample_key": sample_key, "source_sha256": row["sha256"]}
 
     def __getitem__(self, index):
         if self.class_mapping is None:
             raise ValueError("Only training uses integer class labels; use sample() for validation/test metadata")
         row = self.rows[index]
-        return self.sample(index)["image"], self.class_mapping[row["identity"]]
+        sample = self.sample(index)
+        result = (sample["image"], self.class_mapping[row["identity"]])
+        return (*result, sample["content_mask"], sample["sample_key"]) if self.with_masks else result
 
 
 class PKBatchSampler(Sampler):
@@ -166,6 +191,8 @@ class PKBatchSampler(Sampler):
         if type(seed) is not int or not 0 <= seed < 2**32:
             raise ValueError("sampler_seed must be an integer in [0,2**32)")
         self.p, self.k, self.seed, self.max_batches, self.epoch = p, k, seed, max_batches, 0
+        self.rows = rows
+        self.last_usage = None
         by_identity = defaultdict(list)
         for index, row in enumerate(rows):
             if row["split"] != "train":
@@ -191,6 +218,9 @@ class PKBatchSampler(Sampler):
             raise ValueError("Each training database needs >=2 fingers with >=2 distinct acquisitions; choose a larger subset/source")
         self.metadata = {"policy": "sorted_database_round_robin", "p": p, "k": k, "seed": seed,
                          "max_batches": max_batches, "rows_id": fingerprint(rows),
+                         "class_usage_policy": "Classifier retains all train identities; P x K excludes fingers with fewer than two unique acquisitions",
+                         "train_identities": len(by_identity),
+                         "eligible_identities": sum(len(values) for values in self.databases.values()),
                          "databases": {db: {"eligible_identities": len(values),
                              "p": min(p, len(values)), "k_policy": "min(requested_k, selected_finger_acquisitions)",
                              "excluded_singletons": excluded[db], "excluded_duplicate_acquisitions": duplicates[db]}
@@ -211,8 +241,8 @@ class PKBatchSampler(Sampler):
         total = sum(math.ceil(len(values) / min(self.p, len(values))) for values in self.databases.values())
         return min(total, self.max_batches) if self.max_batches else total
 
-    def __iter__(self):
-        rng = random.Random(f"{self.seed}:{self.epoch}")
+    def _batches(self, epoch):
+        rng = random.Random(f"{self.seed}:{epoch}")
         schedules = {}
         for db, fingers in self.databases.items():
             identities = list(fingers)
@@ -235,10 +265,44 @@ class PKBatchSampler(Sampler):
                 if batch is None:
                     del schedules[db]
                     continue
-                yield batch
+                yield db, batch
                 emitted += 1
                 if self.max_batches is not None and emitted >= self.max_batches:
                     return
+
+    def _usage(self, batches):
+        databases = {}
+        identity_exposures = Counter()
+        for db, batch in batches:
+            row = databases.setdefault(db, {"batches": 0, "sampled_acquisitions": 0, "identities": set()})
+            row["batches"] += 1
+            row["sampled_acquisitions"] += len(batch)
+            for index in batch:
+                identity = self.rows[index]["identity"]
+                row["identities"].add(identity)
+                identity_exposures[identity] += 1
+        result = {"batches": sum(row["batches"] for row in databases.values()),
+                  "sampled_acquisitions": sum(row["sampled_acquisitions"] for row in databases.values()),
+                  "identity_image_exposures": dict(sorted(identity_exposures.items())), "databases": {}}
+        for db, row in sorted(databases.items()):
+            result["databases"][db] = {
+                "batches": row["batches"], "sampled_acquisitions": row["sampled_acquisitions"],
+                "identities_sampled": len(row["identities"]),
+                "eligible_identities": self.metadata["databases"][db]["eligible_identities"]}
+        return result
+
+    def planned_usage(self, epoch):
+        """Exact full-epoch sampler exposure independently of model/data-loading timing."""
+        return self._usage(self._batches(epoch))
+
+    def __iter__(self):
+        # Publish observed usage only after a complete epoch. If extraction fails partway,
+        # image_exposures in training history, not fetched sample counts, remains authoritative.
+        observed = []
+        for db, batch in self._batches(self.epoch):
+            observed.append((db, batch))
+            yield batch
+        self.last_usage = self._usage(observed)
 
 
 def select_training_rows(config):
@@ -263,10 +327,15 @@ def build_training_loader(config, train_rows, audit, subsets, *, pilot=False):
     if config["model"]["num_classes"] not in (None, len(mapping)):
         raise ValueError("model.num_classes does not match selected training identities")
     preprocessing = resolve_preprocessing(config["model"], config.get("preprocessing"))
-    dataset = ManifestDataset(train_rows, config["data"]["root"], preprocessing, mapping, training=True)
+    dataset = ManifestDataset(train_rows, config["data"]["root"], preprocessing, mapping, training=True,
+                              with_masks=config["selector"]["mode"] != "none")
     settings = config["training"]
     sampler = PKBatchSampler(train_rows, settings["identities_per_batch"], settings["acquisitions_per_identity"],
                              config["data"]["sampler_seed"], settings.get("batches_per_epoch"))
+    import time
+    planning_started = time.perf_counter()
+    epoch_zero = sampler.planned_usage(0)
+    sampler_planning_seconds = time.perf_counter() - planning_started
     provenance = {**{key: audit[key] for key in ("manifest_sha256", "filter_id")},
                   "subset_id": fingerprint([audit["manifest_sha256"], audit["filter_id"], config["data"]["subset_seed"], selected]),
                   "subset_fraction": float(config["data"]["subset_fraction"]),
@@ -278,17 +347,35 @@ def build_training_loader(config, train_rows, audit, subsets, *, pilot=False):
     artifact_dir = Path(config["data"]["artifact_dir"]) / fingerprint(provenance)[:20]
     artifact_dir.mkdir(parents=True, exist_ok=True)
     audit.update(selected_counts=counts(train_rows), training_classes=len(mapping),
-                 provenance=provenance, sampler=sampler.metadata)
+                 provenance=provenance, sampler=sampler.metadata,
+                 sampler_epoch_zero=epoch_zero)
     for name, value in (("audit.json", audit), ("subsets.json", subsets), ("class-mapping.json", mapping)):
         path = artifact_dir / name
         if path.exists() and json.loads(path.read_text()) != value:
             raise ValueError("Existing data artifacts disagree; select a fresh artifact directory")
-        path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        if not path.exists():
+            from src.artifacts import write_text_once
+            write_text_once(path, json.dumps(value, sort_keys=True, indent=2) + "\n")
     config = {**config, "model": {**config["model"], "num_classes": len(mapping)}, "data_provenance": provenance}
-    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=0,
+    runtime = config["runtime"]
+    workers = runtime["num_workers"]
+    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=workers,
+                        persistent_workers=runtime["persistent_workers"] and workers > 0,
+                        prefetch_factor=runtime["prefetch_factor"] if workers > 0 else None,
+                        pin_memory=runtime["pin_memory"],
                         generator=torch.Generator().manual_seed(config["data"]["sampler_seed"]))
+    loader.runtime_observations = {"timings_seconds": {"sampler_epoch_planning": sampler_planning_seconds},
+        "dataloader": {"num_workers": workers, "persistent_workers": loader.persistent_workers,
+                       "prefetch_factor": loader.prefetch_factor, "pin_memory": loader.pin_memory,
+                       "batch_size": settings["identities_per_batch"] * settings["acquisitions_per_identity"]}}
     return config, loader, audit
 
 
 def make_training_loader(config):
-    return build_training_loader(*select_training_rows(config))
+    import time
+    started = time.perf_counter()
+    config, loader, audit = build_training_loader(*select_training_rows(config))
+    # Measured hardware timings are observations, not immutable scientific identity.
+    loader.runtime_observations["timings_seconds"]["training_loader_setup"] = time.perf_counter() - started
+    loader.runtime_observations["timings_seconds"]["scope"] = "Construction elapsed; sampler planning separately; excludes deployment validation"
+    return config, loader, audit

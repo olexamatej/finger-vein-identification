@@ -1,10 +1,12 @@
 """Embedding extraction, gallery enrollment, and cosine matching."""
 import hashlib
+import json
 import math
 from pathlib import Path
 
 import torch
 
+from src.artifacts import write_text_once, write_torch_once
 from src.checkpoints import load_model
 from src.preprocessing import preprocessing_id as preprocessing_fingerprint
 from src.extraction import encode, encode_images, extract
@@ -26,9 +28,7 @@ def _save_gallery(checkpoint, output, embeddings, identities, *, database, prepr
                "identities": [identities[i] for i in order], "embeddings": embeddings[order]}
     if people is not None:
         gallery["people"] = [people[i] for i in order]
-    output = Path(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(gallery, output)
+    write_torch_once(output, gallery)
     return gallery
 
 
@@ -51,9 +51,9 @@ def enroll(checkpoint, batches, output, *, device="cpu", preprocessing_id=None, 
                          preprocessing_id=preprocessing_id or preprocessing_fingerprint(model.preprocessing), protocol_id=protocol_id)
 
 
-def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
-          calibration_path=None, database=None, preprocessing_id=None, extraction_batch_size=None,
-          explanation_dir=None, score_explanation=False) -> list[dict]:
+def _match_details(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
+                   calibration_path=None, database=None, preprocessing_id=None, extraction_batch_size=None,
+                   explanation_dir=None, score_explanation=False):
     """Nearest enrolled finger; optional externally calibrated acceptance threshold.
 
     threshold=None performs closed-set matching. A numeric threshold enables
@@ -104,13 +104,18 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
         if score_explanation:
             score_targets = [{"identity": gallery["identities"][index], "cosine": score}
                              for index, score in zip(indices.tolist(), scores.tolist())]
-        explanations = export_explanations(model, paths, explanation_dir, targets=targets, score_targets=score_targets)
+        explanations = export_explanations(model, paths, explanation_dir, targets=targets, score_targets=score_targets,
+                                           checkpoint_sha256=gallery["checkpoint_sha256"])
     matches = []
     for score, index in zip(scores.tolist(), indices.tolist()):
         identity = gallery["identities"][index]
         accepted = threshold is None or score >= threshold
         result = {"identity": identity if accepted else None, "nearest_identity": identity,
-                        "score": score, "accepted": accepted}
+                  "score": score, "accepted": accepted,
+                  "decision": "accepted" if accepted else "unknown"}
+        if gallery.get("people"):
+            result["nearest_person"] = gallery["people"][index]
+            result["person"] = gallery["people"][index] if accepted else None
         if prepared is not None:
             index = len(matches)
             result.update(geometry=prepared["geometry"][index],
@@ -119,14 +124,43 @@ def match(checkpoint, images, gallery_path, *, threshold=None, device="cpu",
         if explanations is not None:
             result["explanation"] = explanations[len(matches)]
         matches.append(result)
+    return matches, probes, prepared
+
+
+def match(checkpoint, images, gallery_path, **kwargs):
+    """Return nearest identities and optional validation-calibrated rejection decisions."""
+    matches, _, _ = _match_details(checkpoint, images, gallery_path, **kwargs)
     return matches
 
 
-def enroll_protocol(checkpoint, protocol_path, output, database, *, device="cpu", extraction_batch_size=None):
+def predict(checkpoint, images, gallery_path, output, **kwargs):
+    """One user-facing prediction run with embeddings, decisions, and optional explanations."""
+    if isinstance(images, (str, Path)):
+        images = [images]
+    if not isinstance(images, (list, tuple)) or not images or not all(isinstance(path, (str, Path)) for path in images):
+        raise ValueError("Prediction requires nonempty raw image paths")
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    kwargs["explanation_dir"] = output / "explanations" if kwargs.pop("explanations", False) else None
+    matches, embeddings, prepared = _match_details(checkpoint, images, gallery_path, **kwargs)
+    artifact = {"version": 1, "checkpoint_sha256": checkpoint_hash(checkpoint),
+                "sample_keys": [str(path) for path in images], "embeddings": embeddings,
+                "preprocessing_id": prepared["preprocessing_id"]}
+    write_torch_once(output / "embeddings.pt", artifact)
+    for index, result in enumerate(matches):
+        result["embedding"] = {"path": "embeddings.pt", "row": index}
+    write_text_once(output / "predictions.json", json.dumps(matches, indent=2, allow_nan=False) + "\n")
+    return matches
+
+
+def enroll_protocol(checkpoint, protocol_path, output, database, *, device="cpu", extraction_batch_size=None,
+                    data_root=None, data_manifest=None):
     from src.data import ManifestDataset
     from src.protocols import load_protocol
     model, saved = load_model(checkpoint, device, extraction_batch_size=extraction_batch_size)
-    protocol = load_protocol(protocol_path, saved["config"])
+    from src.relocation import relocate_data
+    config = relocate_data(saved["config"], data_root, data_manifest)
+    protocol = load_protocol(protocol_path, config)
     if database not in protocol["databases"]:
         raise ValueError("Database is absent from the enrollment protocol")
     partition = protocol["databases"][database]["gallery"]

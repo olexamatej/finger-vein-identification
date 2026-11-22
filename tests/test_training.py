@@ -2,6 +2,7 @@
 import copy
 import math
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -73,6 +74,43 @@ class TrainingTests(unittest.TestCase):
             changed["training"]["triplet_margin"] = 0.9
             with self.assertRaisesRegex(ValueError, "settings"):
                 train(changed, loader(), tmp / "resumed", resume=tmp / "resumed/latest.pt", synthetic=True)
+
+    def test_recovers_pending_validation_without_repeating_an_epoch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            validate = lambda model: {"fnmr": .2, "rank1": .7}
+            reference, reference_history = train(config(), loader(), root / "full", validate=validate, synthetic=True)
+            with self.assertRaisesRegex(RuntimeError, "simulated"):
+                train(config(), loader(), root / "resumed", synthetic=True,
+                      validate=lambda model: (_ for _ in ()).throw(RuntimeError("simulated validation failure")))
+            interrupted = torch.load(root / "resumed/latest.pt", weights_only=True)
+            self.assertEqual(interrupted["epoch"], 0)
+            self.assertEqual(interrupted["validation_pending"], {"epoch": 0})
+            self.assertNotIn("validation", interrupted["history"][-1])
+            resumed, history = train(config(), loader(), root / "resumed", validate=validate,
+                                    resume=root / "resumed/latest.pt", synthetic=True)
+            self.assertEqual(len(history), len(reference_history))
+            for left, right in zip(reference_history, history):
+                self.assertEqual({key: value for key, value in left.items() if not key.endswith("seconds")},
+                                 {key: value for key, value in right.items() if not key.endswith("seconds")})
+            for key, value in reference.state_dict().items():
+                torch.testing.assert_close(value, resumed.state_dict()[key], rtol=0, atol=0)
+            self.assertIsNone(torch.load(root / "resumed/latest.pt", weights_only=True)["validation_pending"])
+
+    def test_wall_deadline_finishes_validation_and_checkpoint_before_stopping(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch("src.training.time", side_effect=(0, 10)):
+                _, history = train(config(), loader(), root, wall_deadline=5, synthetic=True,
+                                   validate=lambda model: {"fnmr": .2, "rank1": .7})
+            self.assertEqual(len(history), 1)
+            self.assertIn("validation", history[0])
+            stopped = json.loads((root / "stopping.json").read_text())
+            self.assertEqual(stopped["reason"], "wall_deadline")
+            self.assertEqual(stopped["best_validation_epoch"], 0)
+            self.assertIsNone(stopped["validation_pending"])
+            self.assertTrue((root / "best.pt").is_file())
+            self.assertIsNone(torch.load(root / "latest.pt", weights_only=True)["validation_pending"])
 
     def test_validation_selects_best_and_matching_uses_embeddings(self):
         with tempfile.TemporaryDirectory() as tmp:

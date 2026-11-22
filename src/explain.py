@@ -19,12 +19,20 @@ def explanation_method(model, *, score=False):
     raise ValueError("This backbone has no supported attention map; use cosine score attribution")
 
 
-def attention_maps(model, images):
-    """Return embedding, ranking map and native attention grids from one forward."""
+def attention_maps(model, images, *, keys=(), content_masks=None):
+    """Return embedding and base-grid maps; subdivision diagnostics stay separate."""
     model.eval()
     backbone = model.backbone
     method = explanation_method(model)
     images = images.to(next(model.parameters()).device)
+    subdivided = hasattr(backbone, "selector_context") and getattr(model, "selector", {}).get("mode", "none") != "none"
+    if subdivided:
+        content_masks = content_masks.to(images.device) if content_masks is not None else None
+        backbone.set_selector_context(keys, content_masks, draw=0)
+        backbone.base_only = True  # Base grid, not a mistakenly reshaped subtoken sequence.
+        # Never attach a stale previous encoding's selection to this base map.
+        model.last_selector_draws = []
+        model.selector_trace = []
     grids = {}
     with ExitStack() as stack, torch.inference_mode():
         if method == "deit_cls_rollout":
@@ -49,7 +57,7 @@ def attention_maps(model, images):
                 attn.fused_attn = False
                 stack.callback(attn.attn_drop.register_forward_hook(capture).remove)
             stack.callback(backbone.blocks[-1].attn.attn_drop.register_forward_hook(capture_last).remove)
-            embedding = model.encode(images).cpu()
+            embedding = (F.normalize(model._project(images), p=2, dim=-1) if subdivided else model.encode(images)).cpu()
             grids["cls_rollout"] = rollout[:, 0, prefix:].reshape(-1, height, width).cpu()
             return embedding, grids["cls_rollout"], grids
 
@@ -75,13 +83,46 @@ def attention_maps(model, images):
         return embedding, ranking, grids
 
 
-def score_maps(model, images, targets):
+def _selector_artifact(model):
+    """Separate selected fine-patch maps and head scores from backbone attribution."""
+    draws = getattr(model, "last_selector_draws", None) or []
+    records = []
+    for draw in draws:
+        gh, gw = draw["base_grid"]
+        factor = model.selector["subdivision_factor"]
+        maps = []
+        for group in draw["spatial"]:
+            base = torch.zeros(gh, gw)
+            for item in group:
+                base[item["row"], item["column"]] = 1.0
+            maps.append(F.interpolate(base[None, None], scale_factor=factor, mode="nearest")[0, 0])
+        record = {"selector_id": draw["selector_id"], "draw": draw["draw"],
+                  "base_grid": draw["base_grid"], "added_token_count": draw["added_token_count"],
+                  "padded_token_count": draw["padded_token_count"], "spatial": draw["spatial"],
+                  "selection_maps": maps}
+        if draw.get("guide_scores") is not None:
+            record["guide_scores"] = torch.nan_to_num(draw["guide_scores"], neginf=0.0).reshape(-1, gh, gw)
+            record["guide_policy"] = ("uniform_last_layer_head_per_image" if draw["selected_head"] is not None
+                                      else "mean_last_layer_cls_to_patch_over_heads")
+        if draw.get("guided_head_scores") is not None:
+            record["guided_head_scores"] = draw["guided_head_scores"].reshape(-1, model.backbone.blocks[-1].attn.num_heads, gh, gw)
+        records.append(record)
+    return {"identity": model.selector_identity, "contract": model.selector,
+            "map_semantics": "Selected parent patches at fine-grid resolution; not backbone attention",
+            "source": "Separate explicit keyed encoding for selector diagnostics", "draws": records}
+
+
+def score_maps(model, images, targets, *, keys=(), content_masks=None):
     """Positive input-gradient contributions to cosine versus a fixed gallery vector."""
     model.eval()
     device = next(model.parameters()).device
     with torch.enable_grad():
         inputs = images.to(device).detach().requires_grad_(True)
-        embedding = model.encode(inputs)
+        if isinstance(content_masks, torch.Tensor):
+            content_masks = content_masks.to(device)
+        if hasattr(model.backbone, "selector_context") and model.selector["mode"] != "none":
+            model.backbone.set_selector_context(keys, content_masks, draw=0)
+        embedding = model.encode(inputs, keys=keys, content_masks=content_masks)
         similarity = (embedding * targets.detach().to(device).clone()).sum(dim=1)
         gradient, = torch.autograd.grad(similarity.sum(), inputs)
         ranking = (gradient * inputs).sum(1).clamp_min(0).detach().cpu()
@@ -112,28 +153,57 @@ def save_overlay(image_path, ranking, content, geometry, output):
     Image.composite(tint, original, heat.point(lambda value: value * 0.65)).save(Path(output))
 
 
-def export_explanations(model, image_paths, directory, *, targets=None, score_targets=None):
+def export_explanations(model, image_paths, directory, *, targets=None, score_targets=None, checkpoint_sha256=None):
     """Save numbered overlays and source grids one probe at a time."""
+    from src.artifacts import value_hash, write_bytes_once, write_torch_once
+    from src.caching import artifact_identity, cache_root, read, sha256_file, sha256_tensor, write
     from src.preprocessing import prepare_images
 
     method = explanation_method(model, score=targets is not None)
+    cache = cache_root()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     outputs = []
     for index, path in enumerate(image_paths):
-        images, content, geometry = prepare_images(path, model.preprocessing)
-        if targets is None:
-            _, ranking, grids = attention_maps(model, images)
-        else:
-            ranking = score_maps(model, images, targets[index:index + 1])
-            grids = {}
+        identity = {"version": 1, "method": method, "source_sha256": sha256_file(path),
+                    "model": artifact_identity(model, checkpoint_sha256=checkpoint_sha256),
+                    "target_embedding": sha256_tensor(targets[index]) if targets is not None else None,
+                    "score_target": score_targets[index] if score_targets is not None else None}
+        if cache is not None and identity["model"]["checkpoint_sha256"] is None:
+            raise ValueError("Explanation caching requires the trained checkpoint SHA256")
+        cached = read(cache[0], "explanation-v1", identity) if cache is not None else None
         stem = directory / f"{index:04d}"
         overlay, data = stem.with_suffix(".png"), stem.with_suffix(".pt")
+        if cached is not None:
+            artifact = cached["artifact"]
+            if artifact.get("method") != method or artifact.get("cache_identity") != identity:
+                raise ValueError("Cached explanation lacks its identity or method")
+            write_bytes_once(overlay, cached["overlay_png"])
+            write_torch_once(data, artifact)
+            outputs.append({"method": method, "overlay": str(overlay), "data": str(data), "cache": "hit"})
+            continue
+        images, content, geometry = prepare_images(path, model.preprocessing)
+        selector_content = content[:, 0]
+        keys = [identity["source_sha256"]]
+        if targets is None:
+            _, ranking, grids = attention_maps(model, images, keys=keys, content_masks=selector_content)
+            if getattr(model, "selector", {}).get("mode", "none") != "none":
+                # Selector traces come from this explicitly separate encoding;
+                # the backbone ranking above is always the original base grid.
+                model.encode(images, keys=keys, content_masks=selector_content)
+        else:
+            ranking = score_maps(model, images, targets[index:index + 1], keys=keys, content_masks=selector_content)
+            grids = {}
+        subdivisions = _selector_artifact(model) if getattr(model, "selector", {}).get("mode", "none") != "none" else None
         save_overlay(path, ranking[0], content[0], geometry[0], overlay)
-        artifact = {"method": method, "ranking": ranking[0], "content_mask": content[0],
+        artifact = {"method": method, "cache_identity": identity, "ranking": ranking[0], "content_mask": content[0],
                     "geometry": geometry[0], "native_grids": {name: grid[0] for name, grid in grids.items()}}
+        if subdivisions is not None:
+            artifact["selector_maps"] = subdivisions
         if score_targets is not None:
             artifact["score_target"] = score_targets[index]
-        torch.save(artifact, data)
-        outputs.append({"method": method, "overlay": str(overlay), "data": str(data)})
+        write_torch_once(data, artifact)
+        if cache is not None:
+            write(*cache, "explanation-v1", identity, {"artifact": artifact, "overlay_png": overlay.read_bytes()})
+        outputs.append({"method": method, "overlay": str(overlay), "data": str(data), "cache": "miss" if cache else "disabled"})
     return outputs

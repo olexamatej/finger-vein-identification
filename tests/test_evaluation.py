@@ -5,14 +5,16 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 
 from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.evaluation import (calibrate, calibrate_threshold, embed_protocol, evaluate,
-                            make_validator, write_result)
+                            evaluate_occlusion_grid, make_validator, write_result)
 from src.inference import checkpoint_hash, enroll, match
+from src.statistics import cmc_curve, verification_curve
 from src.training import train
 
 
@@ -111,6 +113,42 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["rank1"], 0)
         self.assertEqual(result["rank5"], 1)
         self.assertIsNone(result["fpir"])
+
+    def test_descriptive_curves_cmc_and_person_bootstrap(self):
+        curve = verification_curve(torch.tensor([.9, .4, .8, .1]),
+                                   torch.tensor([True, True, False, False]))
+        self.assertEqual(curve["eer"], .5)
+        self.assertAlmostEqual(curve["eer_threshold"], .8, places=6)
+        self.assertEqual(cmc_curve(torch.tensor([1, 3, 0]), gallery_size=5), [.5, .5, 1., 1., 1.])
+        artifact = calibrate(protocol(), "checkpoint", 0)
+        first = evaluate(protocol(), artifact, "checkpoint", bootstrap=20, bootstrap_seed=17)
+        second = evaluate(protocol(), artifact, "checkpoint", bootstrap=20, bootstrap_seed=17)
+        self.assertEqual(first, second)
+        interval = first["macro"]["uncertainty"]["fnmr"]
+        self.assertEqual(interval["samples"], 20)
+        self.assertEqual(interval["unit"], "person")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "metrics.json"
+            from src.evaluation import evaluate_with_scores, write_raw_scores
+            result, raw = evaluate_with_scores(protocol(), artifact, "checkpoint", bootstrap=2)
+            provenance = write_raw_scores(Path(temporary) / "scores.pt", result, raw)
+            saved = torch.load(provenance["path"], weights_only=True)
+            self.assertEqual(saved["protocol_id"], "fixture-val")
+            self.assertEqual(saved["databases"]["fixture"]["pairs"]["scores"].numel(), 6)
+            write_result(output, result)
+            self.assertEqual(write_raw_scores(Path(temporary) / "scores.pt", result, raw), provenance)
+
+    def test_required_occlusion_grid_has_eight_frozen_conditions(self):
+        returned = {"mean_macro": {}, "placements": []}
+        with patch("src.evaluation.evaluate_occlusion", return_value=returned) as operation:
+            result = evaluate_occlusion_grid(object(), {}, {}, {}, "checkpoint")
+        self.assertEqual([(row["type"], row["percent"]) for row in result["conditions"]],
+                         [(kind, percent) for kind in ("block", "scattered")
+                          for percent in (10, 25, 40, 60)])
+        self.assertEqual([call.args[-1].rectangles for call in operation.call_args_list], [1] * 4 + [5] * 4)
+        self.assertEqual(sum(call.args[-1].seed == 42 for call in operation.call_args_list), 8)
+        with self.assertRaisesRegex(ValueError, "exactly"):
+            evaluate_occlusion_grid(object(), {}, {}, {}, "checkpoint", percentages=(25,))
 
     def test_train_calibrate_enroll_match_evaluate_synthetic_images(self):
         cfg = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {

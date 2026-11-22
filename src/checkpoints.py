@@ -5,6 +5,7 @@ import random
 import numpy as np
 import torch
 
+from src.artifacts import atomic_torch_save
 from src.config import resolve_extraction_batch_size
 from src.models import build_model
 from src.preprocessing import preprocessing_id
@@ -18,9 +19,11 @@ def load_model(path: str | Path, device: str = "cpu", *, extraction_batch_size=N
     # All trained weights are in the checkpoint; do not fetch ImageNet again.
     model = build_model({**config["model"], "initialization": "scratch"},
                         preprocessing=checkpoint.get("preprocessing") or config.get("preprocessing"),
-                        extraction_batch_size=size)
+                        extraction_batch_size=size, selector=config.get("selector"))
     model.load_state_dict(checkpoint["model"], strict=True)
     model.checkpoint_revision = config["model"]["checkpoint_revision"]
+    from src.artifacts import sha256
+    model.checkpoint_sha256 = sha256(path)
     return model.to(device).eval(), checkpoint
 
 
@@ -31,7 +34,7 @@ def loader_sampler(loader):
     return getattr(loader, "sampler", None)
 
 
-def save_checkpoint(path, model, optimizer, scheduler, scaler, config, epoch, history, best, loader):
+def save_checkpoint(path, model, optimizer, scheduler, scaler, config, epoch, history, best, loader, *, extra=None):
     numpy_state = np.random.get_state()
     generator = getattr(loader, "generator", None)
     sampler = loader_sampler(loader)
@@ -46,10 +49,11 @@ def save_checkpoint(path, model, optimizer, scheduler, scaler, config, epoch, hi
         "loader_generator": generator.get_state() if generator is not None else None,
         "sampler": sampler.state_dict() if hasattr(sampler, "state_dict") else None,
     }
-    path = Path(path)
-    temporary = path.with_suffix(".tmp")
-    torch.save(state, temporary)
-    temporary.replace(path)
+    if extra:
+        if set(extra) & set(state):
+            raise ValueError("Checkpoint extension cannot overwrite core training fields")
+        state.update(extra)
+    atomic_torch_save(path, state)
 
 
 def restore_random_state(checkpoint, loader):
