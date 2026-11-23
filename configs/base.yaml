@@ -57,6 +57,7 @@ training:
   triplet_margin: 0.2
   triplet_weight: 1.0
   mixed_precision: true
+  amp_dtype: float16
   validation_interval: 1
 protocol:
   target_fmr: 0.01

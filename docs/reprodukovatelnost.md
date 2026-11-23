@@ -1,0 +1,56 @@
+# Spustenie a reprodukcia
+
+Podrobné príkazy sú v projektovom README a v návode pre MetaCentrum. Príklady nižšie predpokladajú spustenie z koreňa repozitára, pripravené prostredie a súkromné dáta sprístupnené vedúcim projektu. [Projektové README](../README.md) · [MetaCentrum](../jobs/README.md)
+
+## Ukážka programu
+
+Na ukážku použijeme hotový transformerový checkpoint, galériu a kalibráciu tej istej databázy. Príkaz zapíše embedding, identifikačné rozhodnutie a mapu pozornosti do nových výstupných adresárov.
+
+```bash
+uv run python scripts/infer.py predict \
+  --checkpoint BEST_CHECKPOINT \
+  --image SUKROMNA_SNIMKA \
+  --gallery GALERIA \
+  --calibration VALIDACNA_KALIBRACIA \
+  --output runs/demo/prediction \
+  --explanation-dir runs/demo/attention
+```
+
+| Výstup | Obsah |
+| --- | --- |
+| `embeddings.pt` | Normalizované embeddingy sond a ich väzba na predspracovanie |
+| `predictions.json` | Rozhodnutie pre snímku, kandidát so skóre, použitý prah a odkaz na riadok embeddingu |
+| `attention/*.png` a `attention/*.pt` | Prekrytie na pôvodnej snímke a numerická mapa s metadátami |
+
+Galériu pripraví `infer.py enroll` zo snímok s identitami alebo z uloženého protokolu. Pri skóre pod prahom zapíše predikcia rozhodnutie `unknown` a uloží skóre najbližšieho kandidáta. Skupinu osoby doplní, ak ju galéria obsahuje. Pri CNN treba k predikcii použiť `--explanation-method score`, ktorý uloží atribúciu ku skóre. Pomocné režimy `encode` a `match` umožňujú overiť extrakciu a porovnanie samostatne. [Inferenčné CLI](../scripts/infer.py) · [Inferenčný kód](../src/inference.py)
+
+## Reprodukcia štúdie
+
+1. **Pripraviť plán.** Režim `plan` v `scripts/reproduce_results.py` vytvorí `study.json` s ID behov a uloží konkrétne konfigurácie. Zviaže plán s hashom manifestu, zdrojového kódu a zámku závislostí. GPU štúdia má v konfigurácii explicitný CUDA runtime.
+2. **Trénovať po ID.** Režim `train` s `--run-id ID` trénuje podľa uloženého receptu. Pri existujúcom `latest.pt` obnoví beh, pri overenom `trained.json` preskočí hotový tréning. Na MetaCentre každý job obsahuje vlastný časový limit a zapisuje checkpointy na trvalé úložisko.
+3. **Získať validačné výsledky.** `evaluate --split val` použije `best.pt` a disjunktnú validačnú kalibráciu, uloží obidva protokoly a podľa výberu v štúdii spustí oklúziu a mazanie. Pri dvanástich kandidátoch na šírku treba najprv získať ich closed-set validačný výsledok.
+4. **Spustiť zvolené šírky.** Režim `select` vytvorí `embedding-selection.json` so šiestimi novými ID. Nasleduje tréning a validácia týchto variantov.
+5. **Zmerať výpočtové náklady.** Režim `benchmark` použije rovnakú súkromnú netestovaciu snímku, batch 1, rovnaké rozlíšenie, hardvér, presnosť, počet vlákien, warmup a počet meraní. Meria prípravu obrázka, prenos, samotnú extrakciu aj celkovú latenciu oddelene. Výsledky eviduje podľa kohorty merania.
+6. **Uzamknúť záverečný test.** Režim `evaluate --split test --final-test` pre celý zoznam behov uloží `final-test.json` s hashmi modelov, kalibrácií a protokolov. Použije prahy z validácie.
+7. **Vygenerovať tabuľky a grafy.** Režim `report` alebo `plots` spracuje uložené výsledky. Súbor `warnings.json` uvedie chýbajúce vstupy, ktoré treba doplniť.
+
+[Orchestrátor experimentov](../scripts/reproduce_results.py) · [Príkazy štúdie](../experiments.md#orchestrator-commands) · [Meranie latencie](../src/benchmark.py)
+
+Report pre existujúcu štúdiu vytvoríme týmto príkazom.
+
+```bash
+uv run python scripts/reproduce_results.py --mode report --output STUDY_DIR
+```
+
+## Súbory pre výslednú dokumentáciu
+
+| Súbor alebo skupina | Využitie |
+| --- | --- |
+| `study.json`, `inputs.json`, `val-protocols.json`, `final-test.json` | Dôkaz uzamknutých nastavení, vstupov a finálneho testu |
+| `runs/<run_id>/history.json`, `trained.json`, `best.pt` | Priebeh tréningu, ukončenie všetkých epoch a identita checkpointu |
+| `runs/<run_id>/calibration.json`, `val-closed.json`, `val-open.json` a testovacie analógie | Prahy, výsledky vyhodnotenia a počty na stanovenie skutočného FMR a FNMR |
+| `report/runs.csv`, `metrics.csv`, `summary.csv`, `paired-deltas.csv` | Stav matice, metriky po databázach, súhrny podľa seedov a párové rozdiely |
+| `report/occlusion.csv`, `explanations.csv`, `latency-summary.csv` | Porovnanie zakrytia, výsledky mazania oblastí a náklady extrakcie |
+| Grafy v `report/` | Krivky pri rozličných podieloch dát a nastaveniach, ROC/DET/CMC, efekty oklúzie a mazania a porovnateľné merania latencie |
+
+S tabuľkami sa uchovávajú väzby na checkpoint, protokol, kalibráciu a surové skóre. V odovzdávanej dokumentácii stačí uviesť agregované merania a postup ich reprodukcie. [Výstupy štúdie](../experiments.md#study-outputs-to-inspect) · [Generátor reportov](../src/reporting.py)

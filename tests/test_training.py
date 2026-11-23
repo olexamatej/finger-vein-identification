@@ -1,4 +1,5 @@
 """Offline loss, resume, and enrollment/matching integration tests."""
+from contextlib import nullcontext
 import copy
 import math
 from pathlib import Path
@@ -14,7 +15,7 @@ from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.inference import encode, enroll, match
 from src.losses import batch_hard_triplet
-from src.training import _step_optimizer, train
+from src.training import _step_optimizer, _training_precision, train
 
 
 def config():
@@ -37,6 +38,23 @@ class TrainingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_convnext_amp_uses_bfloat16_with_float32_fallback(self):
+        cuda = torch.device("cuda:1")
+        with patch("torch.cuda.device", return_value=nullcontext()) as device_context, \
+             patch("torch.cuda.is_bf16_supported", return_value=True) as supported:
+            for path in ("experiments/convnext_femto.yaml", "controls/convnext_matched.yaml"):
+                settings = load_config(PROJECT_ROOT / "configs" / path)["training"]
+                supported.return_value = True
+                self.assertEqual(_training_precision(settings, cuda), "bfloat16")
+                device_context.assert_called_with(cuda)
+                supported.assert_called_with(including_emulation=False)
+                supported.return_value = False
+                self.assertEqual(_training_precision(settings, cuda), "float32")
+                self.assertEqual(_training_precision(settings, torch.device("cpu")), "float32")
+                self.assertEqual(_training_precision({**settings, "mixed_precision": False}, cuda), "float32")
+            deit = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml")["training"]
+            self.assertEqual(_training_precision(deit, cuda), "float16")
 
     def test_amp_overflow_skips_update_and_reduces_scale(self):
         model = torch.nn.Linear(1, 1, bias=False)

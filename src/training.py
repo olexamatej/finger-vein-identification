@@ -21,6 +21,17 @@ from src.tracking import log_epoch, tracking_run
 from src.subdivision import selector_settings
 
 
+def _training_precision(settings, device):
+    if device.type != "cuda" or not settings["mixed_precision"]:
+        return "float32"
+    precision = settings["amp_dtype"]
+    if precision == "bfloat16":
+        with torch.cuda.device(device):
+            if not torch.cuda.is_bf16_supported(including_emulation=False):
+                return "float32"
+    return precision
+
+
 def _step_optimizer(model, optimizer, scaler, max_grad_norm):
     scaler.unscale_(optimizer)
     amp = scaler.is_enabled()
@@ -156,8 +167,9 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         return 0.5 * (1 + math.cos(math.pi * progress))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    amp = settings["mixed_precision"] and device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    precision = _training_precision(settings, device)
+    amp_dtype = {"float16": torch.float16, "bfloat16": torch.bfloat16}.get(precision)
+    scaler = torch.amp.GradScaler("cuda", enabled=precision == "float16")
     with tracking_run(resolved, output, resume=bool(resume)) as run:
         if run is not None:
             run.summary.update({f"parameters/{key}": value for key, value in model.parameter_counts().items()})
@@ -216,7 +228,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                             raise ValueError("Content-mask training batches require an active selector")
                         model.backbone.set_selector_context(batch[3], batch[2].to(device), draw=0)
                     optimizer.zero_grad(set_to_none=True)
-                    with torch.autocast(device_type=device.type, enabled=amp):
+                    with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
                         losses = embedding_loss(model(images), labels, settings)
                     if not torch.isfinite(losses["loss"]):
                         raise RuntimeError("Nonfinite training loss")
@@ -234,9 +246,9 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     raise RuntimeError(f"AMP skipped all {skipped} optimizer steps in epoch {epoch + 1}")
                 row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
                        "updates": updates, "image_exposures": samples,
-                       "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32",
+                       "learning_rates": scheduler.get_last_lr(), "precision": precision,
                        "seconds": perf_counter() - began}
-                if amp:
+                if amp_dtype is not None:
                     row["amp_skipped_updates"] = skipped
                 if device.type == "cuda":
                     row["training_cuda_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)

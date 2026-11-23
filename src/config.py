@@ -173,6 +173,8 @@ def validate_config(config):
         _number(f"training.{key}", t[key], 0)
     if type(t["mixed_precision"]) is not bool:
         raise ValueError("training.mixed_precision must be boolean")
+    if t.setdefault("amp_dtype", defaults["training"]["amp_dtype"]) not in ("float16", "bfloat16"):
+        raise ValueError("training.amp_dtype must be float16 or bfloat16")
     _number("protocol.target_fmr", p["target_fmr"], 0)
     if p["target_fmr"] >= 1:
         raise ValueError("protocol.target_fmr must be in [0,1)")

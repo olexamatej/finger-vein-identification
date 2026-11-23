@@ -3,8 +3,9 @@
 Finger-vein embeddings: DeiT-Tiny, SHViT-S1 and ConvNeXt-Femto.
 Settings live in `configs/base.yaml`, per-model YAMLs and independent overrides.
 Unknown project keys and unsupported activations fail early; `model.kwargs` goes
-to timm. Token selector extensions are not implemented. See [plan.md](plan.md)
-and [model references](used-models.md). Private data/artifacts stay ignored.
+to timm. See the [project documentation draft](docs/README.md),
+[implementation plan](plan.md), and [model references](used-models.md).
+Private data and artifacts stay ignored.
 
 Run from the repository root in Linux/WSL:
 
@@ -14,8 +15,9 @@ cp .env.example .env  # fill credentials locally
 # Use .tools/bin/uv instead of uv if needed.
 ```
 
-Prepare data using the existing script only when needed; model runs reuse its
-manifest and person-disjoint train/val/test assignment:
+Request access to the private datasets from the project supervisor. Prepare
+the supplied archives locally when needed. Model runs reuse the prepared
+manifest and person-disjoint train/val/test assignment.
 
 ```bash
 uv run python scripts/prepare_dataset.py --help

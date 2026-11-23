@@ -281,6 +281,12 @@ In the PBS log, check for the GPU
 name and `Smoke passed` and confirm `Exit_status = 0`. It uses scratch
 initialization and needs no biometric data or pretrained weights.
 
+ConvNeXt-Femto and the matched-width ConvNeXt use BF16 for CUDA training.
+In a scratch pilot with letterboxed images, FP16 overflowed during the ConvNeXt
+backward pass and skipped the entire first epoch. The model configs request
+BF16 for its wider exponent range. Training uses FP32 when the selected GPU
+lacks native BF16 support. Check the effective `precision` in `history.json`.
+
 ## Train one model and evaluate its checkpoint
 
 Create the frozen protocols with `scripts/prepare_protocols.py --split val`

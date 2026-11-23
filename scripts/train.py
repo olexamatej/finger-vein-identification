@@ -52,7 +52,8 @@ def main(argv=None):
         generator = torch.Generator().manual_seed(config["runtime"]["seed"])
         size = config["model"]["input_size"]
         batches = [(torch.randn(4, 3, size, size, generator=generator), torch.tensor([0, 0, 1, 1]))]
-        if config["training"]["mixed_precision"] and torch.device(config["runtime"]["device"]).type == "cuda":
+        if (config["training"]["mixed_precision"] and config["training"]["amp_dtype"] == "float16"
+                and torch.device(config["runtime"]["device"]).type == "cuda"):
             # Give GradScaler several chances to reduce its initial scale.
             batches *= 8
     else:
