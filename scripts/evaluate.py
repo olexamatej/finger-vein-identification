@@ -7,6 +7,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
+from src.artifacts import value_hash
 from src.config import extraction_override
 from src.evaluation import (calibrate, embed_protocol, evaluate_occlusion, evaluate_with_scores,
                             load_calibration, write_raw_scores, write_result)
@@ -49,6 +50,8 @@ def main(argv=None):
         parser.error("Evaluation uses the saved threshold; --target-fmr is calibration-only")
     if args.split == "test" and (not args.final_test or args.final_manifest is None):
         parser.error("Test evaluation requires --final-test and --final-manifest")
+    if args.final_test and args.split != "test":
+        parser.error("--final-test requires --split test")
     if args.final_manifest is not None and (args.split != "test" or not args.final_test):
         parser.error("--final-manifest is valid only with --split test --final-test")
     if args.bootstrap is not None and args.bootstrap < 0:
@@ -77,17 +80,24 @@ def main(argv=None):
         parser.error("--split does not match the protocol bundle")
     original_bundle = bundle
     fingerprint = checkpoint_hash(args.checkpoint)
+    calibration_sha256 = None
     if args.final_test:
         import json
         manifest = json.loads(args.final_manifest.read_text(encoding="utf-8"))
-        if fingerprint not in manifest.get("runs", {}).values():
-            parser.error("Final-test manifest does not authorize this checkpoint")
-        protocols = manifest.get("test_protocols", {})
-        if not any(item.get("protocol_id") == bundle["protocol_id"] for item in protocols.values()):
-            parser.error("Final-test manifest does not authorize this protocol")
-        if checkpoint_hash(args.input) not in {item.get("sha256") for item in protocols.values()}:
+        calibration_sha256 = checkpoint_hash(args.calibration)
+        if manifest.get("version") != 2 or not any(
+            checkpoint_id == fingerprint and manifest.get("calibrations", {}).get(run_id) == calibration_sha256
+            for run_id, checkpoint_id in manifest.get("runs", {}).items()
+        ):
+            parser.error("Final-test manifest does not authorize this checkpoint and calibration together")
+        protocol_sha256 = checkpoint_hash(args.input)
+        if not any(item.get("protocol_id") == bundle["protocol_id"] and item.get("sha256") == protocol_sha256
+                   for item in manifest.get("test_protocols", {}).values()):
             parser.error("Input protocol file differs from the frozen final-test bytes")
         final_manifest_id = checkpoint_hash(args.final_manifest)
+    if args.mode == "evaluate":
+        artifact = load_calibration(args.calibration, fingerprint, preprocessing_id=bundle["preprocessing_id"],
+                                    file_sha256=calibration_sha256)
     if any("images" in protocol[partition] or "rows" in protocol[partition] for protocol in bundle["databases"].values()
            for partition in ("gallery", "probes")):
         bundle = embed_protocol(model, bundle)
@@ -96,12 +106,14 @@ def main(argv=None):
     if args.mode == "calibrate":
         result = calibrate(bundle, fingerprint, args.target_fmr if args.target_fmr is not None else checkpoint["config"]["protocol"]["target_fmr"])
     else:
-        artifact = load_calibration(args.calibration, fingerprint, preprocessing_id=bundle["preprocessing_id"])
         result, raw = evaluate_with_scores(bundle, artifact, fingerprint,
                                           bootstrap=args.bootstrap if args.bootstrap is not None else (200 if args.split == "test" else 100),
                                           bootstrap_seed=checkpoint["config"]["runtime"]["seed"])
+        if environment := checkpoint.get("environment_binding"):
+            result["code_revision"] = environment["code"]["git_revision"]
+            result["source_sha256"] = environment["code"]["source_sha256"]
+            result["dependency_hash"] = environment["dependency_lock_sha256"]
         if args.scores_output is None:
-            from src.artifacts import value_hash
             score_id = value_hash([fingerprint, bundle["protocol_id"], artifact])[:24]
             score_path = args.output.parent / "scores" / f"{score_id}.pt"
         else:

@@ -52,35 +52,35 @@ def read(root, kind, identity):
     return deepcopy(value)
 
 
-def _claim(root, limit, path):
-    """Reserve an entry under a cross-process lock; external cache edits can reduce utilization only."""
+def write(root, limit, kind, identity, payload):
+    """Publish within the capacity lock so concurrent writers share one entry."""
     import fcntl
+    path = _path(root, kind, identity)
     root.mkdir(parents=True, exist_ok=True)
-    count_path = root / ".entries"
+    count_path = root / ".entries-v2"
     with (root / ".lock").open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         if path.exists():
+            read(root, kind, identity)
             return True
-        if count_path.exists():
-            count = int(count_path.read_text())
+        state = count_path.read_text().splitlines() if count_path.exists() else []
+        if state:
+            count = int(state[0])
+            if len(state) == 2:
+                # A writer stopped between reserving and committing its entry.
+                count += int((root / state[1]).is_file())
         else:
             count = sum(1 for candidate in root.rglob("*.pt") if candidate.is_file())
         if count >= limit:
+            if len(state) != 1:
+                atomic_write_text(count_path, f"{count}\n")
             return False
-        atomic_write_text(count_path, f"{count + 1}\n")
+        atomic_write_text(count_path, f"{count}\n{path.relative_to(root)}\n")
+        try:
+            write_torch_once(path, {"kind": kind, "identity": identity, **payload})
+        finally:
+            atomic_write_text(count_path, f"{count + int(path.is_file())}\n")
         return True
-
-
-def write(root, limit, kind, identity, payload):
-    """Return False at the configured cap; existing compatible values remain immutable."""
-    path = _path(root, kind, identity)
-    if not _claim(root, limit, path):
-        return False
-    if path.exists():
-        read(root, kind, identity)
-        return True
-    write_torch_once(path, {"kind": kind, "identity": identity, **payload})
-    return True
 
 
 def sha256_bytes(value):
@@ -95,7 +95,7 @@ def sha256_file(path):
 def sha256_tensor(value):
     tensor = value.detach().cpu().contiguous()
     return {"shape": list(tensor.shape), "dtype": str(tensor.dtype),
-            "sha256": hashlib.sha256(tensor.numpy().tobytes()).hexdigest()}
+            "sha256": hashlib.sha256(tensor.reshape(-1).view(torch.uint8).numpy().tobytes()).hexdigest()}
 
 
 def validate_prepared(value, preprocessing):

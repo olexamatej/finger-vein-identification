@@ -59,6 +59,25 @@ class DataTests(unittest.TestCase):
     def setUpClass(cls):
         torch.set_num_threads(2)
 
+    def test_augmentation_repeats_with_a_fresh_persistent_loader(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _, config = fixture(Path(temporary))
+            config["runtime"].update(num_workers=2, persistent_workers=True)
+            config["preprocessing"]["augmentation"].update(enabled=True, brightness=.2, contrast=.2)
+            _, full, _ = make_training_loader(config)
+            full.batch_sampler.set_epoch(0)
+            first = list(full)
+            full.batch_sampler.set_epoch(1)
+            expected = list(full)
+            _, resumed, _ = make_training_loader(config)
+            resumed.batch_sampler.set_epoch(1)
+            actual = list(resumed)
+            self.assertEqual(len(expected), len(actual))
+            self.assertFalse(torch.equal(first[0][0], expected[0][0]))
+            for (images, labels), (resumed_images, resumed_labels) in zip(expected, actual):
+                torch.testing.assert_close(images, resumed_images, atol=0, rtol=0)
+                torch.testing.assert_close(labels, resumed_labels, atol=0, rtol=0)
+
     def test_leakage_is_rejected_before_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

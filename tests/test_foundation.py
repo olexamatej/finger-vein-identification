@@ -55,11 +55,15 @@ class FoundationIntegrationTests(unittest.TestCase):
                             calibration_path=root/"calibration.json")
             self.assertEqual(len(decisions),1)
             predictions=predict(checkpoint,[root/row["path"]],root/"gallery.pt",root/"prediction",
-                                database="fv_usm",calibration_path=root/"calibration.json")
+                                database="fv_usm",calibration_path=root/"calibration.json",
+                                explanation_dir=root/"custom-explanations")
             self.assertIn(predictions[0]["decision"],("accepted","unknown"))
             self.assertIn("nearest_person",predictions[0])
             self.assertIn("person",predictions[0])
             self.assertEqual(predictions[0]["embedding"],{"path":"embeddings.pt","row":0})
+            self.assertEqual(predictions[0]["operating_point"]["source"], "validation_calibration")
+            self.assertEqual(predictions[0]["operating_point"]["threshold"], artifact["databases"]["fv_usm"]["threshold"])
+            self.assertTrue((root/"custom-explanations/0000.png").is_file())
             saved_embeddings=torch.load(root/"prediction/embeddings.pt",weights_only=True)
             self.assertEqual(saved_embeddings["embeddings"].shape[0],1)
             self.assertEqual(checkpoint_hash(checkpoint),saved_embeddings["checkpoint_sha256"])

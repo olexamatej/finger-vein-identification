@@ -3,11 +3,14 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import json
+import math
 from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data import fingerprint
+from src.artifacts import sha256
 from src.experiments import (all_runs, benchmark_run, build_plan, evaluate_run, freeze_inputs,
                              read_json, run_dir, select_embedding, store_once, study_protocols, train_run)
 from src.relocation import relocate_data
@@ -41,8 +44,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.data_manifest is not None and args.data_root is None:
         parser.error("--data-manifest requires --data-root")
-    if args.max_wall_hours is not None and args.max_wall_hours <= 0:
+    if args.max_wall_hours is not None and (not math.isfinite(args.max_wall_hours) or args.max_wall_hours <= 0):
         parser.error("--max-wall-hours must be positive")
+    deadline = time.time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
     if args.mode == "plan" and args.manifest is None:
         parser.error("plan requires --manifest")
     if args.mode != "plan" and args.manifest is not None:
@@ -73,6 +77,8 @@ def main(argv=None):
         elif args.mode in ("report", "plots"):
             result = generate_report(root, runs, root / "report", plan.get("analysis"))
         elif args.mode == "select":
+            config = relocate_data(runs[0]["config"], args.data_root, args.data_manifest)
+            freeze_inputs(root, config, plan, verify_data=args.data_root is not None)
             result = {"runs": len(select_embedding(root, plan))}
         else:
             if args.run_id:
@@ -84,18 +90,21 @@ def main(argv=None):
                 runs = [{**entry, "config": relocate_data(entry["config"], args.data_root, args.data_manifest)}
                         for entry in runs]
             config = runs[0]["config"]
+            freeze_inputs(root, config, plan, verify_data=args.mode != "benchmark")
             if args.mode == "benchmark":
                 for entry in runs:
                     benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations, args.precision)
             else:
-                freeze_inputs(root, config)
                 validation = study_protocols(root, config, "val")
                 if args.mode == "train":
                     for entry in runs:
                         print(f"Train/resume {entry['id']}", flush=True)
-                        train_run(root, entry, validation, wall_hours=args.max_wall_hours)
+                        if not train_run(root, entry, validation, wall_deadline=deadline):
+                            print(f"Paused at wall-time budget: {entry['id']}", flush=True)
+                            break
                 else:
                     paths = validation
+                    final_manifest = None
                     if args.split == "test":
                         if plan["embedding"] and not (root / "embedding-selection.json").exists():
                             parser.error("Complete embedding selection before final test")
@@ -105,16 +114,21 @@ def main(argv=None):
                                 parser.error(f"Complete validation first for {entry['id']}")
                             evaluate_run(root, entry, validation, validation, "val", plan.get("analysis"))
                         paths = study_protocols(root, config, "test")
-                        store_once(root / "final-test.json", {
+                        final_manifest = {
+                            "version": 2,
                             "plan_id": fingerprint(plan),
                             "runs": {entry["id"]: read_json(run_dir(root, entry) / "trained.json")["checkpoint_sha256"]
                                      for entry in runs},
+                            "calibrations": {entry["id"]: sha256(run_dir(root, entry) / "calibration.json")
+                                             for entry in runs},
                             "validation_protocols": read_json(root / "val-protocols.json"),
                             "test_protocols": read_json(root / "test-protocols.json"),
-                        })
+                        }
+                        store_once(root / "final-test.json", final_manifest)
                     for entry in runs:
                         print(f"Evaluate {args.split} {entry['id']}", flush=True)
-                        evaluate_run(root, entry, validation, paths, args.split, plan.get("analysis"))
+                        evaluate_run(root, entry, validation, paths, args.split, plan.get("analysis"),
+                                     final_manifest=final_manifest)
             result = {"runs": len(runs), "mode": args.mode, "split": args.split}
     print(json.dumps(result, indent=2))
 

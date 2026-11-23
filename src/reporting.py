@@ -8,7 +8,7 @@ from statistics import mean, stdev
 
 from src.artifacts import atomic_write_text, sha256
 from src.evaluation import RATES
-from src.experiments import analysis_selected, read_json, run_dir
+from src.experiments import analysis_for, read_json, run_dir
 
 SETTINGS = ("model", "initialization", "data_fraction", "input_size", "embedding_dim", "selector_mode")
 CONDITIONS = (*SETTINGS, "split", "protocol", "database")
@@ -68,7 +68,7 @@ def generate_report(root, entries, output, analysis=None):
         run = {"run_id": entry["id"], **settings, "seed": entry["config"]["runtime"]["seed"],
                "studies": " ".join(entry["groups"]), "train": "complete" if checkpoint else (
                    "partial" if (directory / "latest.pt").exists() else "missing"),
-               "analysis_required": analysis_selected(entry, analysis)}
+               "analysis_required": analysis_for(entry, analysis) is not None}
         main_results = {}
         for split in ("val", "test"):
             for protocol in ("closed", "open"):
@@ -93,7 +93,10 @@ def generate_report(root, entries, output, analysis=None):
                                    "preprocessing_id": result["preprocessing_id"],
                                    "raw_scores_path": str(raw_scores["path"]) if raw_scores else None,
                                    "raw_scores_sha256": raw_scores["sha256"] if raw_scores else None,
-                                   "code_revision": result.get("code_revision"), "dependency_hash": result.get("dependency_hash")})
+                                   "code_revision": result.get("code_revision"),
+                                   "source_sha256": result.get("source_sha256"),
+                                   "dependency_hash": result.get("dependency_hash"),
+                                   "final_test_manifest_sha256": result.get("final_test_manifest_sha256")})
                 for database, values in {"macro": result["macro"], **result["databases"]}.items():
                     intervals = values.get("uncertainty", {})
                     records.append({"run_id": entry["id"], **settings, "seed": run["seed"], "split": split,
@@ -101,10 +104,9 @@ def generate_report(root, entries, output, analysis=None):
                                     **{key: values.get(key) for key in RATES},
                                     **{f"{key}_{bound}": intervals.get(key, {}).get("lower" if bound == "ci_lower" else "upper")
                                        for key in RATES if key != "eer" for bound in ("ci_lower", "ci_upper")}})
-                    if database == "macro":
-                        curves.append({"run_id": entry["id"], **settings, "seed": run["seed"],
-                                       "split": split, "protocol": protocol,
-                                       **{key: values.get(key) for key in ("roc", "det", "cmc")}})
+                    curves.append({"run_id": entry["id"], **settings, "seed": run["seed"],
+                                   "split": split, "protocol": protocol, "database": database,
+                                   **{key: values.get(key) for key in ("roc", "det", "cmc")}})
         for method in ("occlusion", "explanations"):
             for split in ("val", "test"):
                 for protocol in ("closed", "open"):
@@ -154,7 +156,8 @@ def generate_report(root, entries, output, analysis=None):
     _write_csv(output / "explanations.csv", EXPLANATION_FIELDS, explanation_records)
     _write_csv(output / "provenance.csv", ("run_id", "split", "protocol", "checkpoint_sha256", "protocol_id",
                                             "calibration_protocol_id", "calibration_sha256", "preprocessing_id",
-                                            "raw_scores_path", "raw_scores_sha256", "code_revision", "dependency_hash"), provenance)
+                                            "raw_scores_path", "raw_scores_sha256", "code_revision", "source_sha256",
+                                            "dependency_hash", "final_test_manifest_sha256"), provenance)
     paired = _paired_deltas(records)
     _write_csv(output / "paired-deltas.csv", ("seed", "split", "protocol", "database", "initialization",
                                                "data_fraction", "input_size", "embedding_dim", "left_model",
@@ -189,9 +192,9 @@ def generate_report(root, entries, output, analysis=None):
                     run[f"val_{kind}"] != "complete" for kind in ("closed", "open"))]
     warnings.extend({"type": "analysis_missing", "run_id": run["run_id"], "analysis": method,
                      "split": "val", "protocol": protocol}
-                    for run in runs if run["analysis_required"]
-                    for method, enabled in (("occlusion", analysis["occlusion"]),
-                                            ("explanations", analysis["explanations"])) if enabled
+                    for entry, run in zip(entries, runs)
+                    if (rule := analysis_for(entry, analysis))
+                    for method in ("occlusion", "explanations") if rule[method]
                     for protocol in ("closed", "open") if run[f"{method}_val_{protocol}"] != "complete")
     warnings.extend({"type": "person_bootstrap_missing", "run_id": row["run_id"],
                      "split": row["split"], "protocol": row["protocol"], "database": row["database"]}
@@ -360,11 +363,11 @@ def _plot_biometric_curves(output, records):
     from matplotlib.figure import Figure
 
     for kind in ("roc", "det", "cmc"):
-        scopes = sorted({(row["split"], row["protocol"]) for row in records if row.get(kind)})
-        for split, protocol in scopes:
+        scopes = sorted({(row["split"], row["protocol"], row["database"]) for row in records if row.get(kind)})
+        for split, protocol, database in scopes:
             groups = defaultdict(list)
             for row in records:
-                if (row["split"], row["protocol"]) == (split, protocol) and row.get(kind):
+                if (row["split"], row["protocol"], row["database"]) == (split, protocol, database) and row.get(kind):
                     groups[tuple(row[key] for key in SETTINGS)].append(row[kind])
             if not groups:
                 continue
@@ -388,12 +391,13 @@ def _plot_biometric_curves(output, records):
                     ax.plot(grid, values, label=" / ".join(map(str, setting)))
                 ax.set(xlabel="Rank" if kind == "cmc" else "FMR",
                        ylabel="CMC" if kind == "cmc" else ("1 - FNMR" if kind == "roc" else "FNMR"),
-                       title=f"{split} / {protocol}: macro {kind.upper()} (mean over seeds)")
+                       title=f"{split} / {protocol}: {database} {kind.upper()} (mean over seeds)")
                 ax.grid(alpha=.2)
             if kind == "cmc":
                 ax.set_ylim(0, 1.02)
             ax.legend(fontsize="xx-small")
-            figure.savefig(output / f"{kind}-{split}-{protocol}.png")
+            suffix = "" if database == "macro" else f"-{database}"
+            figure.savefig(output / f"{kind}-{split}-{protocol}{suffix}.png")
 
 
 def _plot(output, summary, latencies, entries):

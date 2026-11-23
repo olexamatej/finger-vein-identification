@@ -20,9 +20,11 @@ from src.training import train
 
 def protocol(split="val"):
     gallery = {"embeddings": torch.eye(2, dtype=torch.float64),
-               "identities": ["a", "b"], "sample_keys": [f"{split}/ga", f"{split}/gb"]}
+               "identities": ["a", "b"], "people": ["person-a", "person-b"],
+               "sample_keys": [f"{split}/ga", f"{split}/gb"]}
     probes = {"embeddings": torch.tensor([[.8, .6], [.6, .8], [1/math.sqrt(2), 1/math.sqrt(2)]], dtype=torch.float64),
               "identities": ["a", "b", "unknown"],
+              "people": ["person-a", "person-b", "person-c"],
               "sample_keys": [f"{split}/pa", f"{split}/pb", f"{split}/pu"]}
     return {"split": split, "protocol_id": f"fixture-{split}", "preprocessing_id": "fixture-v1",
             "databases": {"fixture": {"gallery": gallery, "probes": probes,
@@ -125,6 +127,7 @@ class EvaluationTests(unittest.TestCase):
         second = evaluate(protocol(), artifact, "checkpoint", bootstrap=20, bootstrap_seed=17)
         self.assertEqual(first, second)
         interval = first["macro"]["uncertainty"]["fnmr"]
+        self.assertNotIn("rank5", first["macro"]["uncertainty"])
         self.assertEqual(interval["samples"], 20)
         self.assertEqual(interval["unit"], "person")
         with tempfile.TemporaryDirectory() as temporary:
@@ -137,6 +140,9 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(saved["databases"]["fixture"]["pairs"]["scores"].numel(), 6)
             write_result(output, result)
             self.assertEqual(write_raw_scores(Path(temporary) / "scores.pt", result, raw), provenance)
+            raw["fixture"]["pairs"]["scores"][0] = 0
+            with self.assertRaisesRegex(ValueError, "contents"):
+                write_raw_scores(Path(temporary) / "scores.pt", result, raw)
 
     def test_required_occlusion_grid_has_eight_frozen_conditions(self):
         returned = {"mean_macro": {}, "placements": []}

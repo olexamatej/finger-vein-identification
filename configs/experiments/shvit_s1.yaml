@@ -2,6 +2,7 @@ extends: ../base.yaml
 model:
   name: shvit_s1
   timm_name: shvit_s1.in1k
+  checkpoint_revision: d5c0c27b0d05c630284a3946882590e4054f1108
   feature_dim: 320  # Final stage embed_dim.
   kwargs:
     # SHViT has hierarchical single-head attention, not a DeiT patch grid.

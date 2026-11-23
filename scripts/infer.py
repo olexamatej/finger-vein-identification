@@ -39,7 +39,7 @@ def main(argv=None):
     if args.data_manifest is not None and args.data_root is None:
         parser.error("--data-manifest requires --data-root")
     if args.explanation_dir and (not args.image or args.mode == "enroll"):
-        parser.error("--explanation-dir requires raw --image input in encode or match mode")
+        parser.error("--explanation-dir requires raw --image input in encode, match or predict mode")
     if args.explanation_method == "score" and (not args.explanation_dir or args.mode not in ("match", "predict")):
         parser.error("Score attribution requires match/predict and --explanation-dir")
     if args.mode == "predict" and (not args.image or not args.gallery or not args.output):
@@ -94,7 +94,7 @@ def main(argv=None):
         print(json.dumps(predict(args.checkpoint, args.image, args.gallery, args.output,
                                  threshold=args.threshold, device=args.device, calibration_path=args.calibration,
                                  database=args.database, preprocessing_id=args.preprocessing_id, extraction_batch_size=size,
-                                 explanations=args.explanation_dir is not None,
+                                 explanation_dir=args.explanation_dir,
                                  score_explanation=args.explanation_method == "score"), indent=2))
 
 

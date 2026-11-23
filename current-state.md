@@ -1,6 +1,8 @@
-# Current project state
+# Historical project audit
 
 Reviewed: **2026-11-22**, Git revision `321fe42`, including the uncommitted additions in `plan.md`.
+
+For implementation and execution status on `upgrade`, see [TODO.md](TODO.md).
 
 This assessment distinguishes **software that exists and is tested** from **experiments that have actually been run**. The latter distinction matters: a working training/evaluation pipeline is not yet evidence that the assignment's research questions have been answered.
 

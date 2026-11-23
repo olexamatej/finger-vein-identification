@@ -23,6 +23,15 @@ fi
 if [[ -n ${JOB_RUN_ID:-} ]]; then
     args+=(--run-id "$JOB_RUN_ID")
 fi
+if [[ $JOB_MODE == train && -n ${JOB_MAX_WALL_HOURS:-} ]]; then
+    args+=(--max-wall-hours "$JOB_MAX_WALL_HOURS")
+fi
+if [[ -n ${JOB_DATA_ROOT:-} ]]; then
+    args+=(--data-root "$JOB_DATA_ROOT")
+fi
+if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+    args+=(--data-manifest "$JOB_DATA_MANIFEST")
+fi
 if [[ $JOB_MODE == evaluate ]]; then
     split=${JOB_SPLIT:-val}
     args+=(--split "$split")

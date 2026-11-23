@@ -32,10 +32,11 @@ def evaluate_explanations(model, bundle, clean, calibration, checkpoint_hash, *,
             samples = [probes.sample(i) for i in range(start, stop)]
             images = torch.stack([sample["image"] for sample in samples])
             content = torch.stack([sample["content_mask"] for sample in samples])
+            keys = [sample["sample_key"] for sample in samples]
             if score:
-                maps = score_maps(model, images, gallery[nearest[start:stop]])
+                maps = score_maps(model, images, gallery[nearest[start:stop]], keys=keys, content_masks=content)
             else:
-                _, maps, _ = attention_maps(model, images)
+                _, maps, _ = attention_maps(model, images, keys=keys, content_masks=content)
             batch_masks = defaultdict(list)
             for ranking, mask, sample in zip(maps, content, samples):
                 for key, region in ranked_region_masks(ranking, mask, percent=percent, seed=seed,
@@ -46,7 +47,8 @@ def evaluate_explanations(model, bundle, clean, calibration, checkpoint_hash, *,
             for key, regions in batch_masks.items():
                 regions = torch.stack(regions)
                 for fill in ("zero", "blur"):
-                    masked[fill, key].append(encode(model, replace_regions(images, regions, content, fill), size))
+                    masked[fill, key].append(encode(model, replace_regions(images, regions, content, fill),
+                                                    size, keys=keys, content_masks=content))
         coverage[database] = {"min": min(percentages), "max": max(percentages),
                               "mean": sum(percentages) / len(percentages)}
 

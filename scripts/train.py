@@ -1,6 +1,7 @@
 """Train from the existing manifest, or an explicit synthetic dry run."""
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -31,8 +32,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.data_manifest is not None and args.data_root is None:
         parser.error("--data-manifest requires --data-root")
-    if args.max_wall_hours is not None and args.max_wall_hours <= 0:
+    if args.max_wall_hours is not None and (not math.isfinite(args.max_wall_hours) or args.max_wall_hours <= 0):
         parser.error("--max-wall-hours must be positive")
+    deadline = time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
     if args.dry_run and args.resume:
         parser.error("--dry-run cannot be combined with --resume")
     if args.calibration_protocol and not args.validation:
@@ -57,7 +59,6 @@ def main(argv=None):
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
             parser.error(f"Validation/calibration protocol must contain valid JSON: {error}")
         validate = make_validator(bundle, config["protocol"]["target_fmr"], calibration)
-    deadline = time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
     _, history = train(config, batches, args.output, resume=args.resume, validate=validate, synthetic=args.dry_run,
                        wall_deadline=deadline)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),

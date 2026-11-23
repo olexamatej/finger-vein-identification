@@ -68,7 +68,9 @@ Calibration defaults to the checkpoint YAML `protocol.target_fmr`; an explicit
 calibrated match rejects another database's gallery. For protocol enrollment use
 `infer.py enroll --checkpoint PATH --protocol val-open.json --database fv_usm
 --gallery runs/gallery.pt`; person/protocol metadata are saved with the gallery.
-Test scoring is deferred; the CLI requires explicit `--final-test` to allow it.
+Standalone test scoring requires `--final-test --final-manifest PATH`. Use the
+study's `final-test.json` and the exact checkpoint, test protocol and validation
+calibration recorded there.
 
 Add `--occlusion-percent 25 --occlusion-rectangles 4` to the evaluation command
 above (with a fresh output path) to cover about 25% of each probe's image content
@@ -86,9 +88,15 @@ uv run python scripts/infer.py enroll --checkpoint checkpoints/deit/best.pt \
   --image /private/gallery.png --identity finger-id --database fv_usm --gallery runs/gallery.pt
 uv run python scripts/infer.py match --checkpoint checkpoints/deit/best.pt \
   --image /private/probe.png --gallery runs/gallery.pt
+uv run python scripts/infer.py predict --checkpoint checkpoints/deit/best.pt \
+  --image /private/probe.png --gallery runs/gallery.pt \
+  --calibration runs/deit/calibration.json --output outputs/prediction
 ```
 
-Add `--explanation-dir outputs/attention` to `infer.py encode` or `infer.py match`
+`predict` writes `embeddings.pt` and `predictions.json`. Each decision records
+its embedding row, operating threshold, and calibration identity when used.
+
+Add `--explanation-dir outputs/attention` to `encode`, `match`, or `predict`
 with raw images and a DeiT or SHViT checkpoint. Use a new directory. Each image
 gets a numbered PNG overlay at its original dimensions and a `.pt` file
 containing the numerical map, native grids, content mask and resize geometry.
@@ -97,7 +105,7 @@ overlay. SHViT averages incoming spatial attention per block and combines the
 resized block maps. These maps describe the model's attention on one image.
 
 For an explanation tied to the match score, add `--explanation-method score`
-to `infer.py match` with `--explanation-dir`. This also works with ConvNeXt. The
+to `match` or `predict` with `--explanation-dir`. This also works with ConvNeXt. The
 map shows positive gradient-times-input contributions to the cosine score
 against the nearest clean gallery embedding. The match output identifies that
 gallery entry even when the threshold rejects the probe.
@@ -170,8 +178,10 @@ model YAML, so a smoke study can set a small epoch budget, select a single data
 source or change `runtime.device`. The default uses seeds 42, 67 and 69. It
 plans 54 core runs and nine new 288 px runs, reusing the 224 px baselines.
 The six 128/512-dimensional runs are added after validation chooses their
-baseline. Set `matched_control.enabled: true` before planning to add the nine
-scratch-only matched ConvNeXt runs. Omit `resolution` or `embedding` for a study
+baseline. The default also enables nine scratch-only matched ConvNeXt runs.
+The default validation protocol splits selection and calibration by person.
+Its occlusion comparison covers both the ImageNet baseline and a scratch
+comparison with the matched ConvNeXt. Omit `resolution` or `embedding` for a study
 without that comparison.
 
 ```bash
@@ -186,11 +196,17 @@ uv run python scripts/reproduce_results.py --mode evaluate --output "$study"
 uv run python scripts/reproduce_results.py --mode report --output "$study"
 ```
 
-`plan` validates and freezes the run configurations without training. Use a
-different output directory for a changed plan. Each run has a stable ID and
+`plan` freezes the run configurations, data-manifest hash, dependency lock
+and executable source identity. ImageNet models use pinned public revisions.
+Use the same source checkout for all phases and a different output directory
+for a changed plan. Legacy studies still support reporting, while new execution
+requires a plan with these provenance fields. Each run has a stable ID and
 its own checkpoint and JSON files under `runs/<id>/` inside the study. Use
 `--run-id ID` (repeatable) to limit training, validation or benchmarking.
 Training resumes from `latest.pt` and skips verified completed checkpoints.
+Use `--data-root` and optionally `--data-manifest` to point to a relocated
+copy of the frozen inputs. Use `--max-wall-hours` to provide a new soft training
+deadline on each allocation.
 All runs share the prepared manifest and frozen protocols. Evaluation picks
 `best.pt`, saves the validation calibration and scores closed and open
 protocols separately. When using disjoint validation pools, the selection pool
@@ -207,8 +223,8 @@ uv run python scripts/reproduce_results.py --mode evaluate --split test \
   --final-test --output "$study"
 ```
 
-The test phase freezes the retained checkpoint hashes and protocol IDs before
-scoring. It uses the saved validation thresholds. To add latency measurements,
+The test phase freezes the retained checkpoint hashes, validation calibration
+hashes and protocol IDs and hashes before scoring. To add latency measurements,
 run `--mode benchmark --image /private/probe.png --device cpu --output "$study"`
 with the same image and device for every run. This phase is optional.
 

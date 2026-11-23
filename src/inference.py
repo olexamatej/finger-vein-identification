@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from src.artifacts import write_text_once, write_torch_once
+from src.artifacts import value_hash, write_text_once, write_torch_once
 from src.checkpoints import load_model
 from src.preprocessing import preprocessing_id as preprocessing_fingerprint
 from src.extraction import encode, encode_images, extract
@@ -78,6 +78,8 @@ def _match_details(checkpoint, images, gallery_path, *, threshold=None, device="
     if database is not None and database != gallery.get("database"):
         raise ValueError("Gallery database does not match the requested database")
     database = database or gallery.get("database")
+    operating_point = {"source": "closed_set" if threshold is None else "manual",
+                       "threshold": threshold, "database": database}
     if calibration_path is not None:
         from src.evaluation import load_calibration
         if threshold is not None or not gallery.get("database") or not database or not preprocessing_id:
@@ -86,6 +88,8 @@ def _match_details(checkpoint, images, gallery_path, *, threshold=None, device="
         if database not in artifact["databases"]:
             raise ValueError("No calibration for the requested database")
         threshold = artifact["databases"][database]["threshold"]
+        operating_point.update(source="validation_calibration", threshold=threshold,
+                               protocol_id=artifact["protocol_id"], calibration_sha256=value_hash(artifact))
     probes = prepared["embeddings"] if prepared is not None else encode(model, images)
     enrolled = gallery["embeddings"]
     if enrolled.ndim != 2 or enrolled.shape[0] != len(gallery["identities"]) or enrolled.shape[1] != probes.shape[1] or not len(enrolled):
@@ -124,16 +128,16 @@ def _match_details(checkpoint, images, gallery_path, *, threshold=None, device="
         if explanations is not None:
             result["explanation"] = explanations[len(matches)]
         matches.append(result)
-    return matches, probes, prepared
+    return matches, probes, prepared, operating_point
 
 
 def match(checkpoint, images, gallery_path, **kwargs):
     """Return nearest identities and optional validation-calibrated rejection decisions."""
-    matches, _, _ = _match_details(checkpoint, images, gallery_path, **kwargs)
+    matches, _, _, _ = _match_details(checkpoint, images, gallery_path, **kwargs)
     return matches
 
 
-def predict(checkpoint, images, gallery_path, output, **kwargs):
+def predict(checkpoint, images, gallery_path, output, *, explanations=False, explanation_dir=None, **kwargs):
     """One user-facing prediction run with embeddings, decisions, and optional explanations."""
     if isinstance(images, (str, Path)):
         images = [images]
@@ -141,14 +145,16 @@ def predict(checkpoint, images, gallery_path, output, **kwargs):
         raise ValueError("Prediction requires nonempty raw image paths")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    kwargs["explanation_dir"] = output / "explanations" if kwargs.pop("explanations", False) else None
-    matches, embeddings, prepared = _match_details(checkpoint, images, gallery_path, **kwargs)
+    explanation_dir = explanation_dir if explanation_dir is not None else output / "explanations" if explanations else None
+    matches, embeddings, prepared, operating_point = _match_details(
+        checkpoint, images, gallery_path, explanation_dir=explanation_dir, **kwargs)
     artifact = {"version": 1, "checkpoint_sha256": checkpoint_hash(checkpoint),
                 "sample_keys": [str(path) for path in images], "embeddings": embeddings,
                 "preprocessing_id": prepared["preprocessing_id"]}
     write_torch_once(output / "embeddings.pt", artifact)
     for index, result in enumerate(matches):
         result["embedding"] = {"path": "embeddings.pt", "row": index}
+        result["operating_point"] = operating_point
     write_text_once(output / "predictions.json", json.dumps(matches, indent=2, allow_nan=False) + "\n")
     return matches
 
