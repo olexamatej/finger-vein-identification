@@ -165,12 +165,12 @@ def prepare_protocols(config, splits=("val", "test")):
     return paths
 
 
-def load_protocol(path, config):
+def load_protocol(path, config, *, manifest=None):
     protocol = json.loads(Path(path).read_text())
     expected_id = protocol["protocol_id"]
     if fingerprint({k: v for k, v in protocol.items() if k != "protocol_id"}) != expected_id:
         raise ValueError("Frozen protocol content changed")
-    rows, audit = read_manifest(config["data"])
+    rows, audit = read_manifest(config["data"]) if manifest is None else manifest
     if any(protocol["origin"][key] != audit[key] for key in ("manifest_sha256", "filter_id")):
         raise ValueError("Protocol manifest/filter fingerprint changed")
     available = {r["path"]: r for r in rows}

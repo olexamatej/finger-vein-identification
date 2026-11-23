@@ -15,13 +15,13 @@ from scripts.audit_padding import main
 from src.checkpoints import load_model
 from src.config import validate_config
 from src.data import make_training_loader
-from src.evaluation import calibrate, embed_protocol, evaluate, write_result
+from src.evaluation import calibrate, embed_protocol, evaluate, make_validator, write_result
 from src.explain import score_maps
 from src.extraction import encode
 from src.padding_audit import mask_geometry
 from src.protocols import load_protocol, prepare_protocols
 from src.training import train
-from test_data import fixture
+from test_data import fixture, write_manifest
 
 
 class PaddingAuditTests(unittest.TestCase):
@@ -72,33 +72,57 @@ class PaddingAuditTests(unittest.TestCase):
     def test_trained_288_pilot_keeps_content_protocol_and_calibration_fixed(self):
         with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
             root = Path(temporary)
-            _, config = fixture(root)
+            rows, config = fixture(root)
+            # Four validation people per database allow disjoint selection and calibration.
+            for row in rows:
+                if row["subject"] in ("6", "7"):
+                    row["split"] = "val"
+            write_manifest(root, rows)
             config["model"]["input_size"] = 288
             config["preprocessing"].pop("input_size")
             config["protocol"].update(output_dir=str(root / "protocols"),
+                                      validation_calibration_fraction=.5, target_fmr=.25,
                                       gallery_sessions={"fv_usm": "1"}, probe_sessions={"fv_usm": "2"})
             config["training"]["max_epochs"] = 1
             config["parameter_gate"]["enabled"] = False
             config, loader, _ = make_training_loader(validate_config(config))
-            train(config, loader, root / "pilot")
-            checkpoint = root / "pilot" / "latest.pt"
-            model, _ = load_model(checkpoint)
             protocols = prepare_protocols(config, ("val", "test"))
-            closed = embed_protocol(model, load_protocol(protocols["val-closed"], config))
-            calibration = calibrate(closed, model.checkpoint_sha256, .25)
+            selection = load_protocol(protocols["val-selection-closed"], config)
+            calibration_pool = load_protocol(protocols["val-calibration-closed"], config)
+            train(config, loader, root / "pilot", validate=make_validator(selection, .25, calibration_pool))
+            checkpoint = root / "pilot" / "best.pt"
+            model, _ = load_model(checkpoint)
+            closed = embed_protocol(model, selection)
+            calibration = calibrate(embed_protocol(model, calibration_pool), model.checkpoint_sha256, .25)
             clean = evaluate(closed, calibration, model.checkpoint_sha256, include_curves=False, include_eer=False)
             calibration_path = root / "calibration.json"
             write_result(calibration_path, calibration)
             output = root / "fill-probe"
-            arguments = ["probe", "--checkpoint", str(checkpoint), "--closed-protocol", protocols["val-closed"],
-                         "--calibration", str(calibration_path), "--output", str(output)]
+            arguments = ["probe", "--checkpoint", str(checkpoint),
+                         "--closed-protocol", protocols["val-selection-closed"], "--output", str(output)]
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as error:
-                main([*arguments, "--open-protocol", protocols["test-open"]])
+                main([*arguments, "--open-protocol", protocols["test-open"], "--calibration", str(calibration_path)])
             self.assertIn("open-set validation protocol", error.getvalue())
+            different_policy = {**config, "protocol": {**config["protocol"], "max_probes_per_identity": 1}}
+            different_open = prepare_protocols(different_policy, ("val",))["val-selection-open"]
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as error:
+                main([*arguments, "--open-protocol", different_open, "--calibration", str(calibration_path)])
+            self.assertIn("same frozen pool and protocol policy", error.getvalue())
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as error:
+                main([*arguments, "--open-protocol", protocols["val-selection-open"],
+                      "--calibration-protocol", protocols["val-selection-closed"]])
+            self.assertIn("matching closed-set validation calibration pool", error.getvalue())
+            wrong_artifact = root / "wrong-calibration.json"
+            write_result(wrong_artifact, calibrate(closed, model.checkpoint_sha256, .25))
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as error:
+                main([*arguments, "--open-protocol", protocols["val-selection-open"],
+                      "--calibration", str(wrong_artifact)])
+            self.assertIn("different validation calibration protocol", error.getvalue())
             self.assertFalse(output.exists())
 
             with patch("src.padding_audit.encode", wraps=encode) as encoded:
-                main([*arguments, "--open-protocol", protocols["val-open"]])
+                main([*arguments, "--open-protocol", protocols["val-selection-open"],
+                      "--calibration-protocol", protocols["val-calibration-closed"]])
             batches = [call.args[1] for call in encoded.call_args_list]
             for i in range(0, len(batches), 4):
                 baseline = batches[i]
@@ -106,6 +130,8 @@ class PaddingAuditTests(unittest.TestCase):
                     torch.testing.assert_close(filled[:, :, 96:192], baseline[:, :, 96:192], atol=0, rtol=0)
                     self.assertFalse(torch.equal(filled[:, :, :96], baseline[:, :, :96]))
             report = json.loads((output / "report.json").read_text())
+            self.assertEqual(json.loads((output / "calibration.json").read_text()), calibration)
+            self.assertEqual(report["protocol_ids"]["closed"], selection["protocol_id"])
             for kind, protocol in report["protocols"].items():
                 fills = protocol["fills"]
                 self.assertEqual(set(fills), {"baseline", "black", "midgray", "white"})

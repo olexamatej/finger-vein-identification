@@ -15,4 +15,8 @@ if (( expected_seconds == 0 )); then
 fi
 
 reserved_seconds=$(((expected_seconds * 5 + 3) / 4))
+if (( reserved_seconds >= 24 * 3600 )); then
+    printf 'PBS walltime with 25%% headroom must be strictly below 24 hours. Split the work into shorter jobs.\n' >&2
+    exit 2
+fi
 printf '%02d:%02d:%02d\n' "$((reserved_seconds / 3600))" "$((reserved_seconds / 60 % 60))" "$((reserved_seconds % 60))"

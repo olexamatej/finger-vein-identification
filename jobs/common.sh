@@ -5,6 +5,17 @@ job_error() {
     exit 2
 }
 
+job_training_hours() {
+    local hours=${JOB_MAX_WALL_HOURS:-18}
+    if ! awk -v hours="$hours" 'BEGIN {
+        exit !(hours ~ /^([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$/ &&
+               hours + 0 > 0 && hours * 4500 <= 86399)
+    }'; then
+        job_error "JOB_MAX_WALL_HOURS must be positive and leave 25% headroom within a PBS walltime below 24 hours"
+    fi
+    printf '%s\n' "$hours"
+}
+
 job_init() {
     case "$JOB_DEVICE" in
         cpu|cuda) ;;

@@ -151,12 +151,16 @@ uv run python scripts/audit_padding.py probe \
   --checkpoint runs/pilot/best.pt \
   --closed-protocol runs/protocols/ID/val-selection-closed.json \
   --open-protocol runs/protocols/ID/val-selection-open.json \
-  --calibration runs/pilot/calibration.json --output runs/padding-pilot
+  --calibration-protocol runs/protocols/ID/val-calibration-closed.json \
+  --output runs/padding-pilot
 ```
 
-Use the two validation protocols from the same pool and the checkpoint's
-saved validation calibration. Run the probe for each retained pilot, including
-one at 288. It compares normalized zero padding with grayscale black, midgray,
+Use closed and open protocols from the same frozen selection pool and
+protocol policy. The command calibrates `best.pt` on the specified validation
+calibration pool and saves `calibration.json` beside the report. You can also
+pass an existing matching artifact with `--calibration`. Reuse the same
+closed and open protocol IDs across models and resolutions. Run the probe for
+each retained pilot, including one at 288. It compares normalized zero padding with grayscale black, midgray,
 and white. Only probe padding changes. The report includes embedding and
 cosine changes, closed-set rank-1 and open-set DIR/FPIR by database. The
 padded-canvas overlays show transformer attention or absolute input-gradient

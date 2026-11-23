@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.data import read_manifest
-from src.evaluation import load_calibration, write_result
+from src.evaluation import calibrate, embed_protocol, load_calibration, write_result
 from src.padding_audit import measure_padding, probe_padding
 from src.protocols import load_protocol
 from src.relocation import relocate_data
@@ -28,7 +28,10 @@ def main(argv=None):
     probe.add_argument("--checkpoint", type=Path, required=True)
     probe.add_argument("--closed-protocol", type=Path, required=True)
     probe.add_argument("--open-protocol", type=Path, required=True)
-    probe.add_argument("--calibration", type=Path, required=True)
+    calibration_options = probe.add_mutually_exclusive_group(required=True)
+    calibration_options.add_argument("--calibration", type=Path, help="Saved validation calibration")
+    calibration_options.add_argument("--calibration-protocol", type=Path,
+                                     help="Calibrate the checkpoint on this frozen closed-set validation protocol")
     probe.add_argument("--device", default="cpu")
     probe.add_argument("--batch-size", type=int, help="Override checkpoint extraction batch size")
     for command in (measure, probe):
@@ -59,18 +62,49 @@ def main(argv=None):
     else:
         model, checkpoint = load_model(args.checkpoint, args.device, extraction_batch_size=args.batch_size)
         config = relocate_data(checkpoint["config"], args.data_root, args.data_manifest)
+        manifest = read_manifest(config["data"])
+        validation = config.get("validation") or {}
         bundles = {}
         for kind, path in (("closed", args.closed_protocol), ("open", args.open_protocol)):
-            bundle = load_protocol(path, config)
+            bundle = load_protocol(path, config, manifest=manifest)
             if (bundle["split"], bundle["protocol_kind"]) != ("val", kind):
                 parser.error(f"--{kind}-protocol requires a {kind}-set validation protocol")
             bundles[kind] = bundle
-        if bundles["closed"]["pool"] != bundles["open"]["pool"]:
-            parser.error("Both validation protocols must use the same pool")
-        calibration = load_calibration(args.calibration, model.checkpoint_sha256,
-                                       preprocessing_id=bundles["closed"]["preprocessing_id"])
+        closed, opened = bundles["closed"], bundles["open"]
+        if closed["pool"] not in ("selection", "shared"):
+            parser.error("Probe protocols must use the validation selection or shared pool")
+        if (closed["pool"], closed["origin"]) != (opened["pool"], opened["origin"]):
+            parser.error("Both validation protocols must use the same frozen pool and protocol policy")
+        if validation.get("protocol_id", closed["protocol_id"]) != closed["protocol_id"]:
+            parser.error("Closed-set protocol differs from the checkpoint's validation selection")
+        expected_calibration_id = validation.get("calibration_protocol_id")
+        if closed["pool"] == "shared":
+            expected_calibration_id = closed["protocol_id"]
+        if args.calibration is not None:
+            calibration = load_calibration(args.calibration, model.checkpoint_sha256,
+                                           preprocessing_id=closed["preprocessing_id"])
+            if expected_calibration_id and calibration["protocol_id"] != expected_calibration_id:
+                parser.error("Saved calibration uses a different validation calibration protocol")
+            if "target_fmr" in validation and any(
+                row.get("target_fmr") != validation["target_fmr"] for row in calibration["databases"].values()
+            ):
+                parser.error("Saved calibration uses a different target FMR from the checkpoint")
+        else:
+            calibration_bundle = load_protocol(args.calibration_protocol, config, manifest=manifest)
+            expected_pool = "calibration" if closed["pool"] == "selection" else "shared"
+            if (calibration_bundle["split"], calibration_bundle["protocol_kind"], calibration_bundle["pool"],
+                calibration_bundle["origin"]) != ("val", "closed", expected_pool, closed["origin"]):
+                parser.error("--calibration-protocol requires the matching closed-set validation calibration pool")
+            if expected_calibration_id and calibration_bundle["protocol_id"] != expected_calibration_id:
+                parser.error("Calibration protocol differs from the checkpoint's validation calibration")
+            calibration = calibrate(embed_protocol(model, calibration_bundle), model.checkpoint_sha256,
+                                    config["protocol"]["target_fmr"])
         args.output.mkdir(parents=True, exist_ok=False)
-        report = {"split": "val", "model": config["model"], "protocol_pool": bundles["closed"]["pool"],
+        if args.calibration_protocol is not None:
+            write_result(args.output / "calibration.json", calibration)
+        report = {"split": "val", "model": config["model"], "protocol_pool": closed["pool"],
+                  "protocol_origin": closed["origin"],
+                  "protocol_ids": {kind: bundle["protocol_id"] for kind, bundle in bundles.items()},
                   "protocols": {kind: probe_padding(model, bundle, calibration, model.checkpoint_sha256, args.output)
                                 for kind, bundle in bundles.items()}}
     write_result(args.output / "report.json", report)

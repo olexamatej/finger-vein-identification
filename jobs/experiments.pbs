@@ -3,7 +3,7 @@
 #PBS -N vein-study
 #PBS -j oe
 #PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
-#PBS -l walltime=25:00:00
+#PBS -l walltime=22:30:00
 
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
@@ -24,7 +24,8 @@ if [[ -n ${JOB_RUN_ID:-} ]]; then
     args+=(--run-id "$JOB_RUN_ID")
 fi
 if [[ $JOB_MODE == train ]]; then
-    args+=(--max-wall-hours "${JOB_MAX_WALL_HOURS:-20}")
+    training_hours=$(job_training_hours)
+    args+=(--max-wall-hours "$training_hours")
 fi
 if [[ -n ${JOB_DATA_ROOT:-} ]]; then
     args+=(--data-root "$JOB_DATA_ROOT")

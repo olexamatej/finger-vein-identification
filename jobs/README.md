@@ -197,17 +197,20 @@ default synthetic smoke job needs no credentials.
 Set PBS walltime to **expected elapsed time × 1.25**, rounded up to a whole
 second. Include setup, validation and checkpoint writes in the estimate.
 Use the measured time for the specific phase once it is available.
+Every MetaCentrum job must request **strictly less than 24 hours**, including
+headroom. Use `jobs/walltime.sh` for overrides. It rejects requests that would
+reach the limit. Split longer training into resumable allocations.
 
 | Job | Initial estimate | PBS walltime |
 |---|---:|---:|
-| Training | 20 h | 25 h |
+| Training | 18 h | 22 h 30 min |
 | Standalone evaluation | 4 h | 5 h |
 | GPU smoke | 10 min | 12 min 30 s |
 | Study plan or selection | 30 min | 37 min 30 s |
 | Study report | 1 h | 1 h 15 min |
 
 Both training wrappers default to the cooperative limit
-`JOB_MAX_WALL_HOURS=20`. If you change that limit, set the matching PBS
+`JOB_MAX_WALL_HOURS=18`. If you change that limit, set the matching PBS
 walltime at submission. PBS reads its walltime before the script runs.
 For example, a 2 h training pilot uses `JOB_MAX_WALL_HOURS=2` and
 `-l walltime="$(bash jobs/walltime.sh 02:00:00)"`.
@@ -298,8 +301,8 @@ protocols=runs/protocols/ID
 output=checkpoints/deit-meta
 mkdir -p runs/deit-meta
 
-training_job=$(qsub -l walltime="$(bash jobs/walltime.sh 20:00:00)" \
-  -v "JOB_MAX_WALL_HOURS=20,JOB_CONFIG=configs/experiments/deit_tiny.yaml,JOB_OVERRIDE=runs/meta-validation.yaml,JOB_VALIDATION=$protocols/val-selection-closed.json,JOB_CALIBRATION_PROTOCOL=$protocols/val-calibration-closed.json,JOB_OUTPUT=$output" \
+training_job=$(qsub -l walltime="$(bash jobs/walltime.sh 18:00:00)" \
+  -v "JOB_MAX_WALL_HOURS=18,JOB_CONFIG=configs/experiments/deit_tiny.yaml,JOB_OVERRIDE=runs/meta-validation.yaml,JOB_VALIDATION=$protocols/val-selection-closed.json,JOB_CALIBRATION_PROTOCOL=$protocols/val-calibration-closed.json,JOB_OUTPUT=$output" \
   jobs/train.pbs)
 qstat -f "$training_job"
 
@@ -363,8 +366,8 @@ qsub -l "$cpu" -l walltime="$(bash jobs/walltime.sh 00:30:00)" \
   -v "JOB_MODE=plan,JOB_MANIFEST=runs/meta-study.yaml,JOB_OUTPUT=$study" jobs/experiments.pbs
 
 # Set run_id to the ID printed by plan for the current iteration.
-qsub -l walltime="$(bash jobs/walltime.sh 20:00:00)" \
-  -v "JOB_MODE=train,JOB_MAX_WALL_HOURS=20,JOB_OUTPUT=$study,JOB_RUN_ID=$run_id" jobs/experiments.pbs
+qsub -l walltime="$(bash jobs/walltime.sh 18:00:00)" \
+  -v "JOB_MODE=train,JOB_MAX_WALL_HOURS=18,JOB_OUTPUT=$study,JOB_RUN_ID=$run_id" jobs/experiments.pbs
 # After trained.json and its matching best.pt exist, evaluate that run.
 qsub -l walltime="$(bash jobs/walltime.sh 04:00:00)" \
   -v "JOB_MODE=evaluate,JOB_OUTPUT=$study,JOB_RUN_ID=$run_id" jobs/experiments.pbs
@@ -392,12 +395,14 @@ frozen run list. Estimate benchmark and final-test duration from validation
 measurements at the intended scope. Supply those estimates in `HH:MM:SS`.
 
 ```bash
-qsub -l walltime="$(bash jobs/walltime.sh "$benchmark_expected")" \
+benchmark_walltime=$(bash jobs/walltime.sh "$benchmark_expected") &&
+qsub -l walltime="$benchmark_walltime" \
   -v "JOB_MODE=benchmark,JOB_OUTPUT=$study,JOB_IMAGE=$benchmark_image,JOB_RUN_ID=$run_id" \
   jobs/experiments.pbs
 
 # After all validation and final-test decisions are frozen.
-qsub -l walltime="$(bash jobs/walltime.sh "$final_test_expected")" \
+final_test_walltime=$(bash jobs/walltime.sh "$final_test_expected") &&
+qsub -l walltime="$final_test_walltime" \
   -v "JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1,JOB_OUTPUT=$study" \
   jobs/experiments.pbs
 ```
@@ -493,6 +498,41 @@ one GPU with at least 8 GB VRAM and compute capability 8.0 or newer. The
 application budget is 20 minutes with 25 minutes reserved in PBS. Set
 `JOB_PROFILE_MINUTES` and the corresponding PBS walltime when using another
 budget. Stage or extract prepared data in a CPU allocation when practical.
+
+### Audit padding on the profile checkpoints
+
+Run `measure` in a CPU allocation and `probe` in a GPU allocation from a
+checkout that includes `scripts/audit_padding.py`. Set `profile` to the profile
+output directory and take the three protocol paths from its `protocols.json`.
+Use the same three paths for every checkpoint.
+
+```bash
+# In a GPU allocation, after setting profile to the saved output directory
+readarray -t protocol_paths < <(python3 - "$profile/protocols.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as file:
+    protocols = json.load(file)
+for name in ("val-selection-closed", "val-selection-open", "val-calibration-closed"):
+    print(protocols[name])
+PY
+)
+.venv-cuda/bin/python scripts/audit_padding.py probe --device cuda:0 \
+  --checkpoint "$profile/quarter/deit_tiny/best.pt" \
+  --closed-protocol "${protocol_paths[0]}" --open-protocol "${protocol_paths[1]}" \
+  --calibration-protocol "${protocol_paths[2]}" \
+  --output runs/padding-probe/quarter-deit_tiny
+```
+
+Repeat for DeiT, SHViT and ConvNeXt under `quarter/` and `full288/`, with a
+fresh output directory per checkpoint. The command saves the checkpoint's
+calibration using its configured target FMR before scoring any padding
+variants. Compare the report's closed and open protocol IDs across all six
+checkpoints. Record the preprocessing decision before planning the formal
+study. If the checkpoint's recorded data path is unavailable, pass
+`--data-root` for the relocated prepared data and optionally `--data-manifest`.
+[Local audit usage](../README.md#letterbox-padding-audit)
 
 ### A40 resource baseline
 

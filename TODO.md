@@ -57,6 +57,7 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 - [ ] Add focused PBS-shell/job-injection tests and jobs documentation covering staging, wall-time limits, safe restart, log/artifact collection, and recovery of incomplete or corrupt runs.
 - [x] Profile the six ImageNet settings and derive repeat-profile requests from measured GPU, RAM and elapsed time. The DataLoader settings and full-matrix budget remain to be confirmed.
 - [ ] Close the P0 padding audit, freeze the study, and complete the first three formal 25% / ImageNet / seed-42 runs with shared validation protocols and saved calibration.
+- [x] Require PBS requests below 24 hours including headroom. Document the padding probe with checkpoint-specific validation calibration and matching frozen protocol inputs.
 
 ## 6. Verification and documentation
 

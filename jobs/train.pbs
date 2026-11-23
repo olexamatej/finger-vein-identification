@@ -3,7 +3,7 @@
 #PBS -N vein-train
 #PBS -j oe
 #PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
-#PBS -l walltime=25:00:00
+#PBS -l walltime=22:30:00
 
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
@@ -13,6 +13,7 @@ source jobs/common.sh
 : "${JOB_OUTPUT:?Set JOB_OUTPUT to the persistent checkpoint directory}"
 
 JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+training_hours=$(job_training_hours)
 job_init
 printf 'runtime:\n  device: "%s"\n  num_threads: %s\n' "$JOB_DEVICE" "$job_threads" > "$job_tmp/runtime.yaml"
 args=(--config "$JOB_CONFIG" --validation "$JOB_VALIDATION" --output "$JOB_OUTPUT")
@@ -23,7 +24,7 @@ args+=(--override "$job_tmp/runtime.yaml")
 if [[ -n ${JOB_CALIBRATION_PROTOCOL:-} ]]; then
     args+=(--calibration-protocol "$JOB_CALIBRATION_PROTOCOL")
 fi
-args+=(--max-wall-hours "${JOB_MAX_WALL_HOURS:-20}")
+args+=(--max-wall-hours "$training_hours")
 if [[ -n ${JOB_DATA_ROOT:-} ]]; then
     args+=(--data-root "$JOB_DATA_ROOT")
 fi

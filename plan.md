@@ -498,7 +498,9 @@ padding audit, study freeze and first three formal training runs.
   first for validation OOM; keep training P/K comparable across models. Avoid
   requesting large GPUs without measured need.
 - Prefer measured 2-4-hour allocations when appropriate; every job must stay
-  below 24 hours. Add minimal epoch/time-budget controls to the existing trainer
+  strictly below 24 hours, including 25% PBS headroom. Use
+  `jobs/walltime.sh` for allocation overrides and split longer work into
+  resumable jobs. Use epoch/time-budget controls in the existing trainer
   for stopping between epochs, with time reserved for validation/saving. Keep
   total `max_epochs` and LR schedule unchanged across continuation jobs.
 - Stage image reads to `$SCRATCHDIR`; save checkpoints/results persistently
