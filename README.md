@@ -138,6 +138,35 @@ on that protocol. A compact or visually striking heatmap alone cannot establish
 that result. The extra model passes make this check slower than ordinary
 evaluation. Keep exported overlays and map files private.
 
+### Letterbox padding audit
+
+Measure validation padding by database at 224 and 288 before scaling up
+training. The report includes padding fractions, fully padded and mixed
+DeiT patch-16 cells, and representative padded-canvas overlays. Use
+`--samples-per-database 24` for a quick check across the aspect-ratio range.
+
+```bash
+uv run python scripts/audit_padding.py measure --output runs/padding-geometry
+uv run python scripts/audit_padding.py probe \
+  --checkpoint runs/pilot/best.pt \
+  --closed-protocol runs/protocols/ID/val-selection-closed.json \
+  --open-protocol runs/protocols/ID/val-selection-open.json \
+  --calibration runs/pilot/calibration.json --output runs/padding-pilot
+```
+
+Use the two validation protocols from the same pool and the checkpoint's
+saved validation calibration. Run the probe for each retained pilot, including
+one at 288. It compares normalized zero padding with grayscale black, midgray,
+and white. Only probe padding changes. The report includes embedding and
+cosine changes, closed-set rank-1 and open-set DIR/FPIR by database. The
+padded-canvas overlays show transformer attention or absolute input-gradient
+sensitivity for a CNN before cropping. Mask checks report measured occlusion
+and deletion coverage relative to letterbox content pixels.
+
+Review the paired results before freezing the resize, fill, and mask policy.
+If you retain a change to the preprocessing, train and calibrate that variant
+on validation before the full study. Keep these reports and overlays private.
+
 `runtime.extraction_batch_size` controls validation, evaluation, enrollment and
 image inference, independently of the training P×K batch. Saved checkpoints use
 their recorded value; legacy checkpoints without it use the shared base YAML
