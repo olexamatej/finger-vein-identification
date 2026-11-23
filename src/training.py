@@ -21,6 +21,22 @@ from src.tracking import log_epoch, tracking_run
 from src.subdivision import selector_settings
 
 
+def _step_optimizer(model, optimizer, scaler, max_grad_norm):
+    scaler.unscale_(optimizer)
+    amp = scaler.is_enabled()
+    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm, error_if_nonfinite=not amp)
+    if amp and not torch.isfinite(norm):
+        # unscale_ records overflows. Discard this step and let the scaler back off.
+        previous_scale = scaler.get_scale()
+        scaler.update()
+        if scaler.get_scale() >= previous_scale:
+            raise RuntimeError("Nonfinite gradient norm without an AMP overflow")
+        return False
+    scaler.step(optimizer)
+    scaler.update()
+    return True
+
+
 def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None,
           synthetic=False, wall_deadline=None):
     """Train; optionally select best by validation fnmr, then rank1.
@@ -179,6 +195,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     raise ValueError("Pending validation requires the original validator at the saved epoch")
                 row = history[-1]
             else:
+                if device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(device)
                 began = perf_counter()
                 model.train()
                 frozen = epoch < settings["head_warmup_epochs"]
@@ -189,7 +207,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                 if hasattr(sampler, "set_epoch"):
                     sampler.set_epoch(epoch)
                 totals = {"loss": 0.0, "cross_entropy": 0.0, "triplet": 0.0}
-                samples, updates = 0, 0
+                samples, updates, skipped = 0, 0, 0
                 for batch in loader:
                     images, labels = batch[:2]
                     images, labels = images.to(device), labels.to(device)
@@ -203,20 +221,26 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     if not torch.isfinite(losses["loss"]):
                         raise RuntimeError("Nonfinite training loss")
                     scaler.scale(losses["loss"]).backward()
-                    scaler.unscale_(optimizer)
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), settings["gradient_clip_norm"], error_if_nonfinite=True)
-                    scaler.step(optimizer)
-                    scaler.update()
+                    if _step_optimizer(model, optimizer, scaler, settings["gradient_clip_norm"]):
+                        updates += 1
+                    else:
+                        skipped += 1
                     samples += len(labels)
-                    updates += 1
                     for key in totals:
                         totals[key] += float(losses[key].detach()) * len(labels)
                 if not samples:
                     raise ValueError("Training loader yielded no samples")
+                if not updates:
+                    raise RuntimeError(f"AMP skipped all {skipped} optimizer steps in epoch {epoch + 1}")
                 row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
                        "updates": updates, "image_exposures": samples,
                        "learning_rates": scheduler.get_last_lr(), "precision": "float16" if amp else "float32",
                        "seconds": perf_counter() - began}
+                if amp:
+                    row["amp_skipped_updates"] = skipped
+                if device.type == "cuda":
+                    row["training_cuda_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+                    row["training_cuda_peak_reserved_bytes"] = torch.cuda.max_memory_reserved(device)
                 usage = getattr(sampler, "last_usage", None)
                 if usage is not None:
                     # Per-identity details are reproducible via planned_usage(epoch); checkpoints keep compact counts.
@@ -230,6 +254,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                                 extra={**checkpoint_metadata, "validation_pending": ({"epoch": epoch} if due else None)})
                 row["checkpoint_seconds"] = perf_counter() - checkpoint_began
             if due:
+                if device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(device)
                 validation_began = perf_counter()
                 model.eval()
                 # Calibration remains fixed across candidates. Supplying a disjoint validation
@@ -245,6 +271,9 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     best, best_epoch = score, epoch
                 row["validation"] = metrics
                 row["validation_seconds"] = perf_counter() - validation_began
+                if device.type == "cuda":
+                    row["validation_cuda_peak_allocated_bytes"] = torch.cuda.max_memory_allocated(device)
+                    row["validation_cuda_peak_reserved_bytes"] = torch.cuda.max_memory_reserved(device)
                 telemetry = getattr(validate, "last_telemetry", None)
                 if telemetry is not None:
                     row["validation_telemetry"] = telemetry

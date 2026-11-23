@@ -14,7 +14,7 @@ from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.inference import encode, enroll, match
 from src.losses import batch_hard_triplet
-from src.training import train
+from src.training import _step_optimizer, train
 
 
 def config():
@@ -37,6 +37,35 @@ class TrainingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
+
+    def test_amp_overflow_skips_update_and_reduces_scale(self):
+        model = torch.nn.Linear(1, 1, bias=False)
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        scaler = torch.amp.GradScaler("cpu", init_scale=16)
+        original = model.weight.detach().clone()
+
+        scaler.scale(model.weight.sum()).backward()
+        model.weight.grad.fill_(float("inf"))
+        self.assertFalse(_step_optimizer(model, optimizer, scaler, max_grad_norm=1))
+        torch.testing.assert_close(model.weight, original)
+        self.assertEqual(scaler.get_scale(), 8)
+
+        optimizer.zero_grad(set_to_none=True)
+        scaler.scale(model.weight.sum()).backward()
+        self.assertTrue(_step_optimizer(model, optimizer, scaler, max_grad_norm=1))
+        torch.testing.assert_close(model.weight, original - 0.1)
+
+    def test_amp_rejects_nonfinite_norm_even_if_individual_gradients_are_finite(self):
+        model = torch.nn.Linear(2, 1, bias=False)
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        scaler = torch.amp.GradScaler("cpu", init_scale=16)
+        original = model.weight.detach().clone()
+        scaler.scale(model.weight.sum()).backward()
+        model.weight.grad.fill_(1e30)
+
+        with self.assertRaisesRegex(RuntimeError, "without an AMP overflow"):
+            _step_optimizer(model, optimizer, scaler, max_grad_norm=1)
+        torch.testing.assert_close(model.weight, original)
 
     def test_triplet_hardest_pairs_and_invalid_anchors(self):
         z = torch.tensor([[1., 0.], [-1., 0.], [0., 1.]], requires_grad=True)

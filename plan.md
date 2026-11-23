@@ -469,6 +469,11 @@ retain working baseline checkpoints and keep test scoring for the final phase.
 
 ## 16. MetaCentrum PBS deployment and first training batch
 
+The P0 smoke, six resource profiles, epoch-boundary resume and cross-node
+lock verification have completed. See [the next submission in the experiment
+plan](experiments.md#verified-p0-results-and-next-submission) for the remaining
+padding audit, study freeze and first three formal training runs.
+
 - Connect to `xsajko01@skirit.metacentrum.cz`. Discover persistent storage, quota,
   modules and PBS limits. Use the frontend for staging/job management and PBS
   compute jobs for profiling/training.

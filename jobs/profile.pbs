@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-profile
+#PBS -j oe
+#PBS -l select=1:ncpus=4:mem=12gb:ngpus=1:gpu_mem=8gb:gpu_cap=compute_80:scratch_local=4gb
+#PBS -l walltime=00:25:00
+
+set -euo pipefail
+umask 077
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+source jobs/common.sh
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to a fresh persistent profile directory}"
+profile_minutes=${JOB_PROFILE_MINUTES:-20}
+[[ $profile_minutes =~ ^[1-9][0-9]{0,2}$ ]] || job_error "JOB_PROFILE_MINUTES must be a positive whole number"
+end=$((SECONDS + profile_minutes * 60))
+JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+job_init
+mkdir -p -- "$(dirname -- "$JOB_OUTPUT")"
+mkdir -- "$JOB_OUTPUT"
+
+if [[ ! -f datasets/prepared/manifest.csv && -f datasets/prepared.tar ]]; then
+    tar -xf datasets/prepared.tar
+fi
+test -s datasets/prepared/manifest.csv
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv > "$JOB_OUTPUT/gpu.csv"
+
+write_override() {
+    local file=$1 fraction=$2 size=$3 epochs=$4
+    cat > "$file" <<YAML
+runtime:
+  device: "$JOB_DEVICE"
+  seed: 42
+  num_threads: $job_threads
+data:
+  subset_fraction: $fraction
+model:
+  input_size: $size
+  initialization: imagenet
+training:
+  max_epochs: $epochs
+  warmup_epochs: 1
+protocol:
+  validation_calibration_fraction: 0.5
+  output_dir: "$JOB_OUTPUT/protocols"
+YAML
+}
+
+write_override "$JOB_OUTPUT/quarter.yaml" 0.25 224 2
+write_override "$JOB_OUTPUT/full288.yaml" 1.0 288 1
+"$job_python" scripts/prepare_protocols.py --config configs/experiments/deit_tiny.yaml \
+    --override "$JOB_OUTPUT/quarter.yaml" --split val > "$JOB_OUTPUT/protocols.json"
+readarray -t protocols < <("$job_python" -c \
+    'import json, sys; p = json.load(open(sys.argv[1])); print(p["val-selection-closed"]); print(p["val-calibration-closed"])' \
+    "$JOB_OUTPUT/protocols.json")
+[[ ${#protocols[@]} == 2 ]]
+
+# Keep an overall cooperative limit inside the allocation. Each phase uses its remainder.
+train_profile() {
+    local model=$1 setting=$2
+    shift 2
+    local remaining=$((end - SECONDS))
+    if (( remaining <= 0 )); then
+        printf 'Profiling time budget exhausted before %s/%s\n' "$setting" "$model" >&2
+        return 1
+    fi
+    local hours
+    hours=$(awk -v remaining="$remaining" 'BEGIN {printf "%.6f", remaining / 3600}')
+    "$job_python" -u scripts/train.py --config "configs/experiments/$model.yaml" \
+        --override "$JOB_OUTPUT/$setting.yaml" --output "$JOB_OUTPUT/$setting/$model" \
+        --validation "${protocols[0]}" --calibration-protocol "${protocols[1]}" \
+        --max-wall-hours "$hours" "$@"
+}
+
+train_profile deit_tiny quarter --stop-after 1
+"$job_python" -c 'import json, sys; s=json.load(open(sys.argv[1])); assert s["reason"] == "epoch_boundary" and s["completed_epochs"] == 1, s' \
+    "$JOB_OUTPUT/quarter/deit_tiny/stopping.json"
+cp "$JOB_OUTPUT/quarter/deit_tiny/history.json" "$JOB_OUTPUT/deit-before-resume-history.json"
+cp "$JOB_OUTPUT/quarter/deit_tiny/stopping.json" "$JOB_OUTPUT/deit-before-resume-stopping.json"
+train_profile deit_tiny quarter --resume "$JOB_OUTPUT/quarter/deit_tiny/latest.pt"
+
+failures=0
+for model in shvit_s1 convnext_femto; do
+    train_profile "$model" quarter || failures=$((failures + 1))
+done
+for model in deit_tiny shvit_s1 convnext_femto; do
+    train_profile "$model" full288 || failures=$((failures + 1))
+done
+
+"$job_python" - "$JOB_OUTPUT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+summary = {}
+for setting, expected in (("quarter", 2), ("full288", 1)):
+    for model in ("deit_tiny", "shvit_s1", "convnext_femto"):
+        directory = root / setting / model
+        history_file = directory / "history.json"
+        stop_file = directory / "stopping.json"
+        history = json.loads(history_file.read_text()) if history_file.is_file() else []
+        stop = json.loads(stop_file.read_text()) if stop_file.is_file() else {}
+        complete = (
+            [row["epoch"] for row in history] == list(range(expected))
+            and all("validation" in row for row in history)
+            and stop.get("validation_pending") is None
+            and (directory / "best.pt").is_file()
+        )
+        summary[f"{setting}/{model}"] = {"complete": complete, "epochs": history, "stopping": stop}
+(root / "profile-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+if not all(item["complete"] for item in summary.values()):
+    raise SystemExit("Some profiles did not finish. See profile-summary.json and the PBS log.")
+PY
+(( failures == 0 ))

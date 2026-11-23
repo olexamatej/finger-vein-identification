@@ -27,6 +27,7 @@ def main(argv=None):
     parser.add_argument("--calibration-protocol", type=Path, help="Optional frozen validation calibration JSON protocol")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--max-wall-hours", type=float, help="New/extended wall deadline for this process")
+    parser.add_argument("--stop-after", type=int, help="Pause after this many epochs in this invocation")
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--data-manifest", type=Path)
     args = parser.parse_args(argv)
@@ -34,6 +35,8 @@ def main(argv=None):
         parser.error("--data-manifest requires --data-root")
     if args.max_wall_hours is not None and (not math.isfinite(args.max_wall_hours) or args.max_wall_hours <= 0):
         parser.error("--max-wall-hours must be positive")
+    if args.stop_after is not None and args.stop_after < 1:
+        parser.error("--stop-after must be positive")
     deadline = time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
     if args.dry_run and args.resume:
         parser.error("--dry-run cannot be combined with --resume")
@@ -49,6 +52,9 @@ def main(argv=None):
         generator = torch.Generator().manual_seed(config["runtime"]["seed"])
         size = config["model"]["input_size"]
         batches = [(torch.randn(4, 3, size, size, generator=generator), torch.tensor([0, 0, 1, 1]))]
+        if config["training"]["mixed_precision"] and torch.device(config["runtime"]["device"]).type == "cuda":
+            # Give GradScaler several chances to reduce its initial scale.
+            batches *= 8
     else:
         config, batches, _ = make_training_loader(config)
     validate = None
@@ -60,6 +66,7 @@ def main(argv=None):
             parser.error(f"Validation/calibration protocol must contain valid JSON: {error}")
         validate = make_validator(bundle, config["protocol"]["target_fmr"], calibration)
     _, history = train(config, batches, args.output, resume=args.resume, validate=validate, synthetic=args.dry_run,
+                       stop_after=args.stop_after,
                        wall_deadline=deadline)
     print(json.dumps({"synthetic": args.dry_run, "checkpoint": str(args.output / "latest.pt"),
                       "history": history}, indent=2))

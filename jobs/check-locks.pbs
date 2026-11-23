@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-lock-check
+#PBS -j oe
+#PBS -l select=2:ncpus=1:mpiprocs=1:mem=4gb:scratch_local=1gb
+#PBS -l place=scatter
+#PBS -l walltime=00:10:00
+
+set -euo pipefail
+umask 077
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to a fresh directory on shared storage}"
+python=${JOB_PYTHON:-"$PWD/.venv/bin/python"}
+[[ $python = /* && -x $python ]]
+mkdir -p -- "$(dirname -- "$JOB_OUTPUT")"
+mkdir -- "$JOB_OUTPUT"
+output=$JOB_OUTPUT
+[[ $output = /* ]] || output="$PWD/$output"
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+
+"$python" - "$PWD" "$python" "$output" <<'PY'
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from scripts.reproduce_results import _lock
+from src.experiments import read_json, store_once
+
+checkout, executable, output = sys.argv[1:]
+root = Path(output)
+host = socket.gethostname()
+peer = r"""
+import socket
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from scripts.reproduce_results import _lock
+from src.experiments import store_once
+
+root, host = Path(sys.argv[1]), sys.argv[2]
+assert socket.gethostname() != host, "PBS assigned the same host twice"
+print(f"Peer: {socket.gethostname()}", flush=True)
+
+def expect_busy(path):
+    try:
+        with _lock(path):
+            raise AssertionError(f"Acquired a busy lock: {path}")
+    except SystemExit as exc:
+        if "Another process holds" not in str(exc):
+            raise
+
+expect_busy(root / ".lock")
+with _lock(root / ".lock", shared=True):
+    expect_busy(root / "runs" / "one" / ".lock")
+    with _lock(root / "runs" / "two" / ".lock"):
+        store_once(root / "inputs.json", {"version": 1})
+        store_once(root / "peer.json", {"host": socket.gethostname()})
+"""
+peer_script = root / "peer.py"
+peer_script.write_text(peer)
+print(f"Primary: {host}", flush=True)
+with _lock(root / ".lock", shared=True), _lock(root / "runs" / "one" / ".lock"):
+    store_once(root / "inputs.json", {"version": 1})
+    deadline = time.monotonic() + 240
+    subprocess.run(
+        ["pbsdsh", "-n", "1", "--", executable, str(peer_script), output, host, checkout],
+        timeout=240, check=True,
+    )
+    while not (root / "peer.json").is_file() and time.monotonic() < deadline:
+        time.sleep(1)
+    if not (root / "peer.json").is_file():
+        raise RuntimeError("The second PBS node did not publish its verification marker")
+with _lock(root / ".lock"), _lock(root / "runs" / "one" / ".lock"):
+    assert read_json(root / "inputs.json") == {"version": 1}
+    assert read_json(root / "peer.json")["host"] != host
+print("Cross-node study locks and shared artifact passed.", flush=True)
+PY

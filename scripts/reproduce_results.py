@@ -18,10 +18,14 @@ from src.reporting import generate_report
 
 
 @contextmanager
-def _study_lock(root):
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / ".lock").open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+def _lock(path, *, shared=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # NFS requires read access for a shared flock and write access for an exclusive flock.
+    with path.open("a+") as stream:
+        try:
+            fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SystemExit(f"Another process holds {path}. Submit this phase again after it exits.") from exc
         yield
 
 
@@ -46,7 +50,6 @@ def main(argv=None):
         parser.error("--data-manifest requires --data-root")
     if args.max_wall_hours is not None and (not math.isfinite(args.max_wall_hours) or args.max_wall_hours <= 0):
         parser.error("--max-wall-hours must be positive")
-    deadline = time.time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
     if args.mode == "plan" and args.manifest is None:
         parser.error("plan requires --manifest")
     if args.mode != "plan" and args.manifest is not None:
@@ -61,7 +64,8 @@ def main(argv=None):
         parser.error("benchmark requires --image, nonnegative warmup, and positive iterations")
 
     root = args.output.resolve()
-    with _study_lock(root):
+    with _lock(root / ".lock", shared=bool(args.run_id)):
+        deadline = time.time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
         plan_file = root / "study.json"
         if args.mode == "plan":
             store_once(plan_file, build_plan(args.manifest))
@@ -93,15 +97,17 @@ def main(argv=None):
             freeze_inputs(root, config, plan, verify_data=args.mode != "benchmark")
             if args.mode == "benchmark":
                 for entry in runs:
-                    benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations, args.precision)
+                    with _lock(run_dir(root, entry) / ".lock"):
+                        benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations, args.precision)
             else:
                 validation = study_protocols(root, config, "val")
                 if args.mode == "train":
                     for entry in runs:
                         print(f"Train/resume {entry['id']}", flush=True)
-                        if not train_run(root, entry, validation, wall_deadline=deadline):
-                            print(f"Paused at wall-time budget: {entry['id']}", flush=True)
-                            break
+                        with _lock(run_dir(root, entry) / ".lock"):
+                            if not train_run(root, entry, validation, wall_deadline=deadline):
+                                print(f"Paused at wall-time budget: {entry['id']}", flush=True)
+                                break
                 else:
                     paths = validation
                     final_manifest = None
@@ -127,8 +133,9 @@ def main(argv=None):
                         store_once(root / "final-test.json", final_manifest)
                     for entry in runs:
                         print(f"Evaluate {args.split} {entry['id']}", flush=True)
-                        evaluate_run(root, entry, validation, paths, args.split, plan.get("analysis"),
-                                     final_manifest=final_manifest)
+                        with _lock(run_dir(root, entry) / ".lock"):
+                            evaluate_run(root, entry, validation, paths, args.split, plan.get("analysis"),
+                                         final_manifest=final_manifest)
             result = {"runs": len(runs), "mode": args.mode, "split": args.split}
     print(json.dumps(result, indent=2))
 

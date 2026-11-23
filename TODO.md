@@ -53,10 +53,10 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 
 ## 5. MetaCentrum operations
 
-- [~] Reuse implemented in-process deadlines, atomic checkpoints, safe resume, runtime compatibility, and data relocation in cluster jobs. Real PBS integration, bounded-resource validation, `jobs/profile.pbs`, resource/log collection, scratch staging, and real job-resume/relocation runs remain.
+- [~] PBS smoke, bounded profiling with `jobs/profile.pbs`, DeiT epoch-boundary resume in a fresh process, and cross-node study locks passed on MetaCentrum. The remaining operational checks cover recovery across PBS allocations, scratch relocation and concurrent real training. See [the verified P0 runs](experiments.md#verified-p0-results-and-next-submission).
 - [ ] Add focused PBS-shell/job-injection tests and jobs documentation covering staging, wall-time limits, safe restart, log/artifact collection, and recovery of incomplete or corrupt runs.
-- [ ] Profile actual jobs, then derive CPU/GPU/RAM/time and DataLoader settings from measurements rather than the current guessed starting requests.
-- [ ] Document and execute the real validation-only first batch: DeiT, SHViT, and stock ConvNeXt at 25% data, ImageNet initialization, seed 42, with shared protocols and a completed/resumed checkpoint check.
+- [x] Profile the six ImageNet settings and derive repeat-profile requests from measured GPU, RAM and elapsed time. The DataLoader settings and full-matrix budget remain to be confirmed.
+- [ ] Close the P0 padding audit, freeze the study, and complete the first three formal 25% / ImageNet / seed-42 runs with shared validation protocols and saved calibration.
 
 ## 6. Verification and documentation
 
@@ -74,7 +74,7 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
 
 ## 7. Real experiments and deliverables
 
-- [ ] Profile all three backbones on MetaCentrum and record genuine GPU/RAM/epoch/validation/checkpoint measurements.
+- [x] Profile all three backbones on MetaCentrum at 25% / 224 and 100% / 288, and record measured GPU/RAM/epoch/validation/checkpoint results. [A40 resource baseline](jobs/README.md#a40-resource-baseline)
 - [ ] Complete the initial three 25% ImageNet/seed-42 validation-only baselines with shared protocols.
 - [x] Enable the conditional matched CNN control in the default study; its plan comparison and configuration are tested.
 - [ ] Complete all **9 matched-control runs**. Enabling them is not experimental completion.

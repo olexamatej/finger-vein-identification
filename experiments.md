@@ -397,6 +397,19 @@ These tests establish no recognition accuracy, no real CUDA/AMP behavior, no lat
 
 The first complete comparison uses seed 42 across all core settings. Completing the same settings for seeds 67 and 69 gives the three-seed results needed to select the embedding-width baseline. The counts below are completed trainings in the default study.
 
+### Verified P0 results and next submission
+
+MetaCentrum verified CUDA AMP smoke (`25887593.pbs-m1.metacentrum.cz`), all six A40 profiles and a real DeiT epoch-boundary pause/resume in a new process (`25887646.pbs-m1.metacentrum.cz`), and per-run exclusion with shared artifact publication across two PBS nodes (`25887941.pbs-m1.metacentrum.cz`). Each returned exit status 0. The settings, measured times, memory and estimated GPU hours are in the [A40 resource baseline](jobs/README.md#a40-resource-baseline). All 78 formal runs are still pending.
+
+The data and corrected study runner are available in `~/attention-is-all-you-face-lockfix-20261123`. The measured checkpoints and validation protocols remain in `~/attention-is-all-you-face-p0-20261123/runs/profile-20261123T140412Z`. That directory contains `profile-summary.json`, `protocols.json`, and the six `best.pt` checkpoints under `quarter/` and `full288/`.
+
+1. **Run the letterbox audit first.** Use the real-validation subset and the six existing checkpoints. Measure padding by database at 224 and 288, check the masks and DeiT patch counts, and compare normalized-zero fill with a predefined alternative on the same probes. Keep the clean galleries and validation thresholds fixed for the fill sensitivity comparison. The profiling job did not run this audit. A small audit runner is still needed for the paired probe comparison. Run the coverage checks in a CPU allocation and the embedding comparison in a GPU allocation. Record the preprocessing decision before freezing the study. [Letterbox audit](plan.md#p0-verify-letterbox-padding-before-scaling-up-training)
+2. **Freeze and submit `plan`.** In the corrected checkout, make a private copy of `configs/studies/finger_vein.yaml`. Add `overrides.runtime.device: cuda:0` and `num_threads: 4`, preserving `overrides.protocol.validation_calibration_fraction: 0.5`. Decide before planning whether to include the 25% occlusion rule. Use a fresh output directory and verify that the default plan has 72 runnable entries and six pending width runs.
+3. **Submit the first three formal runs.** Use the study IDs for DeiT, SHViT and stock ConvNeXt at **25% / ImageNet / seed 42 / 224 / d=256**. For each, submit `train`, check `trained.json` and its matching `best.pt`, then submit `evaluate --split val` for the same ID. A paused run resumes with the same ID, output directory, code and configuration. Start with one training job and use at most two concurrent training jobs with distinct run IDs after the first formal run is verified. Use the same frozen validation protocols. [PBS commands](jobs/README.md#first-formal-training-batch)
+4. **Complete the study in the order below.** Finish the other 18 seed-42 runs, add 42 runs for seeds 67 and 69, then add nine resolution runs and six width runs. The 12 completed closed-validation candidates drive the width selection. On the retained settings, verify occlusion/deletion outputs and run the controlled latency benchmark. Freeze the final artifacts, run held-out test scoring once and generate the report.
+
+### Training counts
+
 | Iteration | Work | Added trainings | Cumulative |
 |---|---|---:|---:|
 | 0 | Prepare data, validation protocols, CUDA and PBS. Measure letterbox padding. | 0 | 0 |
@@ -412,7 +425,7 @@ The first complete comparison uses seed 42 across all core settings. Completing 
 - Verify the prepared manifest, eligible views, person separation, and gallery/probe counts and exclusions per database. Generate and inspect the person-disjoint selection and calibration protocols. Check training-subset coverage and sampler exposures.
 - Start the [P0 letterbox audit](plan.md#p0-verify-letterbox-padding-before-scaling-up-training). Measure padding by database at 224 and 288, inspect content-mask overlays and count all-padding and boundary patches for DeiT. Verify that occlusion and deletion exclude letterbox pixels.
 - Prepare the pinned CUDA environment, pretrained weights and persistent job output. Follow [the MetaCentrum guide](jobs/README.md) and preserve the validation split when adding the CUDA runtime override. The runtime device is fixed at plan time.
-- Run one active job per study directory with the current global lock. Parallel jobs sharing a directory require tested per-run locking and safe publication of shared artifacts. The application deadline starts before lock acquisition. Gate downstream evaluation on `trained.json` and the matching checkpoint because a wall-time pause can exit successfully.
+- Run the first GPU profiles sequentially. Before parallel jobs use targeted run IDs and verify the shared study lock, per-run exclusion and immutable artifact publication on the target storage with `jobs/check-locks.pbs`. Conflicting jobs exit immediately. The application deadline starts after acquiring the study lock. Gate downstream evaluation on `trained.json` and the matching checkpoint because a wall-time pause can exit successfully.
 
 **Ready for iteration 1 when** the validation protocols are reproducible, the first padding and mask checks are recorded, and the target checkout, weights and job storage are ready.
 
@@ -420,6 +433,7 @@ The first complete comparison uses seed 42 across all core settings. Completing 
 
 - Run one CUDA smoke test, then profile **DeiT-Tiny, SHViT-S1 and stock ConvNeXt-Femto** at **25% / ImageNet / seed 42 / 224 / d=256**, using the same validation protocols. Check AMP, learning curves, epoch and validation time, peak memory, and checkpoint time. Stop and resume a real run and verify its history and validation artifacts.
 - Profile **100% / 288** before estimating full-matrix cost. On completed validation pilots at 224 and 288, change only the padding fill outside the content mask. Keep the resized content, gallery and thresholds fixed. Compare embedding and score changes, rank-1, DIR and FPIR by database. If padding materially affects the comparison, validate one alternative before freezing preprocessing. Retrain and recalibrate retained runs if the preprocessing policy changes.
+- Use [the PBS profile job](jobs/README.md#profile-gpu-training-before-choosing-resources) for the first measurements. It records training, validation and checkpoint times, separately measured CUDA peaks and AMP update counts. Its two-epoch 25% runs and one-epoch 288 runs are diagnostic.
 - Use the measurements to settle epoch budget, validation frequency, loader settings and PBS requests. Record the primary comparisons and decide whether to add the 25% occlusion rule before planning. Freeze the final code, runtime, inputs and study configuration. A pilot counts in iteration 2 only if it completes under the official plan with the exact configuration, protocols and checkpoint provenance.
 
 **Ready for iteration 2 when** all three architectures train and validate on GPU, resume is verified, the padding decision is recorded, and the plan reports 72 ready runs plus six pending width runs.
