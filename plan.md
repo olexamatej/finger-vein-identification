@@ -3,6 +3,37 @@
 Implement in this order. Preserve the existing dataset-preparation pipeline and
 prepared splits. Keep run artifacts and biometric data in ignored directories.
 
+## P0. Verify letterbox padding before scaling up training
+
+Letterboxing preserves aspect ratio and fills the remaining area with zero in
+normalized space. The standard backbones receive the padded image. The content
+mask constrains occlusion and deletion, but does not remove padding from the
+standard model's input. Padding may affect embeddings or expose differences
+between source views. Treat this as a hypothesis to check in the first pilots.
+
+1. **Measure padding on real samples.** For each database at 224 and 288,
+   summarize the fraction of padded pixels and inspect representative mask
+   overlays, including extreme aspect ratios. For DeiT, count patches made
+   entirely of padding and patches that straddle the content boundary.
+2. **Check whether the trained models depend on padding.** On the same
+   validation probes and completed pilot checkpoints, vary only the fill
+   outside the content mask. Keep the resized pixels, their locations, gallery,
+   and calibrated thresholds fixed. Compare embedding and cosine-score
+   changes, closed-set rank-1, and open-set DIR/FPIR by database. Use the same
+   fill variants across backbones and include a 288 pilot before freezing
+   preprocessing.
+3. **Verify the masks used for analysis.** Exclude letterbox padding from
+   occlusion and top/bottom/random deletion. Verify requested versus achieved
+   coverage and inspect attention or attribution on padded areas before
+   clipping maps for display. Treat a finger foreground mask as a separate
+   denominator for any finger-only occlusion experiment.
+4. **Freeze the preprocessing decision before the full matrix.** Review the
+   per-database pilot results and record the resize, fill, and mask policy
+   alongside the resolved config. If padding materially changes rankings or
+   robustness, validate one alternative on the same pilot conditions and repeat
+   training and calibration for any retained change to the preprocessing.
+   Apply the chosen policy to the final test only after it has been frozen.
+
 ## 1. Scope and repository structure
 
 - Use Python 3.12, PyTorch, torchvision, timm, and the existing uv environment.

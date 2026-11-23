@@ -3,7 +3,7 @@
 #PBS -N vein-eval
 #PBS -j oe
 #PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
-#PBS -l walltime=04:00:00
+#PBS -l walltime=05:00:00
 
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"

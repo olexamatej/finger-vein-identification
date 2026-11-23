@@ -3,7 +3,7 @@
 #PBS -N vein-train
 #PBS -j oe
 #PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
-#PBS -l walltime=24:00:00
+#PBS -l walltime=25:00:00
 
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
@@ -23,9 +23,7 @@ args+=(--override "$job_tmp/runtime.yaml")
 if [[ -n ${JOB_CALIBRATION_PROTOCOL:-} ]]; then
     args+=(--calibration-protocol "$JOB_CALIBRATION_PROTOCOL")
 fi
-if [[ -n ${JOB_MAX_WALL_HOURS:-} ]]; then
-    args+=(--max-wall-hours "$JOB_MAX_WALL_HOURS")
-fi
+args+=(--max-wall-hours "${JOB_MAX_WALL_HOURS:-20}")
 if [[ -n ${JOB_DATA_ROOT:-} ]]; then
     args+=(--data-root "$JOB_DATA_ROOT")
 fi

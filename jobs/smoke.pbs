@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#PBS -S /bin/bash
+#PBS -N vein-smoke
+#PBS -j oe
+#PBS -l select=1:ncpus=4:mem=8gb:ngpus=1:gpu_mem=8gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l walltime=00:12:30
+
+set -euo pipefail
+cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
+source jobs/common.sh
+: "${JOB_OUTPUT:?Set JOB_OUTPUT to a fresh persistent smoke directory}"
+JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+job_init
+
+mkdir -p -- "$(dirname -- "$JOB_OUTPUT")"
+mkdir -- "$JOB_OUTPUT"
+printf 'runtime:\n  device: "%s"\n  num_threads: %s\n' "$JOB_DEVICE" "$job_threads" > "$job_tmp/runtime.yaml"
+HF_HUB_OFFLINE=1 "$job_python" -u scripts/train.py --dry-run \
+    --config configs/experiments/deit_tiny.yaml --override "$job_tmp/runtime.yaml" \
+    --output "$JOB_OUTPUT"
+test -s "$JOB_OUTPUT/latest.pt"
+printf 'Smoke passed. Checkpoint: %s/latest.pt\n' "$JOB_OUTPUT"

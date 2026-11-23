@@ -1,10 +1,184 @@
 # Historical project audit
 
+## Current upgrade status
+
+Current evidence follows the `upgrade` implementation, including the local extraction compatibility fix described in `UPGRADE_HANDOFF.md`. The original `321fe42` audit is retained in the historical section below. Its percentages, missing-feature statements, and execution counts describe that original snapshot, **not the current implementation**.
+
+The distinction remains essential: **implemented and tested software is not executed science**.
+
+### Git and verification snapshot
+
+- The bulk upgrade was committed at **`2417989eeae7c3378b8d40586679b770250bed66`** (`feat: plan continuation`). At inspection time, local `upgrade` and `origin/upgrade` pointed there.
+- Compared with the original base `321fe42`, that commit covers 40 source/config/script/test/documentation files. It also includes the pre-existing `plan.md` additions.
+- A raw-inference mask-contract failure in that commit was corrected locally: ordinary extraction returns `[B,1,H,W]`, while only active-selector paths normalize masks internally to `[B,H,W]`.
+- With that correction, focused preprocessing tests passed **7/7**, subdivision tests **12/12**, and the complete offline suite passed **97/97 tests in 34.165 seconds**. See `/tmp/upgrade-full-5.log` on the original machine and reproduce it on any new checkout.
+- At latest inspection, `.gitignore`, `current-state.md`, and that extraction fix were staged but not committed. The new handoff and status updates are follow-up changes. **Do not treat bare `2417989` as a green checkout.** `UPGRADE_HANDOFF.md` records how to branch from the corrected published revision.
+- `project.md` is a local ignored AI-context prompt. It is not a substitute for the historical audit, current TODO, or human handoff.
+
+### What is implemented and covered by software checks
+
+The upgrade substantially improved the core scientific software:
+
+- **Evaluation/statistics:** reusable raw pair/probe/rank facts; immutable score artifacts; ROC/DET/EER/CMC; achieved-rate/resolution metadata; deterministic person-grouped bootstrap intervals; per-database/macro reports, provenance, and paired-seed deltas.
+- **Study orchestration:** the required eight-condition non-clean occlusion grid, explanation-masking analyses, conditional embedding widths, and the matched-control grid are connected to study evaluation/reporting.
+- **Test discipline:** explicit final-test authorization and a final manifest bound to the exact checkpoint/protocol are required for standalone and study evaluation. No real final-test scoring has occurred.
+- **Resume:** atomic/immutable artifact publication, wall-clock stopping after validation/checkpoint publication, persistent deadlines, stopping records, and `validation_pending` recovery have deterministic synthetic checks.
+- **Relocatability/runtime:** dataset relocation preserves scientific identity; Python/package versions and lock hash are bound. Host/GPU observations are environmental. **Git/dirty-tree compatibility is still missing.**
+- **Loader/caching:** configurable worker/pinning options, sampler/exposure/exclusion observations, deterministic content-addressed preprocessing/occlusion/explanation caches, source-content validation, defensive copies, immutable entries, and concurrency-safe bounded writes are implemented.
+- **Extract/benchmark:** extraction profiling, separate preprocessing/transfer/resident/end-to-end observations, memory/precision metadata, parameter counts, and scoped FLOP counting are implemented. MACs are not guessed by dividing FLOPs by two.
+- **Prediction:** the unified `infer.py predict` result includes an embedding row reference, explicit accepted/unknown decision, nearest identity/person/score, calibration identity, and optional explanation paths.
+- **Matched comparison:** the existing width-adjusted ConvNeXt control is enabled in the default study. The default planner reports **72 ready runs plus 6 conditional width variants**. The stock ConvNeXt/SHViT parameter mismatch remains 23.52%, which motivates this control; the custom-width control remains scratch-only.
+- **Optional tokenization work:** patch-16→patch-8 transfer records strict source loading followed by projection/position adaptation. Random/guided DeiT subdivision, seeded draws, padding masks, stable traces, separate base-grid/selector explanations, bounded benchmarking, and an optional six-run preset are implemented. Omitting the optional preset preserves the original core entries and run IDs.
+
+The subdivision source and tests passed the current CPU checks, including a synthetic end-to-end random-subdivision study. Guided inference is an explicit **two-pass fallback**. There is **no learned one-pass router**, no real subdivision recognition conclusion, and no evidence that subdivision is faster or more accurate than plain DeiT.
+
+For module-by-module details, read `UPGRADE_HANDOFF.md`; for checklist status, read `TODO.md`.
+
+### Assignment coverage now
+
+| Requirement | Software state | Actual scientific completion |
+| --- | --- | --- |
+| Two transformers, one recent, plus a similar CNN | DeiT-Tiny, SHViT-S1, stock ConvNeXt-Femto, normalized embeddings, and a gated matched-CNN control exist. | Required controlled training and comparison have not run. |
+| At least two tokenization/input variants | 224/288 support and optional patch-8/subdivision mechanics are implemented and functionally checked. | No retained real-data tokenization comparison or cost-qualified conclusion exists. |
+| Two pretraining strategies and three data sizes | Scratch/ImageNet and nested 25/50/100% person subsets are supported by the study planner. | **0** full core training comparisons. |
+| Four severities × two occlusion types | Fixed clean-gallery occlusion, immutable calibration, study integration, and degradation reports exist. | **0** required real occlusion studies. |
+| Closed/open evaluation with validation-only fixed-FMR thresholds | Core metrics plus raw scores, curves/EER, achieved rates, person bootstrap uncertainty, and explicit final-test authorization exist. | Frozen assignments exist; no real final-test scoring and no completed required evaluation matrix exist. |
+| Explanations and independent masking | DeiT attention/rollout, SHViT hierarchical maps, labeled CNN attribution, source-bound exports, fixed-map top/bottom/random masking, and zero/blur controls exist. | **0** real explanation-masking studies; no causal claim is established. |
+| Evidence-based transformer/CNN recommendation | Parameter gating and richer latency/memory/FLOP/precision interfaces exist. | No measured real-hardware architecture conclusion is defensible yet. |
+| Embedding-width comparison | d=128/256/512 is planned through validation-selected baseline conditions and baseline reuse. | **0** completed width runs. |
+| Embedding, nearest identity/unknown, explanation map | The unified prediction flow and artifact contracts are implemented with focused checks. | A final trained-model demonstration on real data is still needed. |
+| Regenerate documented results | Training/evaluation/selection/benchmark/report orchestration exists with synthetic integration checks. | No full real study report has been generated. Study `status` and parts of cluster/provenance automation remain missing. |
+
+### Actual experiment execution remains the bottleneck
+
+- **0/69** required core/resolution/embedding-dimension runs completed.
+- **0/9** additional matched-control runs completed.
+- **0** required real occlusion or explanation-masking studies.
+- **0** optional real subdivision recognition/resource studies.
+- **0** comparative production GPU benchmarks.
+- **0** real final-test evaluations.
+
+Existing tiny real-data smoke/overfit artifacts are pipeline checks, not biometric benchmarks. Passing synthetic tests does not change any of those execution counts. The project is still not submission-ready, but it is reasonable to begin **bounded validation-only operational verification and baseline training**.
+
+### What remains before a large job array
+
+1. Publish and audit the green extraction fix and handoff on an exact clean commit; record that revision manually because Git/dirty-tree run binding is not yet implemented.
+2. Review the narrow subdivision native CLS/position/register/patch-dropping contract and unsupported/prototype paths. Subdivision is optional and must not block core experiments.
+3. Prove CUDA/AMP/scaler resume, dynamic shapes/attention capture, actual memory headroom, timing synchronization, and nonzero/multiworker loader behavior on real hardware.
+4. Verify PBS interruption and relocation on real jobs. Both training wrappers default to a 20-hour application deadline and a 25-hour PBS allocation. See [the current runbook](jobs/README.md#walltime-for-every-submission).
+5. Decide whether complete embedding reuse/chunked score matrices are needed from measured bottlenecks; existing prep/occlusion/explanation caches are not a full embedding-cache solution.
+6. Keep validation/test discipline: inspect shared selection/calibration-pool sensitivity, achieved FMR and finite resolution, sampler exclusions/exposure, source pair composition, seed variability, and ROI fallback before interpreting results.
+7. Refresh README/jobs documentation and stale `plan.md` §14. The historical audit below is intentionally retained rather than rewritten as current evidence.
+
+## Can something run on MetaCentrum now?
+
+**Yes: a bounded, validation-only profiling/baseline run is the reasonable next step. No: the current evidence does not justify claiming a validated full Matrix/CUDA/PBS deployment, launching a large array, or scoring final test.**
+
+### Prerequisites
+
+- Publish/checkout the corrected commit, not bare `2417989`; keep the worktree clean and record its full hash.
+- Put the project and prepared private data on shared storage. Keep checkpoints/runs/results private and persistent. If moving the manifest root, use the existing relocation mechanism and verify source identity rather than changing scientific data identity.
+- Build the separate CUDA Python 3.12 environment as described in `jobs/README.md`. The lock-selected local environment is CPU PyTorch. Confirm CUDA can execute on the allocated GPU.
+- Have cached public ImageNet weights or permitted access to Hugging Face; a missing checkpoint must fail rather than silently downgrade to scratch. No private image data should be uploaded to a model service.
+- Prepare frozen **validation-only** protocols with the model and data overrides used for training. Existing local assignments are not automatically present on MetaCentrum.
+- If `--validation` is supplied without a separate `--calibration-protocol`, best-epoch selection and calibration share validation people; record this explicitly. Preserve or design disjoint validation pools when retained comparisons warrant it.
+
+The 16 GB GPU, 4 CPUs and 24 GB host memory are starting requests. Use a short interactive allocation for profiling. Set PBS walltime to the expected duration plus 25%.
+
+```bash
+qsub -I \
+  -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb \
+  -l walltime="$(bash jobs/walltime.sh 02:00:00)"
+```
+
+Inside the allocation, validate the environment and create an isolated runtime override:
+
+```bash
+cd "$PBS_O_WORKDIR"
+source jobs/common.sh
+export JOB_DEVICE=cuda:0 JOB_THREADS=4
+job_init
+printf 'runtime:\n  device: "cuda:0"\n  num_threads: 4\n  num_workers: 0\n' > "$job_tmp/runtime.yaml"
+```
+
+A cheap synthetic CUDA smoke check uses one random-initialized epoch and no real validation/test evaluation:
+
+```bash
+.venv-cuda/bin/python -u scripts/train.py \
+  --config configs/experiments/deit_tiny.yaml \
+  --override "$job_tmp/runtime.yaml" \
+  --output checkpoints/meta-cuda-smoke --dry-run
+```
+
+The real baseline setup is DeiT, 25% training people, ImageNet (the base preset), seed 42 (the base preset), 224 input, and d=256. Generate its validation protocols on a CPU allocation before training:
+
+```bash
+.venv/bin/python scripts/prepare_protocols.py \
+  --config configs/experiments/deit_tiny.yaml \
+  --override configs/data/quarter.yaml --split val
+# Replace ID with the printed directory; do not assume an old ID is present.
+protocols=runs/protocols/ID
+```
+
+Then run the bounded baseline/profile attempt in the GPU allocation:
+
+```bash
+output=checkpoints/deit-meta-quarter-s42
+.venv-cuda/bin/python -u scripts/train.py \
+  --config configs/experiments/deit_tiny.yaml \
+  --override configs/data/quarter.yaml \
+  --override "$job_tmp/runtime.yaml" \
+  --validation "$protocols/val-closed.json" \
+  --output "$output" --max-wall-hours 2
+```
+
+Use the verified `$job_python` from `job_init` if a different interpreter is configured. The two-hour application deadline leaves 30 minutes before the PBS limit for setup, validation and checkpoint publication. Inspect the history and stopping record and verify `latest.pt` and `best.pt` before treating the run as complete.
+
+Next, resume explicitly using the same configuration and protocol on a fresh allocation/later continuation:
+
+```bash
+# Same initialization/override/runtime setup as above.
+.venv-cuda/bin/python -u scripts/train.py \
+  --config configs/experiments/deit_tiny.yaml \
+  --override configs/data/quarter.yaml \
+  --override "$job_tmp/runtime.yaml" \
+  --validation "$protocols/val-closed.json" \
+  --resume "$output/latest.pt" --output "$output" --max-wall-hours 2
+```
+
+A new explicit `--max-wall-hours` extends the operational budget; it does not compress the original 200-epoch LR schedule. Do not change code, dependency versions, seed, data subsets, class/sampler settings, preprocessing, or protocol to make resume happen. Confirm the selected epoch, exposures, sampler state, metrics, stopping reason, and absence of repeated completed work. If compatibility fails, stop and investigate rather than treating it as success.
+
+After at least one genuine `best.pt` exists, measure batch-1 fp32 extraction on a fixed, documented **non-test private image**:
+
+```bash
+.venv-cuda/bin/python scripts/benchmark.py \
+  --checkpoint "$output/best.pt" \
+  --image /absolute/path/to/private/validation-image.png \
+  --device cuda:0 --precision fp32 --warmup 10 --iterations 50 \
+  --num-threads 4 --output runs/deit-meta-quarter-s42/fp32-batch1.json
+```
+
+Keep the same image/conditions for the subsequent identical 25% ImageNet/seed-42 SHViT and stock ConvNeXt baselines. Record the PBS job ID, Git/diff identity, Python/CUDA/package versions, GPU model, data/protocol hashes, stderr/stdout, stopping/resume behavior, and actual host/GPU observations. These profiles are not yet full-run cost estimates. Use the documented validation calibration/open-set commands for validation-only analysis; do not select `--split test` or final-test flags.
+
+### After this first run
+
+1. If CUDA, checkpoint, and bounded resume work, run equivalent bounded DeiT/SHViT/ConvNeXt baselines and compare observed resource needs. A single seed/partial run is not an architecture conclusion.
+2. Verify the cooperative stop and resume of a real PBS training job before relying on unattended execution. Keep the 20-hour application default or set an explicit pilot limit with 25% extra PBS walltime.
+3. Freeze the study plan with the common protocol and selected baseline rules, then schedule the 69 required runs plus the nine applicable matched controls sequentially with one writer per run.
+4. Run real retained-model occlusion/explanation studies and comparable benchmark conditions. Only after all choices are frozen should final test be scored once.
+5. Run optional subdivision experiments only after the required comparison and its conclusions are complete. A learned router, wider subdivision grids, and extra corruptions are not prerequisites.
+
+---
+
+# Historical baseline audit — `321fe42` (preserved)
+
 Reviewed: **2026-11-22**, Git revision `321fe42`, including the uncommitted additions in `plan.md`.
 
 For implementation and execution status on `upgrade`, see [TODO.md](TODO.md).
 
 This assessment distinguishes **software that exists and is tested** from **experiments that have actually been run**. The latter distinction matters: a working training/evaluation pipeline is not yet evidence that the assignment's research questions have been answered.
+
+**Historical status only:** statements such as “not implemented,” “currently disabled,” or “76 tests” below refer to the original audit and may now be superseded by the current snapshot above and `UPGRADE_HANDOFF.md`. They are retained to preserve the original assessment and audit trail.
 
 ## Executive summary
 
