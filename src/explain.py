@@ -114,8 +114,8 @@ def _selector_artifact(model):
             "source": "Separate explicit keyed encoding for selector diagnostics", "draws": records}
 
 
-def score_maps(model, images, targets, *, keys=(), content_masks=None):
-    """Positive input-gradient contributions to cosine versus a fixed gallery vector."""
+def score_maps(model, images, targets, *, keys=(), content_masks=None, with_input_gradient=False):
+    """Positive gradient-times-input attribution and optional absolute input sensitivity."""
     model.eval()
     device = next(model.parameters()).device
     with torch.enable_grad():
@@ -128,6 +128,8 @@ def score_maps(model, images, targets, *, keys=(), content_masks=None):
         similarity = (embedding * targets.detach().to(device).clone()).sum(dim=1)
         gradient, = torch.autograd.grad(similarity.sum(), inputs)
         ranking = (gradient * inputs).sum(1).clamp_min(0).detach().cpu()
+    if with_input_gradient:
+        return ranking, gradient.abs().sum(1).detach().cpu()
     return ranking
 
 
