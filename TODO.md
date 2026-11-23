@@ -8,8 +8,9 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 
 - The default study has **72 ready runs and 6 conditional width variants**; the matched CNN control is enabled and its configuration is tested. An explicitly separate optional preset, `configs/studies/finger_vein_subdivision.yaml`, adds six DeiT subdivision runs while preserving the original core entries and run IDs.
 - Focused study tests passed **3/3**, including default-plan preservation, explicit `none/random/guided` analysis selection, and synthetic subdivision training/evaluation/benchmarking/reporting.
-- The subdivision suite passed **12/12** before the latest extraction-mask compatibility correction.
-- The latest repository-wide run in `/tmp/upgrade-full-3.log` was **97 tests with one failure**, not a green run. It found an inactive-selector mask-contract regression in ordinary extraction. The source now retains the original returned mask shape, but this fix still requires a new complete discovery run.
+- The preprocessing suite passed **7/7** and the subdivision suite passed **12/12** after the extraction-mask compatibility correction.
+- The latest repository-wide run in `/tmp/upgrade-full-5.log` passed all **97 tests in 34.165 seconds**. Previous full logs reproduced an inactive-selector raw-image mask-shape regression; ordinary returned masks now remain `[B,1,H,W]`, while active-selector paths alone perform singleton-channel normalization.
+- The bulk implementation is committed at `2417989`. The subsequently staged compatibility fix and status/audit documents must be included in a published follow-up commit before that later tree can be independently checked out and reviewed; bare `2417989` is not the green revision.
 - There are **no completed full required experiment runs, real occlusion/explanation study results, comparative real-GPU benchmarks, or real final-test scores**. Synthetic tests and tiny-data pipeline checks are not biometric-performance evidence.
 
 ## 1. Correct evaluation, statistics, and one-source-of-truth reporting
@@ -59,10 +60,10 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 
 ## 6. Verification and documentation
 
-- [~] Preserve fast offline regression coverage and add the new statistics/cache/relocation/subdivision tests. Integrate-cache, final-gate, profile, synthetic-training, optional study, and CLI regressions exist. **Restore a green repository-wide discovery run after the latest `src/extraction.py` compatibility correction and report its actual count/timing.**
+- [x] Preserve fast offline regression coverage and add the new statistics/cache/relocation/subdivision tests. Integrate-cache, final-gate, profile, synthetic-training, optional study, and CLI regressions exist. **The complete offline discovery run now passes 97/97 tests in 34.165 seconds**, with preprocessing 7/7 and subdivision 12/12 focused reruns after the latest mask-contract correction.
 - [~] Run CPU synthetic end-to-end and local cached-pretrained model checks; these have been exercised. Add and run optional real-GPU smoke tests for CUDA/AMP/scaler resume, attention captures, dynamic shapes, memory behavior, timing synchronization, and mixed precision.
-- [ ] Refresh `current-state.md`, README/jobs documentation, and stale `plan.md` section 14. Distinguish original audit findings, new implementation, focused tests, full-suite evidence, and unexecuted experiments; do not leave implemented modules described as missing.
-- [ ] Perform final integration cleanup/review, including inactive-selector backward compatibility and dead/prototype-path checks, then commit only after the complete suite and relevant CLIs pass.
+- [~] Add a current handoff snapshot to `current-state.md`, `UPGRADE_HANDOFF.md`, and an explicitly ignored AI-context `project.md`; refresh README/jobs documentation and stale `plan.md` section 14. Keep the original audit findings in their historical section rather than silently replacing them with current implementation claims. Distinguish focused tests, full-suite evidence, and unexecuted experiments.
+- [~] Complete final narrow-constructor/dead/prototype-path review and documentation cleanup. Inactive-selector backward compatibility has been restored and exercised by the 7/7 preprocessing and 97/97 full-suite runs. Incorporate the new fix and handoff into a follow-up commit before handing off the branch.
 
 Command for the full CPU suite:
 

@@ -140,7 +140,8 @@ def extract(model, source, *, with_geometry=False, batch_size=None, occlusion=No
             images, content_masks, geometries = prepare_images(source[start:start+size], model.preprocessing)
             if content_masks.ndim != 4 or content_masks.shape[1] != 1:
                 raise ValueError("Prepared image masks must have shape B x 1 x H x W")
-            content_masks = content_masks[:, 0]
+            if getattr(model, "selector", {}).get("mode", "none") != "none":
+                content_masks = content_masks[:, 0]
         if dataset:
             keys = [sample["sample_key"] for sample in samples]
         else:
