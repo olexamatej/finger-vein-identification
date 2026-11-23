@@ -12,7 +12,7 @@ from typing import Any
 import torch
 
 
-def verification_curve(pair_scores: torch.Tensor, genuine: torch.Tensor) -> dict[str, Any]:
+def verification_curve(pair_scores: torch.Tensor, genuine: torch.Tensor, *, include_curves=True) -> dict[str, Any]:
     """Compute an exact ROC/DET curve and a linearly interpolated descriptive EER."""
     scores = pair_scores.detach().to(device="cpu", dtype=torch.float64).flatten()
     genuine = genuine.detach().to(device="cpu", dtype=torch.bool).flatten()
@@ -58,16 +58,17 @@ def verification_curve(pair_scores: torch.Tensor, genuine: torch.Tensor) -> dict
             eer_threshold = float(thresholds[index] + fraction * (thresholds[index + 1] - thresholds[index]))
         else:
             eer_threshold = None
-    return {
-        "roc": {"fmr": fmr.tolist(), "tmar": (1 - fnmr).tolist(),
-                "threshold": [float(value) if torch.isfinite(value) else None for value in thresholds]},
-        "det": {"fmr": fmr.tolist(), "fnmr": fnmr.tolist(),
-                "threshold": [float(value) if torch.isfinite(value) else None for value in thresholds]},
+    result = {
         "eer": eer,
         "eer_threshold": eer_threshold if eer_threshold is None or math.isfinite(eer_threshold) else None,
         "fmr_resolution": 1 / impostor.numel(),
         "fnmr_resolution": 1 / real.numel(),
     }
+    if include_curves:
+        threshold_rows = [None, *unique_scores.tolist(), None]
+        result["roc"] = {"fmr": fmr.tolist(), "tmar": (1 - fnmr).tolist(), "threshold": threshold_rows}
+        result["det"] = {"fmr": fmr.tolist(), "fnmr": fnmr.tolist(), "threshold": threshold_rows}
+    return result
 
 
 def cmc_curve(ranks: torch.Tensor, gallery_size: int | None = None) -> list[float | None]:
@@ -103,7 +104,8 @@ def _database_replicates(raw: dict[str, Any], samples: int, seed: int) -> list[d
         raise ValueError("raw score people and probe rows differ")
     try:
         pair_probe, identities = pairs["probe"], raw["probes"]["identities"]
-        known = torch.tensor([identity in set(raw["gallery"]["identities"]) for identity in identities], dtype=torch.bool)
+        gallery = set(raw["gallery"]["identities"])
+        known = torch.tensor([identity in gallery for identity in identities], dtype=torch.bool)
     except KeyError as exc:
         raise ValueError(f"invalid raw score artifact: missing {exc}") from exc
     genuine = pairs["genuine"].to(torch.bool)
@@ -118,15 +120,15 @@ def _database_replicates(raw: dict[str, Any], samples: int, seed: int) -> list[d
     nearest_correct = torch.tensor([
         nearest == identity for nearest, identity in zip(probes["nearest_identities"], identities)
     ], dtype=torch.bool)
+    pair_groups = probe_groups[pair_probe]
+    real_reject = (~accepted)[genuine]
+    impostor_accept = accepted[~genuine]
     for _ in range(samples):
         counts = torch.bincount(torch.randint(len(unique_people), (len(unique_people),), generator=generator),
                                 minlength=len(unique_people))
         # Pair groups are always the probe person; no fabricated independence from pair count.
-        pair_groups = probe_groups[pair_probe]
         real_rows = genuine
         impostor_rows = ~genuine
-        real_reject = (~accepted & genuine)[real_rows].to(torch.float64)
-        impostor_accept = accepted[impostor_rows].to(torch.float64)
         known_rows = known
         unknown_rows = ~known
         replicate = {
@@ -134,7 +136,7 @@ def _database_replicates(raw: dict[str, Any], samples: int, seed: int) -> list[d
             "fmr": _weighted_mean(impostor_accept, pair_groups[impostor_rows], counts),
             "rank1": _weighted_mean((ranks == 1)[known_rows].to(torch.float64), probe_groups[known_rows], counts),
             "rank5": _weighted_mean(((ranks > 0) & (ranks <= 5))[known_rows].to(torch.float64),
-                                    probe_groups[known_rows], counts),
+                                    probe_groups[known_rows], counts) if len(gallery) >= 5 else None,
             "dir": _weighted_mean((probe_accepted & nearest_correct & known)[known_rows].to(torch.float64),
                                   probe_groups[known_rows], counts),
             "fpir": _weighted_mean(probe_accepted[unknown_rows].to(torch.float64), probe_groups[unknown_rows], counts),
@@ -161,7 +163,7 @@ def bootstrap_people(databases: dict[str, dict[str, Any]], samples: int = 100,
     replicates: dict[str, list[dict[str, float | None]]] = {}
     for database in sorted(databases):
         digest = hashlib.blake2b(database.encode(), digest_size=8).digest()
-        db_seed = seed + int.from_bytes(digest, "little")
+        db_seed = (seed + int.from_bytes(digest, "little")) % 2**64
         replicates[database] = _database_replicates(databases[database], samples, db_seed)
     result: dict[str, dict[str, Any]] = {}
     # Store macro means as ordinary replicate dictionaries for shared quantile handling.

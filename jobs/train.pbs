@@ -23,6 +23,15 @@ args+=(--override "$job_tmp/runtime.yaml")
 if [[ -n ${JOB_CALIBRATION_PROTOCOL:-} ]]; then
     args+=(--calibration-protocol "$JOB_CALIBRATION_PROTOCOL")
 fi
+if [[ -n ${JOB_MAX_WALL_HOURS:-} ]]; then
+    args+=(--max-wall-hours "$JOB_MAX_WALL_HOURS")
+fi
+if [[ -n ${JOB_DATA_ROOT:-} ]]; then
+    args+=(--data-root "$JOB_DATA_ROOT")
+fi
+if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+    args+=(--data-manifest "$JOB_DATA_MANIFEST")
+fi
 
 mkdir -p "$JOB_OUTPUT"
 # Hold this lock for the lifetime of the training process.

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import torch
 
-from src.artifacts import value_hash, write_text_once, write_torch_once
+from src.artifacts import sha256, value_hash, write_text_once, write_torch_once
+from src.caching import sha256_bytes
 from src.statistics import bootstrap_people, cmc_curve, verification_curve
 
 RATES = ("fmr", "fnmr", "rank1", "rank5", "dir", "fpir", "unknown_rejection", "eer")
@@ -93,8 +94,11 @@ def calibrate(bundle, checkpoint_sha256: str, target_fmr):
             "score_convention": "cosine_accept_ge", "databases": thresholds}
 
 
-def load_calibration(path, checkpoint_sha256: str, *, preprocessing_id=None):
-    artifact = json.loads(Path(path).read_text(encoding="utf-8"))
+def load_calibration(path, checkpoint_sha256: str, *, preprocessing_id=None, file_sha256=None):
+    content = Path(path).read_bytes()
+    if file_sha256 is not None and sha256_bytes(content) != file_sha256:
+        raise ValueError("Saved calibration differs from the frozen final-test bytes")
+    artifact = json.loads(content)
     check_calibration(artifact, checkpoint_sha256, preprocessing_id)
     return artifact
 
@@ -110,7 +114,7 @@ def check_calibration(artifact, checkpoint_sha256, preprocessing_id=None):
         raise ValueError("Calibration must contain finite per-database thresholds")
 
 
-def _raw_metrics(protocol, threshold):
+def _raw_metrics(protocol, threshold, *, include_curves=True, include_eer=True):
     """Materialize compact pair/rank facts once; all reported rates derive from them."""
     scores, pair_scores, genuine = _scores(protocol)
     gallery, probes = protocol["gallery"], protocol["probes"]
@@ -130,7 +134,7 @@ def _raw_metrics(protocol, threshold):
     nearest_identities = [gallery_ids[order[position]] for position in nearest_indices]
     probe_accepted = nearest_scores >= threshold
     pair_accepted = pair_scores >= threshold
-    people = list(probes.get("people", [Path(key).parent.name or key for key in probes["sample_keys"]]))
+    people = probes.get("people")
     raw = {
         "probes": {**{key: value for key, value in probes.items() if key != "embeddings"},
                    "people": people, "ranks": rank_numbers, "accepted": probe_accepted,
@@ -147,8 +151,8 @@ def _raw_metrics(protocol, threshold):
     unknown_accepts = int((probe_accepted & ~known).sum())
     nearest_correct = torch.tensor([nearest == identity and enrolled
                                     for nearest, identity, enrolled in zip(nearest_identities, probe_ids, known.tolist())])
-    statistics = verification_curve(pair_scores, genuine)
-    curve = cmc_curve(rank_numbers, len(gallery_ids))
+    statistics = (verification_curve(pair_scores, genuine, include_curves=include_curves)
+                  if include_eer and genuine_count and impostor_count else {})
     metrics = {
         "threshold": threshold, "gallery_size": len(gallery_ids),
         "genuine_pairs": genuine_count, "impostor_pairs": impostor_count,
@@ -158,16 +162,19 @@ def _raw_metrics(protocol, threshold):
         "fmr_resolution": 1 / impostor_count if impostor_count else None,
         "known_probes": known_count, "unknown_probes": unknown_count,
         "rank1": rank1_count / known_count if known_count else None,
-        "rank5": curve[4] if curve and len(gallery_ids) >= 5 else None,
+        "rank5": int(((rank_numbers <= 5) & known).sum()) / known_count
+        if known_count and len(gallery_ids) >= 5 else None,
         "dir": int((probe_accepted & nearest_correct).sum()) / known_count if known_count else None,
         "unknown_accepted": unknown_accepts,
         "fpir": unknown_accepts / unknown_count if unknown_count else None,
         "unknown_rejection": 1 - unknown_accepts / unknown_count if unknown_count else None,
-        "eer": statistics["eer"], "eer_threshold": statistics["eer_threshold"],
-        "fnmr_resolution": statistics["fnmr_resolution"],
-        "roc": statistics["roc"], "det": statistics["det"], "cmc": curve,
-        "independent_probe_people": len(set(people)),
+        "eer": statistics.get("eer"), "eer_threshold": statistics.get("eer_threshold"),
+        "fnmr_resolution": 1 / genuine_count if genuine_count else None,
+        "independent_probe_people": len(set(people)) if people is not None else None,
     }
+    if include_curves:
+        metrics.update(roc=statistics.get("roc"), det=statistics.get("det"),
+                       cmc=cmc_curve(rank_numbers, len(gallery_ids)))
     return metrics, raw
 
 
@@ -187,7 +194,7 @@ def _macro(results):
 
 
 def evaluate_with_scores(bundle, calibration, checkpoint_sha256: str, *, bootstrap=0, bootstrap_seed=0,
-                         include_curves=True):
+                         include_curves=True, include_eer=True):
     _check_protocol(bundle)
     check_calibration(calibration, checkpoint_sha256, bundle["preprocessing_id"])
     missing = bundle["databases"].keys() - calibration["databases"].keys()
@@ -196,11 +203,10 @@ def evaluate_with_scores(bundle, calibration, checkpoint_sha256: str, *, bootstr
     results, raw = {}, {}
     for database, protocol in bundle["databases"].items():
         results[database], raw[database] = _raw_metrics(
-            protocol, calibration["databases"][database]["threshold"])
-        if not include_curves:
-            for key in ("roc", "det", "cmc"):
-                results[database].pop(key)
-    uncertainty = bootstrap_people(raw, samples=bootstrap, seed=bootstrap_seed)
+            protocol, calibration["databases"][database]["threshold"],
+            include_curves=include_curves, include_eer=include_eer)
+    uncertainty = (bootstrap_people(raw, samples=bootstrap, seed=bootstrap_seed)
+                   if all(value["probes"]["people"] is not None for value in raw.values()) else {})
     for database, intervals in uncertainty.items():
         target = results.get(database)
         if target is not None:
@@ -230,16 +236,26 @@ def write_raw_scores(path, result, raw):
                "preprocessing_id": result["preprocessing_id"], "split": result["split"],
                "score_convention": "cosine_accept_ge", "databases": raw}
     path = Path(path)
-    from src.artifacts import sha256
-    if path.exists():
-        existing = torch.load(path, map_location="cpu", weights_only=True)
-        identity = ("version", "checkpoint_sha256", "protocol_id", "calibration_protocol_id",
-                    "calibration_sha256", "preprocessing_id", "split", "score_convention")
-        if any(existing.get(key) != payload[key] for key in identity) or "databases" not in existing:
-            raise ValueError(f"Raw-score artifact has incompatible provenance: {path}")
-    else:
-        write_torch_once(path, payload)
+    if not path.exists():
+        try:
+            write_torch_once(path, payload)
+        except FileExistsError:
+            pass
+        else:
+            return {"path": str(path), "sha256": sha256(path)}
+    existing = torch.load(path, map_location="cpu", weights_only=True)
+    if not _same_scores(existing, payload):
+        raise ValueError(f"Raw-score artifact differs in provenance or contents: {path}")
     return {"path": str(path), "sha256": sha256(path)}
+
+
+def _same_scores(left, right):
+    if isinstance(right, dict):
+        return (isinstance(left, dict) and left.keys() == right.keys()
+                and all(_same_scores(left[key], value) for key, value in right.items()))
+    if isinstance(right, torch.Tensor):
+        return isinstance(left, torch.Tensor) and left.dtype == right.dtype and torch.equal(left, right)
+    return left == right
 
 
 def write_result(path, result):
@@ -354,7 +370,8 @@ def make_validator(bundle, target_fmr, calibration_bundle=None):
         telemetry = {"selection": embeddings.get("telemetry", {}),
                      "calibration_shared": shared, "calibration": calibration_embeddings.get("telemetry", {})}
         calibration = calibrate(calibration_embeddings, "current-training-model", target_fmr)
-        result = evaluate(embeddings, calibration, "current-training-model")
+        result = evaluate(embeddings, calibration, "current-training-model",
+                          include_curves=False, include_eer=False)
         metrics = result["macro"]
         if any(row[key] is None for row in result["databases"].values() for key in ("fnmr", "rank1")):
             raise ValueError("Each validation database needs genuine pairs and known probes")

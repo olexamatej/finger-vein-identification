@@ -1,9 +1,11 @@
 import io
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -77,6 +79,18 @@ class CachingTests(unittest.TestCase):
             torch.save(payload, path)
             with self.assertRaises(ValueError):
                 read(root, "preprocessed-v1", identity)
+
+    def test_concurrent_writers_share_one_cache_slot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ready = Barrier(2)
+            def publish(_):
+                ready.wait(timeout=5)
+                return write(root, 2, "preprocessed-v1", {"sample": 1}, {"value": 1})
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(list(pool.map(publish, range(2))), [True, True])
+            self.assertTrue(write(root, 2, "preprocessed-v1", {"sample": 2}, {"value": 2}))
+            self.assertFalse(write(root, 2, "preprocessed-v1", {"sample": 3}, {"value": 3}))
 
     def test_explanations_reuse_bound_payload_without_changing_output(self):
         with tempfile.TemporaryDirectory() as temp:

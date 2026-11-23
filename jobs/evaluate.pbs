@@ -27,7 +27,14 @@ if [[ $mode == evaluate ]]; then
     args+=(--calibration "$JOB_CALIBRATION")
 fi
 if [[ $split == test ]]; then
-    args+=(--final-test)
+    : "${JOB_FINAL_MANIFEST:?Set JOB_FINAL_MANIFEST to the frozen final-test.json}"
+    args+=(--final-test --final-manifest "$JOB_FINAL_MANIFEST")
+fi
+if [[ -n ${JOB_DATA_ROOT:-} ]]; then
+    args+=(--data-root "$JOB_DATA_ROOT")
+fi
+if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+    args+=(--data-manifest "$JOB_DATA_MANIFEST")
 fi
 if [[ -n ${JOB_OVERRIDE:-} ]]; then
     args+=(--override "$JOB_OVERRIDE")

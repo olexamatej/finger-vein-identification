@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 import torch
+from src.artifacts import write_text_once
 
 from src.config import PROJECT_ROOT
 from src.data import fingerprint, read_manifest
@@ -153,9 +154,13 @@ def prepare_protocols(config, splits=("val", "test")):
                 protocol["protocol_id"] = fingerprint(protocol)
                 name = f"{split}-{kind}" if pool == "shared" else f"{split}-{pool}-{kind}"
                 path = output / f"{name}.json"
-                if path.exists() and json.loads(path.read_text()) != protocol:
+                if not path.exists():
+                    try:
+                        write_text_once(path, json.dumps(protocol, sort_keys=True) + "\n")
+                    except FileExistsError:
+                        pass
+                if json.loads(path.read_text()) != protocol:
                     raise ValueError("Saved protocol differs; do not overwrite frozen assignments")
-                path.write_text(json.dumps(protocol, sort_keys=True) + "\n")
                 paths[name] = str(path)
     return paths
 

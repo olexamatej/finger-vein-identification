@@ -77,7 +77,8 @@ disjoint validation pools, set `JOB_VALIDATION` to the selection closed
 protocol and `JOB_CALIBRATION_PROTOCOL` to the calibration closed protocol.
 Use the latter in the separate calibration job too. Eval JSON outputs require
 a fresh path. For final test scoring, pass `JOB_SPLIT=test,JOB_FINAL_TEST=1`
-with a frozen test protocol and the saved validation calibration. To pass the
+and `JOB_FINAL_MANIFEST` with the frozen study's `final-test.json`, test protocol
+and saved validation calibration. To pass the
 rectangle or explanation options, set `JOB_OCCLUSION_PERCENT` and
 `JOB_OCCLUSION_RECTANGLES`, or `JOB_VERIFY_EXPLANATIONS=attention` or `score`.
 
@@ -87,6 +88,12 @@ last. For evaluation this override is restricted to extraction batch size as
 in the normal CLI. `JOB_THREADS` defaults to 4 and controls the training
 runtime and shell thread defaults. Evaluators also restore the checkpoint's
 PyTorch thread count, so allocate enough CPU cores for that checkpoint.
+
+Set `JOB_MAX_WALL_HOURS` for either training wrapper below the PBS walltime,
+with margin for setup, the first epoch, validation and storage. This soft
+budget uses observed epoch costs after the first epoch. Resubmit with a new
+budget to resume. For a staged dataset, set `JOB_DATA_ROOT` and optionally
+`JOB_DATA_MANIFEST` to the relocated copy of the original data.
 
 ## Run a study
 

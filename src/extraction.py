@@ -33,7 +33,10 @@ def encode(model, images, batch_size=None, *, timing=None, keys=(), content_mask
         if selector_content_masks is not None and (not isinstance(selector_content_masks, torch.Tensor) or
                                                    tuple(selector_content_masks.shape) != (len(images), images.shape[-2], images.shape[-1])):
             raise ValueError("Selector content masks must match images")
-    if getattr(model, "selector", {}).get("mode", "none") != "none":
+        if not keys:
+            # Derive from content before batching, so the same tensor keeps its draws.
+            from src.caching import sha256_tensor
+            keys = [sha256_tensor(image)["sha256"] for image in images]
         model.selector_trace = []
     chunks = []
     traces = []
@@ -135,13 +138,11 @@ def extract(model, source, *, with_geometry=False, batch_size=None, occlusion=No
                 if stages is not None:
                     stages["occlusion_seconds"] = stages.get("occlusion_seconds", 0) + time.perf_counter() - occlusion_started
         else:
+            images, content_masks, geometries = prepare_images(source[start:start+size], model.preprocessing)
             if stages is not None:
                 stages["preprocessing_seconds"] = stages.get("preprocessing_seconds", 0) + time.perf_counter() - started
-            images, content_masks, geometries = prepare_images(source[start:start+size], model.preprocessing)
             if content_masks.ndim != 4 or content_masks.shape[1] != 1:
                 raise ValueError("Prepared image masks must have shape B x 1 x H x W")
-            if getattr(model, "selector", {}).get("mode", "none") != "none":
-                content_masks = content_masks[:, 0]
         if dataset:
             keys = [sample["sample_key"] for sample in samples]
         else:

@@ -66,6 +66,11 @@ def validate_config(config):
         if not isinstance(legacy, dict) or legacy.keys() != {"enabled"} or legacy["enabled"] is not False:
             raise ValueError("occlusion.enabled was removed; use evaluation CLI options for occlusion")
     defaults = _read_yaml(PROJECT_ROOT / "configs/base.yaml")
+    if isinstance(config.get("runtime"), dict):
+        for key in ("num_workers", "persistent_workers", "prefetch_factor", "pin_memory"):
+            config["runtime"].setdefault(key, defaults["runtime"][key])
+    if isinstance(config.get("selector"), dict):
+        config["selector"] = {**defaults["selector"], **config["selector"]}
     schema = deepcopy(defaults)
     schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None, patch_transfer=None)
     schema["preprocessing"].update({k: None for k in
@@ -101,6 +106,8 @@ def validate_config(config):
     if m["num_classes"] is not None:
         _number("model.num_classes", m["num_classes"], 1, integer=True)
     _text("model.checkpoint_revision", m["checkpoint_revision"], optional=True)
+    if m["initialization"] == "scratch":
+        m["checkpoint_revision"] = None
     # No hand-maintained timm argument allowlist.
     if not all(isinstance(k, str) for k in m["kwargs"]):
         raise ValueError("model.kwargs keys must be timm argument names")

@@ -29,12 +29,14 @@ def attention_maps(model, images, *, keys=(), content_masks=None):
     if subdivided:
         content_masks = content_masks.to(images.device) if content_masks is not None else None
         backbone.set_selector_context(keys, content_masks, draw=0)
-        backbone.base_only = True  # Base grid, not a mistakenly reshaped subtoken sequence.
         # Never attach a stale previous encoding's selection to this base map.
         model.last_selector_draws = []
         model.selector_trace = []
     grids = {}
     with ExitStack() as stack, torch.inference_mode():
+        if subdivided:
+            stack.callback(setattr, backbone, "base_only", getattr(backbone, "base_only", False))
+            backbone.base_only = True
         if method == "deit_cls_rollout":
             height, width = backbone.patch_embed.dynamic_feat_size(images.shape[-2:])
             prefix = backbone.num_prefix_tokens
@@ -190,7 +192,8 @@ def export_explanations(model, image_paths, directory, *, targets=None, score_ta
             if getattr(model, "selector", {}).get("mode", "none") != "none":
                 # Selector traces come from this explicitly separate encoding;
                 # the backbone ranking above is always the original base grid.
-                model.encode(images, keys=keys, content_masks=selector_content)
+                with torch.inference_mode():
+                    model.encode(images.to(next(model.parameters()).device), keys=keys, content_masks=selector_content)
         else:
             ranking = score_maps(model, images, targets[index:index + 1], keys=keys, content_masks=selector_content)
             grids = {}

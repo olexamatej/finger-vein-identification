@@ -9,7 +9,9 @@ initializations: [scratch, imagenet]
 data_fractions: [0.25, 0.5, 1.0]
 seeds: [42, 67, 69]
 baseline: {input_size: 224, embedding_dim: 256}
-overrides: {}
+overrides:
+  protocol:
+    validation_calibration_fraction: 0.5
 resolution:
   input_sizes: [288]
   initialization: imagenet
@@ -36,11 +38,18 @@ subdivision:
     rounding: ceil
     eligibility: any_content_pixel
 analysis:
-  models: [deit_tiny, shvit_s1, convnext_femto]
-  initialization: imagenet
-  data_fraction: 1.0
-  input_size: 224
-  embedding_dim: 256
-  selector: [none, random, guided]
-  occlusion: true
-  explanations: true
+  - models: [deit_tiny, shvit_s1, convnext_femto]
+    initialization: imagenet
+    data_fraction: 1.0
+    input_size: 224
+    embedding_dim: 256
+    selector: [none, random, guided]
+    occlusion: true
+    explanations: true
+  - models: [deit_tiny, shvit_s1, convnext_matched]
+    initialization: scratch
+    data_fraction: 1.0
+    input_size: 224
+    embedding_dim: 256
+    occlusion: true
+    explanations: false

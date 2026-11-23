@@ -36,8 +36,7 @@ DEFAULT_SELECTOR = {
 def adapt_patch16_to_patch8(backbone, *, input_size):
     """Copy and explicitly resample a released patch-16 projection to patch 8.
 
-    Call *before* pretrained loading. timm omits the shape-incompatible patch
-    projection from that load; all other compatible pretrained tensors remain.
+    Call after constructing the source topology and loading any pretrained weights.
     Returns reproducible adaptation evidence, not an assertion of recognition.
     """
     from src.caching import sha256_tensor

@@ -396,7 +396,9 @@ Create these entry points:
   all retained variants have frozen-protocol evaluation and reports; the 2026
   random/guided extension works, with a documented router outcome or fallback.
 
-## 14. Remaining work: handoff summary
+## 14. Historical handoff summary
+
+This records the pre-upgrade snapshot. See [TODO.md](TODO.md) for current status.
 
 The training/data/protocol foundation is implemented. Complete these evaluation
 and automation features alongside the first baseline training runs:

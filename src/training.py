@@ -18,6 +18,7 @@ from src.losses import embedding_loss
 from src.models import build_model
 from src.benchmark import parameter_gate
 from src.tracking import log_epoch, tracking_run
+from src.subdivision import selector_settings
 
 
 def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None,
@@ -72,7 +73,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     environment_path = output / "environment.json"
     if environment_path.exists():
         if binding(json.loads(environment_path.read_text())) != binding(environment):
-            raise ValueError("Resume requires identical Python/package versions and dependency lock; use a matching environment")
+            raise ValueError("Resume requires the recorded code, Python/package versions and dependency lock. "
+                             "Use the original checkout/environment or start a new run if provenance was not recorded.")
     else:
         write_text_once(environment_path, json.dumps(environment, indent=2, sort_keys=True, allow_nan=False) + "\n")
     observations = getattr(loader, "runtime_observations", None)
@@ -90,6 +92,14 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     if resume:
         model, checkpoint = load_model(resume, str(device), extraction_batch_size=config["runtime"]["extraction_batch_size"])
         expected = checkpoint["config"]
+        if checkpoint.get("environment_binding") != binding(environment):
+            raise ValueError("Checkpoint lacks matching executable and dependency provenance; use the original version.")
+        if selector_settings(config) != selector_settings(expected):
+            raise ValueError("Resume must use the saved selector settings")
+        requested_revision = config["model"]["checkpoint_revision"]
+        if (config["model"]["initialization"] == "imagenet" and requested_revision is not None
+                and requested_revision != expected["model"]["checkpoint_revision"]):
+            raise ValueError("Resume must use the saved pretrained checkpoint revision")
         if expected.get("input_kind") != ("synthetic" if synthetic else "manifest"):
             raise ValueError("Resume input kind/provenance contract differs")
         if expected.get("validation") and (validate is None or getattr(validate, "metadata", None) != expected["validation"]):
@@ -111,6 +121,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                             selector=config.get("selector")).to(device)
     torch.set_num_threads(config["runtime"]["num_threads"])
     deadline = wall_deadline if wall_deadline is not None else (checkpoint or {}).get("wall_deadline")
+    checkpoint_metadata = {"wall_deadline": deadline, "environment_binding": binding(environment)}
     resolved = {**config, "input_kind": "synthetic" if synthetic else "manifest", "model": {**config["model"], "checkpoint_revision": model.checkpoint_revision}}
     gate = parameter_gate(config, model)
     atomic_write_text(output / "parameter-gate.json", json.dumps(gate, indent=2, allow_nan=False) + "\n")
@@ -155,9 +166,12 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         for epoch in range(start, end):
             resuming_validation = pending is not None
             # Validation is never interrupted between measuring candidates and publishing best/latest.
-            if not resuming_validation and deadline is not None and time() >= deadline:
-                stopped_reason = "wall_deadline"
-                break
+            if not resuming_validation and deadline is not None:
+                previous_seconds = max((item["seconds"] + item.get("validation_seconds", 0)
+                                        + item.get("checkpoint_seconds", 0) for item in history), default=0)
+                if time() + previous_seconds >= deadline:
+                    stopped_reason = "wall_deadline"
+                    break
             improved = False
             due = validate is not None and ((epoch + 1) % interval == 0 or epoch + 1 == epochs)
             if resuming_validation:
@@ -210,10 +224,11 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                 history.append(row)
                 scheduler.step()
                 # Recovery revalidates this exact epoch before advancing; no update is lost or repeated.
+                checkpoint_began = perf_counter()
                 save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
                                 epoch, history, best, loader,
-                                extra={"validation_pending": ({"epoch": epoch} if due else None),
-                                       "wall_deadline": deadline})
+                                extra={**checkpoint_metadata, "validation_pending": ({"epoch": epoch} if due else None)})
+                row["checkpoint_seconds"] = perf_counter() - checkpoint_began
             if due:
                 validation_began = perf_counter()
                 model.eval()
@@ -235,13 +250,16 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     row["validation_telemetry"] = telemetry
                 pending = None
             log_epoch(run, row)
-            save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
-                            epoch, history, best, loader,
-                            extra={"validation_pending": None, "wall_deadline": deadline})
+            checkpoint_began = perf_counter()
             if improved:
                 save_checkpoint(output / "best.pt", model, optimizer, scheduler, scaler, resolved,
                                 epoch, history, best, loader,
-                                extra={"validation_pending": None, "wall_deadline": deadline})
+                                extra={**checkpoint_metadata, "validation_pending": None})
+            if due:
+                save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
+                                epoch, history, best, loader,
+                                extra={**checkpoint_metadata, "validation_pending": None})
+            row["checkpoint_seconds"] = row.get("checkpoint_seconds", 0) + perf_counter() - checkpoint_began
             atomic_write_text(output / "history.json", json.dumps(history, indent=2, allow_nan=False) + "\n")
             if deadline is not None and time() >= deadline:
                 stopped_reason = "wall_deadline"
@@ -249,6 +267,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
         else:
             if end < epochs:
                 stopped_reason = "epoch_boundary"
+        atomic_write_text(output / "history.json", json.dumps(history, indent=2, allow_nan=False) + "\n")
         stopping = {"version": 1, "reason": stopped_reason, "last_saved_epoch": history[-1]["epoch"] if history else None,
                     "best_validation_epoch": best_epoch,
                     "best_selection": list(best) if best is not None else None,

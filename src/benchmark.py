@@ -66,8 +66,6 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precis
         raise ValueError(f"Unsupported benchmark device: {device}")
 
     process_rss_before = _process_peak_rss()
-    if device.type == "cuda":
-        torch.cuda.reset_peak_memory_stats(device)
 
     from src.caching import sha256_file
     image_sha256 = sha256_file(image_path)
@@ -83,7 +81,19 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precis
     images = cpu_images.to(device=device, dtype=dtype)
     if images.ndim != 4 or images.shape[0] != 1:
         raise ValueError("Benchmark needs exactly one image")
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     extraction = _measure_latency(lambda: encode_tensor(images), warmup, iterations, synchronize=synchronize)
+    memory = {
+        "scope": "Resident batch-1 encode including baseline allocations and warmup, before FLOP profiling",
+        "device_peak_allocated_bytes": torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None,
+        "device_peak_reserved_bytes": torch.cuda.max_memory_reserved(device) if device.type == "cuda" else None,
+        "device_allocated_bytes": torch.cuda.memory_allocated(device) if device.type == "cuda" else None,
+        "device_reserved_bytes": torch.cuda.memory_reserved(device) if device.type == "cuda" else None,
+        "process_peak_rss_bytes": _process_peak_rss(),
+        "process_peak_rss_before_bytes": process_rss_before,
+        "model_parameter_bytes": sum(p.numel() * p.element_size() for p in model.parameters()),
+    }
     transfer = _measure_latency(lambda: cpu_images.to(device=device, dtype=dtype), warmup, iterations,
                                 synchronize=synchronize)
     def end_to_end():
@@ -101,17 +111,6 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precis
     flops = counter.get_total_flops()
     if not isinstance(flops, int) or flops <= 0:
         raise ValueError("Compute profiler did not count model operations; do not compare zero FLOPs")
-    if device.type == "cuda":
-        memory = {"device_peak_allocated_bytes": torch.cuda.max_memory_allocated(device),
-                  "device_peak_reserved_bytes": torch.cuda.max_memory_reserved(device),
-                  "device_allocated_bytes": torch.cuda.memory_allocated(device),
-                  "device_reserved_bytes": torch.cuda.memory_reserved(device)}
-    else:
-        memory = {"device_peak_allocated_bytes": None, "device_peak_reserved_bytes": None,
-                  "device_allocated_bytes": None, "device_reserved_bytes": None}
-    memory["process_peak_rss_bytes"] = _process_peak_rss()
-    memory["process_peak_rss_before_bytes"] = process_rss_before
-    memory["model_parameter_bytes"] = sum(p.numel() * p.element_size() for p in model.parameters())
     return {
         "embedding": extraction, "preprocessing": preprocessing, "device_transfer": transfer,
         "end_to_end": complete,

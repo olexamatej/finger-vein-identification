@@ -2,6 +2,7 @@ extends: ../base.yaml
 model:
   name: deit_tiny
   timm_name: deit_tiny_patch16_224.fb_in1k
+  checkpoint_revision: 80e968688553f219e4a86f940ed945a23709c16f
   feature_dim: 192  # Keep equal to kwargs.embed_dim.
   kwargs:
     dynamic_img_size: true

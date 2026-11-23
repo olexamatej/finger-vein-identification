@@ -2,12 +2,14 @@
 import contextlib
 import csv
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
 import yaml
 
+from scripts.evaluate import main as evaluate_cli
 from scripts.reproduce_results import main
 from src.config import PROJECT_ROOT
 from src.data import make_training_loader
@@ -26,7 +28,7 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(sum("core" in run["groups"] for run in plan["runs"]), 54)
         self.assertEqual(sum("resolution" in run["groups"] for run in plan["runs"]), 18)
         self.assertEqual(sum("matched" in run["groups"] for run in plan["runs"]), 9)
-        self.assertEqual(sum(analysis_selected(run, plan["analysis"]) for run in plan["runs"]), 9)
+        self.assertEqual(sum(analysis_selected(run, plan["analysis"]) for run in plan["runs"]), 18)
         self.assertEqual(len(plan["embedding"]["dimensions"]), 2)
         self.assertEqual(plan, build_plan(path))
 
@@ -44,8 +46,8 @@ class StudyTests(unittest.TestCase):
             self.assertTrue(all(run["config"]["model"]["initialization"] == "imagenet" for run in runs))
             self.assertTrue(all(run["config"]["selector"]["mode"] == mode for run in runs))
             self.assertEqual(len({run["config"]["runtime"]["seed"] for run in runs}), 3)
-        self.assertEqual(sum(analysis_selected(run, extended["analysis"]) for run in extended["runs"]), 15)
-        self.assertEqual(sum(analysis_selected(run, original["analysis"]) for run in original["runs"]), 9)
+        self.assertEqual(sum(analysis_selected(run, extended["analysis"]) for run in extended["runs"]), 24)
+        self.assertEqual(sum(analysis_selected(run, original["analysis"]) for run in original["runs"]), 18)
 
     def test_cli_resumes_selects_width_freezes_test_and_reports_without_data(self):
         with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
@@ -60,6 +62,8 @@ class StudyTests(unittest.TestCase):
                                 "data_fraction": 1, "input_sizes": [224], "embedding_dim": 8,
                                 "selector": {"fraction": 0.1, "subdivision_factor": 2, "inference_draws": 1}},
                 "embedding": {"candidates": ["deit"], "dimensions": [4], "data_fraction": 1},
+                "analysis": {"models": ["deit"], "initialization": "scratch", "data_fraction": 1,
+                             "input_size": 224, "embedding_dim": 8, "selector": "random", "occlusion": False},
                 "overrides": {"model": {"kwargs": {"depth": 1}},
                               "parameter_gate": {"enabled": False},
                               "data": {"root": str(root), "manifest": str(root / "manifest.csv"),
@@ -81,6 +85,12 @@ class StudyTests(unittest.TestCase):
 
             phase("plan", "--manifest", str(manifest))
             plan = read_json(study / "study.json")
+            data_manifest = root / "manifest.csv"
+            original = data_manifest.read_bytes()
+            data_manifest.write_bytes(original + b"\n")
+            with self.assertRaisesRegex(ValueError, "manifest_sha256"):
+                phase("train")
+            data_manifest.write_bytes(original)
             entry = plan["runs"][0]
             directory = run_dir(study, entry)
             paths = study_protocols(study, entry["config"], "val")
@@ -99,7 +109,11 @@ class StudyTests(unittest.TestCase):
             rejected("evaluate", "--split", "test", "--final-test")
             self.assertFalse((study / "test-protocols.json").exists())
             phase("evaluate")
-            phase("select")
+            relocated = root / "relocated"
+            relocated.mkdir()
+            data_manifest.rename(relocated / data_manifest.name)
+            phase("select", "--data-root", str(relocated))
+            (relocated / data_manifest.name).rename(data_manifest)
             selection = read_json(study / "embedding-selection.json")
             self.assertEqual(len(selection["runs"]), 3)
             self.assertEqual(sum("core" in run["groups"] and "embedding" in run["groups"]
@@ -108,7 +122,23 @@ class StudyTests(unittest.TestCase):
             phase("train")
             phase("evaluate")
             phase("evaluate", "--split", "test", "--final-test")
-            self.assertEqual(len(read_json(study / "final-test.json")["runs"]), 3)
+            frozen_path = study / "final-test.json"
+            frozen = read_json(frozen_path)
+            self.assertEqual(len(frozen["runs"]), 3)
+            self.assertEqual(frozen["runs"].keys(), frozen["calibrations"].keys())
+            self.assertTrue(any(study.glob("runs/*/explanations-test-closed.json")))
+            changed_calibration = root / "changed-calibration.json"
+            artifact = read_json(directory / "calibration.json")
+            artifact["databases"]["fv_usm"]["threshold"] = 1.01
+            changed_calibration.write_text(json.dumps(artifact))
+            protocol_path = study / frozen["test_protocols"]["test-closed"]["path"]
+            standalone = ["--mode", "evaluate", "--split", "test", "--final-test", "--final-manifest",
+                          str(frozen_path), "--checkpoint", str(directory / "best.pt"), "--input",
+                          str(protocol_path), "--output", str(root / "standalone.json")]
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+                evaluate_cli([*standalone, "--calibration", str(changed_calibration)])
+            self.assertIn("checkpoint and calibration together", error.getvalue())
+            evaluate_cli([*standalone, "--calibration", str(directory / "calibration.json")])
             probe = root / rows[0]["path"]
             phase("benchmark", "--image", str(probe), "--warmup", "0", "--iterations", "2")
             (root / "manifest.csv").unlink()
@@ -122,6 +152,8 @@ class StudyTests(unittest.TestCase):
             self.assertEqual(sum(row["selector_mode"] == "random" for row in macros), 4)
             self.assertTrue(all(row["completed"] == row["planned"] == "1" for row in macros))
             self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
+            self.assertTrue((report / "roc-test-closed-fv_usm.png").is_file())
+            self.assertTrue((report / "det-test-closed-fv_usm.png").is_file())
             self.assertTrue((report / "latency-1.png").is_file())
 
 

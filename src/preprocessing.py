@@ -126,11 +126,11 @@ def preprocessing_id(settings: dict) -> str:
     return hashlib.sha256(json.dumps(deterministic, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _uniform(radius):
-    return float(torch.empty(1).uniform_(-radius, radius)) if radius else 0.0
+def _uniform(radius, generator=None):
+    return float(torch.empty(1).uniform_(-radius, radius, generator=generator)) if radius else 0.0
 
 
-def prepare_image(image: Image.Image, preprocessing: dict, *, training=False):
+def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, generator=None):
     image = ImageOps.exif_transpose(image).convert("L")
     original_width, original_height = image.size
     roi = preprocessing.get("roi")
@@ -158,8 +158,8 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False):
     width, height = image.size
     augmentation = preprocessing.get("augmentation", {})
     active = training and augmentation.get("enabled", False)
-    brightness = 1 + _uniform(augmentation["brightness"]) if active else 1.0
-    contrast = 1 + _uniform(augmentation["contrast"]) if active else 1.0
+    brightness = 1 + _uniform(augmentation["brightness"], generator) if active else 1.0
+    contrast = 1 + _uniform(augmentation["contrast"], generator) if active else 1.0
     if brightness != 1:
         image = ImageEnhance.Brightness(image).enhance(brightness)
     if contrast != 1:
@@ -184,8 +184,9 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False):
         content[:, background] *= masking["background_gain"]
     tensor[:, top:top + new_height, left:left + new_width] = content
     mask[:, top:top + new_height, left:left + new_width] = True
-    angle = _uniform(augmentation["rotation_degrees"]) if active else 0.0
-    translate = [round(_uniform(augmentation["translation_fraction"]) * size) for _ in range(2)] if active else [0, 0]
+    angle = _uniform(augmentation["rotation_degrees"], generator) if active else 0.0
+    translate = [round(_uniform(augmentation["translation_fraction"], generator) * size)
+                 for _ in range(2)] if active else [0, 0]
     if angle or any(translate):
         tensor = TF.affine(tensor, angle, translate, 1.0, [0.0, 0.0], interpolation=InterpolationMode.BILINEAR, fill=0)
         mask = TF.affine(mask.float(), angle, translate, 1.0, [0.0, 0.0], interpolation=InterpolationMode.NEAREST, fill=0).bool()

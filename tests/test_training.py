@@ -112,6 +112,31 @@ class TrainingTests(unittest.TestCase):
             self.assertTrue((root / "best.pt").is_file())
             self.assertIsNone(torch.load(root / "latest.pt", weights_only=True)["validation_pending"])
 
+    def test_interrupted_best_publication_keeps_validation_pending(self):
+        from src.checkpoints import save_checkpoint
+
+        def interrupted(path, *args, **kwargs):
+            if path.name == "best.pt":
+                raise OSError("failed best checkpoint write")
+            save_checkpoint(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cfg = config()
+            cfg["training"]["max_epochs"] = 1
+            validate = lambda model: {"fnmr": .2, "rank1": .7}
+            with patch("src.training.save_checkpoint", side_effect=interrupted):
+                with self.assertRaisesRegex(OSError, "best checkpoint"):
+                    train(cfg, loader(), root, validate=validate, synthetic=True)
+            self.assertEqual(torch.load(root / "latest.pt", weights_only=True)["validation_pending"], {"epoch": 0})
+            _, history = train(cfg, loader(), root, validate=validate, synthetic=True, resume=root / "latest.pt")
+            self.assertEqual(len(history), 1)
+            self.assertTrue((root / "best.pt").is_file())
+            changed = copy.deepcopy(cfg)
+            changed["selector"]["mode"] = "random"
+            with self.assertRaisesRegex(ValueError, "selector settings"):
+                train(changed, loader(), root, validate=validate, synthetic=True, resume=root / "latest.pt")
+
     def test_validation_selects_best_and_matching_uses_embeddings(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
