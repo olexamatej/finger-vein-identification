@@ -7,7 +7,8 @@ Status key — `[ ]` pending, `[x]` complete for the stated scope, `[~]` partial
 ## Current checkpoint
 
 - The MetaCentrum study trained all **72 initial configurations and 6 embedding-width variants** for 200 epochs each. All 78 have `best.pt`, `latest.pt` and per-epoch validation history. All 69 training jobs and the embedding-selection job returned exit code 0. [MetaCentrum audit](runs/audit-23-11-2026-.md)
-- **78 of 78** runs have standalone closed-set and open-set validation, checkpoint-specific calibration and raw scores. The study completed **18 occlusion analyses** and **nine explanation-deletion analyses** in both protocols. Matched inference benchmarks are pending. The study has **0 held-out test-score exports**. [Validation results](docs/vysledky-validacie.md)
+- **78 of 78** runs have standalone closed-set and open-set validation, checkpoint-specific calibration and raw scores. The study completed **18 occlusion analyses** and **nine explanation-deletion analyses** in both protocols. The study has **0 held-out test-score exports**. [Validation results](docs/vysledky-validacie.md)
+- The matched inference benchmark is complete for **36 checkpoints in 12 full-data settings**. One RTX 2080 Ti allocation covered all three seeds with a fixed validation image, FP32 and four CPU threads. [Latency and memory results](docs/benchmark-latencie.md)
 - The separate optional `configs/studies/finger_vein_subdivision.yaml` preset adds six DeiT subdivision runs. Short patch-8 and random/guided subdivision variants passed in the GPU smoke matrix. The six full optional runs are pending. [Pilot and profiling results](runs/audit-23-11-2026-.md#piloty)
 - Focused study tests passed **3/3**, including default-plan preservation, explicit `none/random/guided` analysis selection, and synthetic subdivision training/evaluation/benchmarking/reporting.
 - The preprocessing suite passed **7/7** and the subdivision suite passed **12/12** after the extraction-mask compatibility correction.
@@ -42,7 +43,7 @@ Status key — `[ ]` pending, `[x]` complete for the stated scope, `[~]` partial
 - [x] Add a single prediction/demo result with an embedding artifact and row reference, explicit accepted/unknown decision, nearest identity/person and score, accepted identity/person compatibility fields, calibration identity, and optional explanation paths.
 - [x] Separate resident `model.encode()`, preprocessing, device-transfer, and end-to-end timings; support fp32/bf16/fp16, record memory observations, and count FLOPs with an explicit batch-1 scope. Do not infer MACs by dividing FLOPs by two or describe profiler sums as full wall time.
 - [~] Test fixed-map deletion, source binding, cache tampering, defensive copies, and base-grid versus selector-map explanations. Remaining work includes broader real-model/source-hook fidelity checks, real explanation-masking experiments, and cautious interpretation of limited-scope attention/positive-gradient maps.
-- [ ] Measure retained models on identical real hardware and generate accuracy/latency/memory/compute/training-cost comparisons; CPU profiler fixtures do not establish production resource requirements.
+- [x] Measured the retained models on one GPU and recorded validation accuracy, latency, inference memory, compute counts and observed training cost. Training cost comes from the original heterogeneous training allocations. [Benchmark tables](docs/benchmark-latencie.md)
 
 ## 4. Tokenization and optional DeiT extension
 
@@ -64,7 +65,7 @@ Status key — `[ ]` pending, `[x]` complete for the stated scope, `[~]` partial
 ## 6. Verification and documentation
 
 - [x] Cover statistics, cache concurrency, relocation, subdivision, the frozen final-test gate and interruption while publishing the best checkpoint in the offline CPU suite.
-- [~] CPU synthetic end-to-end and local cached-pretrained model checks passed. MetaCentrum exercised FP16/BF16 training, 224 and 288 px inputs, DeiT resume and memory profiling. Focused real-GPU validation of attention captures and timing synchronization remains.
+- [x] CPU end-to-end and local cached-pretrained model checks passed. MetaCentrum exercised FP16/BF16 training, 224 and 288 px inputs, DeiT resume, GPU explanation capture and synchronized CUDA benchmark timing. [Validation](docs/vysledky-validacie.md) · [Benchmark](docs/benchmark-latencie.md)
 - [x] Mark the original audit and plan handoff as historical. Document frozen inputs, standalone test authorization, and PBS runtime overrides in README and the jobs guide.
 - [~] Keep the DeiT subdivision adapter scoped to its supported topology and verify the full inference and benchmark path on real hardware.
 
@@ -92,7 +93,7 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 
 - [x] GPU — Exported standalone calibration, closed/open validation and raw scores for the remaining **66 runs**, for **78** complete runs in total. [Validation results](docs/vysledky-validacie.md)
 - [x] GPU — Completed the frozen validation analyses for **18 occlusion runs** and **nine explanation-deletion runs** in both protocols. The 12 IDs with existing clean exports reused their saved calibration and scores. [Occlusion and explanation results](docs/vysledky-validacie.md#oklúzie)
-- [ ] GPU — Benchmark the retained comparison cohort with matched GPU, precision, CPU threads and non-test input.
+- [x] GPU — Benchmarked the retained comparison cohort with matched GPU, precision, CPU threads and validation input. All 36 formal measurements passed their provenance checks. [Benchmark results](docs/benchmark-latencie.md)
 - [ ] CPU — Generate the validation report. Decide the baseline and width with full validation, including open-set metrics, and freeze the final comparisons, checkpoints, protocols and calibration.
 - [ ] GPU — Run held-out test scoring for the full frozen **78-run** list with `JOB_FINAL_TEST=1` and the saved validation thresholds.
 - [ ] CPU — Regenerate the final report from test outputs and collect the new artifacts.

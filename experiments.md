@@ -2,7 +2,7 @@
 
 **Code inventory** — reviewed at `ea7e9f0`. **Execution status** — MetaCentrum jobs submitted on 23 November 2026, with artifacts audited on 24 November.
 
-**All 78 formal trainings completed 200 epochs.** Each has a best checkpoint, a latest checkpoint and per-epoch validation history. Standalone closed-set and open-set validation is complete for **12 of 78** runs. Held-out test scoring, formal robustness and explanation analyses, and matched inference benchmarks are pending. [MetaCentrum audit](runs/audit-23-11-2026-.md), [execution by iteration](#9-execution-by-iteration), [remaining tasks](TODO.md#7-real-experiments-and-deliverables).
+**All 78 formal trainings completed 200 epochs.** Standalone closed-set and open-set validation is complete for all 78 runs, with 18 occlusion analyses and nine explanation-deletion analyses in both protocols. Inference latency and memory were measured for 36 full-data checkpoints on the same GPU. The final validation review and held-out test scoring are pending. [MetaCentrum audit](runs/audit-23-11-2026-.md) · [Validation results](docs/vysledky-validacie.md) · [Inference benchmark](docs/benchmark-latencie.md) · [Remaining tasks](TODO.md#7-real-experiments-and-deliverables)
 
 Primary sources:
 
@@ -311,7 +311,7 @@ Before comparing models, freeze and use the same:
 
 For subdivision benchmarks, the same explicit stable key and prepared content mask feed latency and FLOP calls. Random draws remain inside the measured work. Guided inference must include its base-attention pass; a plain backbone timing is not a fair subdivision timing.
 
-**Status** — A40 training profiles and formal run training/validation timing, memory and sampler telemetry are available. PBS-reported walltime totals 119.0 GPU-hours across the 69 formal training jobs. Matched inference latency, memory and compute comparisons remain pending. [Training resource profile](runs/audit-23-11-2026-.md#trening)
+**Status** — The matched FP32 inference benchmark measured 36 checkpoints on one RTX 2080 Ti using one validation image and four CPU threads. The tables pair observed latency, memory and counted FLOPs with validation metrics and training telemetry. PBS-reported walltime totals 119.0 GPU-hours across the 69 formal training jobs. [Inference benchmark](docs/benchmark-latencie.md) · [Training resource profile](runs/audit-23-11-2026-.md#trening)
 
 ### 6.2 Operational stress tests, not recognition benchmarks
 
@@ -429,7 +429,7 @@ MetaCentrum verified CUDA AMP smoke (`25887593.pbs-m1.metacentrum.cz`), all six 
 
 The verified formal output is `~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein` on MetaCentrum. It contains the 78 completed runs and the embedding-selection record.
 
-The next submission is standalone validation for the remaining 66 run IDs using the existing `best.pt` checkpoints and frozen validation protocols. The job plan also covers missing analysis outputs for 12 IDs with existing clean validation, matched inference benchmarks, and held-out test scoring after the final freeze. [Submission plan](plan.md#17-remaining-metacentrum-jobs)
+Standalone validation, the scheduled analyses and the matched inference benchmark are complete. The next phase reviews the combined validation results and freezes the final comparisons before held-out scoring. [Execution plan](plan.md#17-remaining-metacentrum-jobs)
 
 ### Training counts
 

@@ -23,6 +23,8 @@ Ide o 18 konfigurácií pre oklúziu a 9 pre overenie máp. Každá vybraná kon
 
 Priebeh a výsledky formálnej validačnej fázy sú evidované v samostatnom dokumente. [Validácia, oklúzie a mapy pozornosti](vysledky-validacie.md)
 
+Na jednom GPU sme zmerali latenciu a pamäť všetkých 36 checkpointov s plnými tréningovými dátami. Tabuľky spájajú výpočtové náklady s validačnou kvalitou pri jednotlivých architektúrach, rozlíšeniach a šírkach embeddingu. [Benchmark latencie a pamäte](benchmark-latencie.md)
+
 ### Voliteľné experimenty
 
 - Subdivízia DeiT má náhodný a pozornosťou riadený variant, každý s troma seedmi. Oba prešli krátkym GPU pilotom. Voliteľný plán rozširuje základné DeiT porovnanie o šesť tréningov. [Voliteľný plán](../configs/studies/finger_vein_subdivision.yaml)
@@ -56,7 +58,7 @@ Snímka z **23. 11. 2026 o 19:29 CET**. MetaCentrum prijalo 63 GPU jobov pre prv
 | Oklúzia | Pre typ a intenzitu uviesť priemerný pokles oproti čistej sonde, variabilitu umiestnení a dosiahnuté percentá. |
 | Interpretácia | Pridať povolené príklady máp a výsledky mazania top/bottom/random. Vyhodnotiť priebeh žilovej kresby, okraje a výplň. |
 | Kalibrácia a finálny test | Pre každú databázu uviesť prah, počet pravých a nepravých párov, skutočné FMR a FNMR a open-set DIR/FPIR. Priložiť makropriemery a intervaly. |
-| Meranie nákladov | Latencia jedného embeddingu so vstupom už na zariadení aj od načítania obrazu, pri rovnakom hardvéri, presnosti, vlákne a protokole merania. Podľa dostupnosti uviesť pozorovanú pamäť a FLOPs. |
+| Meranie nákladov | Hotové meranie mediánu a p95 latencie, špičky pamäte, parametrov a FLOPs pri zhodnom hardvéri aj postupe. [Namerané hodnoty](benchmark-latencie.md) |
 | Odporúčanie | Zdôvodniť, kedy zisk v rozpoznávaní alebo odolnosti vyváži latenciu a pamäť transformera. Uviesť podmienky, pri ktorých CNN dosiahla podobnú kvalitu s menšími nákladmi, ak to výsledky potvrdia. |
 
 Na záver k číslam doplníme skupinu, z ktorej pochádzajú, dátovú množinu, seed, checkpoint a hardvérovú konfiguráciu. Tým zostane jasné, čo sa dá priamo porovnávať. [Generátor reportov](../src/reporting.py) · [Kroky reprodukcie](reprodukovatelnost.md)

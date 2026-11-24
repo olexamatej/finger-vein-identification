@@ -535,28 +535,21 @@ when implementing this deployment milestone.
 
 Continue the existing frozen study at
 `~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein`.
-All required training is complete. The evaluation and benchmark phases below
-use the saved `best.pt` checkpoints.
+All required training, standalone validation and matched inference benchmarks
+are complete. Final evaluation uses the saved `best.pt` checkpoints.
 
-1. **GPU — Complete validation and the scheduled analyses.** Run
-   `JOB_MODE=evaluate,JOB_SPLIT=val` with `JOB_RUN_ID` for each run that needs
-   output. The 66 missing clean validation exports cover 42 core, nine matched
-   CNN, nine resolution and six embedding-width runs. Each needs
-   checkpoint-specific calibration, closed/open metrics and raw scores.
-   The frozen analysis rules also require occlusion for 18 runs and
-   explanation-deletion for nine of those runs, in both protocols. Six of the
-   66 clean-export runs also need occlusion, and three of those six need
-   explanation-deletion. The other 12 already have clean exports. Run the same
-   validation mode on those 12 IDs to add occlusion and, for six of them,
-   explanation-deletion. The evaluator verifies and reuses their saved clean
-   outputs and thresholds. With one ID per job, this is 78 targeted
-   validation submissions in total.
-2. **GPU — Benchmark the retained comparison cohort.** Run
-   `JOB_MODE=benchmark` with the retained run IDs and a fixed non-test image.
-   Keep hardware, precision, CPU threads, warmup and measured iterations
-   consistent, preferably in one allocation. Record deployed parameters,
-   FLOPs, resident and end-to-end latency, and peak memory. Choose the run IDs
-   on validation and record the cohort before submitting this phase.
+1. **Complete — Validation, occlusion and explanation deletion.** All 78
+   checkpoints have calibration, closed/open metrics and raw scores. The 18
+   occlusion runs and nine explanation-deletion runs are complete in both
+   protocols. Twenty-one GPU jobs covered the matrix and reused the 12
+   existing clean validations. [Validation results](docs/vysledky-validacie.md)
+2. **Complete — Matched inference latency and memory benchmark.** A single
+   RTX 2080 Ti allocation measured 36 checkpoints from 12 full-data settings
+   across all three seeds. The frozen cohort used one FV-USM validation image,
+   FP32, four CPU threads, batch size one, 30 warmup iterations and 200 measured
+   iterations. The report records resident and end-to-end median/p95 latency,
+   peak allocator memory, deployed parameters, counted FLOPs and observed
+   training cost. [Benchmark results](docs/benchmark-latencie.md)
 3. **CPU — Generate and review the validation report.** Run `JOB_MODE=report`
    after the GPU phases. Check coverage and provenance, compare FNMR,
    rank-1, DIR and FPIR across seeds, then freeze the final comparisons,
@@ -576,12 +569,11 @@ use the saved `best.pt` checkpoints.
 
 Reporting can also run locally from the downloaded study artifacts.
 
-Use the frozen source checkout, environment and validation protocols for these
-jobs. If staging data to scratch, pass a valid `JOB_DATA_ROOT` with the
-unchanged prepared manifest. Measure clean validation, occlusion and explanation
-deletion on representative run IDs from the queue before assigning walltime to
-the remaining jobs. Use the project's below-24-hour PBS walltime limit and
-leave the configured headroom. [Study job commands](jobs/README.md#run-a-study)
+Use the frozen source checkout, environment and protocols for scoring. If
+staging data to scratch, pass a valid `JOB_DATA_ROOT` with the unchanged
+prepared manifest. Size the remaining jobs from the measured validation and
+analysis runtimes. Keep every PBS walltime below 24 hours with the configured
+headroom. [Study job commands](jobs/README.md#run-a-study)
 
 The six full random/guided subdivision trainings belong to the optional study.
 Schedule them only if retained after the required comparisons. The separate

@@ -8,6 +8,7 @@ Pracovný náčrt dokumentácie k projektu. Skúmame, pri akom množstve trénin
 - [Vybrané modely](modely.md) opisujú rozdiely medzi DeiT-Tiny, SHViT-S1 a oboma variantmi ConvNeXt.
 - [Metodika](metodika.md) pokrýva dáta, predspracovanie, tréning, validáciu, oklúzie a interpretáciu.
 - [Experimenty a výsledky](experimenty.md) uvádzajú formálnu maticu, vykonané testy a štruktúru finálnych výsledkov.
+- [Benchmark latencie a pamäte](benchmark-latencie.md) uvádza porovnateľné merania 36 checkpointov a ich validačnú kvalitu.
 - [Spustenie a reprodukcia](reprodukovatelnost.md) opisujú používateľský program, výstupné súbory a skripty na vytvorenie tabuliek a grafov.
 
 ## Získanie dát
@@ -16,4 +17,4 @@ O prístup k dátovým sadám požiadajte vedúceho projektu a použite spôsob 
 
 ## Stav náčrtu
 
-Metodika a prvá matica sú uzamknuté. Piloty overili spustenie tréningu, validáciu a uloženie checkpointov. Formálne výsledky, porovnávacie meranie latencie a záverečné odporúčanie budú doplnené po dokončení štúdie. [Stav behov a dôkazy](experimenty.md)
+Tréning, formálna validácia, analýzy oklúzií a máp aj benchmark latencie a pamäte sú dokončené. Ďalšie kroky pokrývajú spoločné vyhodnotenie, výber finálnych porovnaní a test. [Stav behov a dôkazy](experimenty.md)
