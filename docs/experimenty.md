@@ -25,6 +25,8 @@ Priebeh a výsledky formálnej validačnej fázy sú evidované v samostatnom do
 
 Na jednom GPU sme zmerali latenciu a pamäť všetkých 36 checkpointov s plnými tréningovými dátami. Tabuľky spájajú výpočtové náklady s validačnou kvalitou pri jednotlivých architektúrach, rozlíšeniach a šírkach embeddingu. [Benchmark latencie a pamäte](benchmark-latencie.md)
 
+Pre finálny test je uzamknutých 78 checkpointov a 46 párových porovnaní. Referencie pre architektúry používajú 224 px a 256 rozmerov. Preferovaná šírka predtrénovaného DeiT je 512. [Validačné rozhodnutia a manifesty](porovnania-validacia.md)
+
 ### Voliteľné experimenty
 
 - Subdivízia DeiT má náhodný a pozornosťou riadený variant, každý s troma seedmi. Oba prešli krátkym GPU pilotom. Voliteľný plán rozširuje základné DeiT porovnanie o šesť tréningov. [Voliteľný plán](../configs/studies/finger_vein_subdivision.yaml)

@@ -2,7 +2,7 @@
 
 **Code inventory** — reviewed at `ea7e9f0`. **Execution status** — MetaCentrum jobs submitted on 23 November 2026, with artifacts audited on 24 November.
 
-**All 78 formal trainings completed 200 epochs.** Standalone closed-set and open-set validation is complete for all 78 runs, with 18 occlusion analyses and nine explanation-deletion analyses in both protocols. Inference latency and memory were measured for 36 full-data checkpoints on the same GPU. The final validation review and held-out test scoring are pending. [MetaCentrum audit](runs/audit-23-11-2026-.md) · [Validation results](docs/vysledky-validacie.md) · [Inference benchmark](docs/benchmark-latencie.md) · [Remaining tasks](TODO.md#7-real-experiments-and-deliverables)
+**All 78 formal trainings completed 200 epochs.** Standalone closed-set and open-set validation is complete for all 78 runs, with 18 occlusion analyses and nine explanation-deletion analyses in both protocols. Inference latency and memory were measured for 36 full-data checkpoints on the same GPU. The validation review verified the report and locked the checkpoint, calibration, protocol and comparison manifests. Held-out scoring is the next phase. [MetaCentrum audit](runs/audit-23-11-2026-.md) · [Validation results](docs/vysledky-validacie.md) · [Inference benchmark](docs/benchmark-latencie.md) · [Frozen comparisons](docs/porovnania-validacia.md)
 
 Primary sources:
 
@@ -114,7 +114,7 @@ After selection:
 
 The selection file binds the expanded run set to the original plan ID. A partly trained or deadline-stopped run is not sufficient: selection requires completed training and closed-set validation linked to the best checkpoint.
 
-**Status** — The 12 validation candidates were evaluated and selected DeiT-Tiny with ImageNet initialization. All six new width runs trained. Full closed/open exports cover the three reused d=256 baselines. The six d=128 and d=512 exports and the final width decision are pending. [Paired width comparisons](runs/audit-23-11-2026-.md#trening)
+**Status** — The 12 validation candidates selected DeiT-Tiny with ImageNet initialization. All nine width-study runs have closed/open validation. The preferred width is d=512, with d=256 retained for matched architectural comparisons. [Paired width results](docs/porovnania-validacia.md#voľba-šírky-embeddingu)
 
 ### 3.4 Unique-run accounting
 
@@ -429,7 +429,7 @@ MetaCentrum verified CUDA AMP smoke (`25887593.pbs-m1.metacentrum.cz`), all six 
 
 The verified formal output is `~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein` on MetaCentrum. It contains the 78 completed runs and the embedding-selection record.
 
-Standalone validation, the scheduled analyses and the matched inference benchmark are complete. The next phase reviews the combined validation results and freezes the final comparisons before held-out scoring. [Execution plan](plan.md#17-remaining-metacentrum-jobs)
+Standalone validation, the scheduled analyses, the matched inference benchmark and the final comparison review are complete. The manifests bind held-out scoring to the existing checkpoints, protocols and calibration. [Frozen comparisons](docs/porovnania-validacia.md) · [Execution plan](plan.md#17-remaining-metacentrum-jobs)
 
 ### Training counts
 
@@ -437,12 +437,12 @@ Standalone validation, the scheduled analyses and the matched inference benchmar
 |---|---|---:|---:|---|
 | 0 | Prepare data, protocols, CUDA and PBS. Measure letterbox padding | — | — | Setup complete |
 | 1 | Run GPU pilots, finish the padding audit and freeze the study recipe | — | — | Complete |
-| 2 | Core and matched CNN at seed 42 | 21/21 | 4/21 | Training complete |
-| 3 | Repeat the same settings at seeds 67 and 69 | 42/42 | 8/42 | Training complete |
-| 4 | Train the 288 px and selected embedding-width variants | 15/15 | 0/15 new runs | Training complete, final width decision pending |
-| 5 | Audit occlusion, explanations and matched inference cost | — | — | Pending |
-| 6 | Freeze final choices, score held-out test data and generate the report | — | — | Pending |
-| | **Total** | **78/78** | **12/78** | **66 standalone validation exports pending** |
+| 2 | Core and matched CNN at seed 42 | 21/21 | 21/21 | Complete |
+| 3 | Repeat the same settings at seeds 67 and 69 | 42/42 | 42/42 | Complete |
+| 4 | Train the 288 px and selected embedding-width variants | 15/15 | 15/15 | Complete, d=512 preferred for DeiT |
+| 5 | Audit occlusion, explanations and matched inference cost | — | — | Complete |
+| 6 | Freeze final choices, score held-out test data and generate the report | — | — | Choices frozen, test and final report pending |
+| | **Total** | **78/78** | **78/78** | **Validation complete** |
 
 ### Iteration 0 — Data, validation and job setup
 
@@ -468,43 +468,37 @@ Recovery of interrupted formal runs across separate PBS allocations is a remaini
 
 ### Iteration 2 — First complete comparison at seed 42
 
-**Training complete.** All 18 core runs and three matched CNN runs finished, including the three **25% / ImageNet** baselines. Four full-data DeiT/SHViT candidates have calibration and both validation reports.
-
-The remaining 17 exports include all three initial 25% baselines. Review exclusions, exposure counts and target versus achieved FMR alongside the learning curves.
+**Complete.** All 18 core runs and three matched CNN runs finished with calibration and both validation reports, including the three **25% / ImageNet** baselines. Four full-data DeiT/SHViT candidates contributed to embedding-width selection.
 
 ### Iteration 3 — Replication at seeds 67 and 69
 
-**Training complete.** All 36 core and six matched CNN runs finished. Eight full-data DeiT/SHViT candidates have calibration and both validation reports. With the four seed-42 candidates, this satisfied the embedding-selection requirement.
-
-The remaining 34 exports will support paired seed deltas and per-database variability. Present stock CNN and parameter-matched scratch comparisons separately. Report training people, optimizer updates and image exposures for each data fraction.
+**Complete.** All 36 core and six matched CNN runs finished with calibration and both validation reports. Eight full-data DeiT/SHViT candidates contributed to embedding-width selection alongside the four seed-42 candidates. The comparison lock preserves the stock CNN and parameter-matched scratch contrasts. [Pairs by seed and database](docs/porovnania-validacia.md)
 
 ### Iteration 4 — Resolution and embedding width
 
-- **Resolution training complete.** All nine **288 / ImageNet / 100% / d=256** runs finished. Export standalone validation for these runs and for any missing 224 baselines. Interpret the result as the combined effect of input resolution and token count.
-- **Embedding-width training complete.** All six **d=128 and d=512** runs finished on ImageNet-initialized DeiT-Tiny. The three reused d=256 baselines have full validation. Export the six new runs before deciding the final width.
+- **Resolution comparison complete.** All nine **288 / ImageNet / 100% / d=256** runs and their 224 baselines have validation. The transformer contrast changes input resolution and token count together.
+- **Embedding-width comparison complete.** The six **d=128 and d=512** runs and three reused d=256 baselines have validation. The review selected d=512 for the DeiT candidate. [Width decision](docs/porovnania-validacia.md#voľba-šírky-embeddingu)
 
 ### Iteration 5 — Robustness, explanations and cost
 
-**Pending.** The archive has pilot padding and training resource data. Formal occlusion, explanation-deletion and matched inference outputs are still needed.
-
-- Audit the default **18 occlusion runs and nine explanation-deletion runs** in both protocols. The study orchestrator passes the analysis rules when evaluating matching checkpoints. Verify the four severities, two patterns, achieved coverage, clean galleries, frozen thresholds and top/bottom/random deletion controls.
+**Complete.** The audit verified **18 occlusion runs and nine explanation-deletion runs** in both protocols, including coverage, clean galleries, thresholds and deletion controls. The matched inference benchmark covers 36 checkpoints on one GPU. [Analysis results](docs/vysledky-validacie.md) · [Cost results](docs/benchmark-latencie.md)
 - **Recommended extension.** Add the 25% ImageNet occlusion grid at 224 and d=256 for all three architectures and seeds. This uses **nine existing checkpoints**. Compare both absolute performance and drops from clean within each fraction. For orchestration through the study evaluator, add its analysis rule before freezing the official plan in iteration 1.
 - **Optional training extension.** Compare **DeiT patch-8 vs. patch-16 at 224** using scratch, 100% data, d=256 and three seeds. The overlay exists and the patch-16 baselines are already in the matrix. This adds **three runs** in a supplementary ablation. Record whether it is included before freezing the final evaluation. Measure recognition, latency, memory and token count.
-- Benchmark retained checkpoints on the same hardware, image and precision. Report deployed parameters, extraction latency, memory and training cost. Consider ROI-constrained occlusion after checking finger masks by database, and use a common score attribution method if directly comparing explanation faithfulness. Leave equal-updates controls and SubViT to the remaining budget. Add a separately calibrated FPIR operating point only if the unknown-person and probe counts can support it.
+- Additional ROI-constrained occlusion, common score attribution, equal-updates controls, SubViT and an FPIR-specific operating point remain supplementary research. [Optional scope](#7-optional-and-auxiliary-experiments)
 
 **Ready for iteration 6 when** all retained validation analyses and resource comparisons are complete and the scope of supplementary experiments is fixed.
 
 ### Iteration 6 — Final test and reproducible report
 
-**Pending.** There are zero archived test-score exports for the formal runs. Finish validation and freeze the test scope, calibration and selection before scoring the held-out split.
+**Comparisons frozen.** The CPU review verified all 156 validation exports, the analysis tables and the benchmark. The held-out protocols have been prepared and there are zero test-score exports for the formal runs. [Review and manifest checksums](docs/porovnania-validacia.md)
 
-- Review completion markers, best-checkpoint hashes, calibration and protocol IDs, raw-score provenance and report warnings. Freeze the run list, primary comparisons, analysis rules and benchmark cohort. If increasing the bootstrap count for final intervals, predeclare it and reproduce the intervals from frozen scores.
+- Preserve the frozen run list, comparisons, analysis rules, benchmark cohort and 200 person-bootstrap resamples specified in the lock.
 - Run the held-out evaluation for the full frozen study. Apply the validation-calibrated thresholds to closed/open test scores and retained perturbations. Report achieved FMR/FNMR, rank-1, DIR/FPIR, per-database and macro results, paired deltas and uncertainty.
 - Generate reproducible tables and figures. Check the prediction demo with a fixed checkpoint and calibrated gallery, including the embedding, decision and explanation export. Base the recommendation on measured recognition, robustness and cost.
 
 ### Orchestrator commands
 
-Generated study artifacts under `runs/` are kept in the local archive. The tracked audit links to them. The commands below show the lifecycle for a fresh study. For the completed MetaCentrum trainings, point `--output` at the existing frozen study and use `--mode evaluate --split val` with the pending run IDs. [PBS guide](jobs/README.md)
+Generated study artifacts under `runs/` are kept in the study archive. The commands below show the lifecycle for a fresh study. The existing MetaCentrum study has completed validation and an immutable manifest for the held-out phase. [Execution plan](plan.md#17-remaining-metacentrum-jobs) · [PBS guide](jobs/README.md)
 
 ```bash
 export STUDY=runs/finger-vein-study

@@ -31,8 +31,9 @@ Galériu pripraví `infer.py enroll` zo snímok s identitami alebo z uloženého
 3. **Získať validačné výsledky.** `evaluate --split val` použije `best.pt` a disjunktnú validačnú kalibráciu, uloží obidva protokoly a podľa výberu v štúdii spustí oklúziu a mazanie. Pri dvanástich kandidátoch na šírku treba najprv získať ich closed-set validačný výsledok.
 4. **Spustiť zvolené šírky.** Režim `select` vytvorí `embedding-selection.json` so šiestimi novými ID. Nasleduje tréning a validácia týchto variantov.
 5. **Zmerať výpočtové náklady.** Režim `benchmark` použije rovnakú súkromnú netestovaciu snímku, batch 1, rovnaké rozlíšenie, hardvér, presnosť, počet vlákien, warmup a počet meraní. Meria prípravu obrázka, prenos, samotnú extrakciu aj celkovú latenciu oddelene. Výsledky eviduje podľa kohorty merania.
-6. **Uzamknúť záverečný test.** Režim `evaluate --split test --final-test` pre celý zoznam behov uloží `final-test.json` s hashmi modelov, kalibrácií a protokolov. Použije prahy z validácie.
-7. **Vygenerovať tabuľky a grafy.** Režim `report` alebo `plots` spracuje uložené výsledky. Súbor `warnings.json` uvedie chýbajúce vstupy, ktoré treba doplniť.
+6. **Uzamknúť porovnania a testovacie protokoly.** Štúdia má po validačnej kontrole `final-comparisons.json` so zvolenými porovnaniami a `final-test.json` s hashmi 78 checkpointov, kalibrácií a protokolov. [Rozhodnutia a kontrolné súčty](porovnania-validacia.md)
+7. **Vyhodnotiť záverečný test.** Režim `evaluate --split test --final-test` pre celý zoznam behov overí uzamknutý manifest a použije uložené validačné prahy.
+8. **Vygenerovať tabuľky a grafy.** Režim `report` alebo `plots` spracuje uložené výsledky. Súbor `warnings.json` uvedie chýbajúce vstupy, ktoré treba doplniť.
 
 [Orchestrátor experimentov](../scripts/reproduce_results.py) · [Príkazy štúdie](../experiments.md#orchestrator-commands) · [Meranie latencie](../src/benchmark.py)
 

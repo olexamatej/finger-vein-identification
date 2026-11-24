@@ -9,6 +9,7 @@ Status key — `[ ]` pending, `[x]` complete for the stated scope, `[~]` partial
 - The MetaCentrum study trained all **72 initial configurations and 6 embedding-width variants** for 200 epochs each. All 78 have `best.pt`, `latest.pt` and per-epoch validation history. All 69 training jobs and the embedding-selection job returned exit code 0. [MetaCentrum audit](runs/audit-23-11-2026-.md)
 - **78 of 78** runs have standalone closed-set and open-set validation, checkpoint-specific calibration and raw scores. The study completed **18 occlusion analyses** and **nine explanation-deletion analyses** in both protocols. The study has **0 held-out test-score exports**. [Validation results](docs/vysledky-validacie.md)
 - The matched inference benchmark is complete for **36 checkpoints in 12 full-data settings**. One RTX 2080 Ti allocation covered all three seeds with a fixed validation image, FP32 and four CPU threads. [Latency and memory results](docs/benchmark-latencie.md)
+- The validation review recomputed 156 exports and verified the integrated report. The final lock covers **78 checkpoints, 78 calibrations, two test protocols and 46 paired comparisons**. DeiT-Tiny uses 512 dimensions as the preferred width and 256 for matched comparisons. [Validation review and lock](docs/porovnania-validacia.md)
 - The separate optional `configs/studies/finger_vein_subdivision.yaml` preset adds six DeiT subdivision runs. Short patch-8 and random/guided subdivision variants passed in the GPU smoke matrix. The six full optional runs are pending. [Pilot and profiling results](runs/audit-23-11-2026-.md#piloty)
 - Focused study tests passed **3/3**, including default-plan preservation, explicit `none/random/guided` analysis selection, and synthetic subdivision training/evaluation/benchmarking/reporting.
 - The preprocessing suite passed **7/7** and the subdivision suite passed **12/12** after the extraction-mask compatibility correction.
@@ -94,13 +95,13 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 - [x] GPU — Exported standalone calibration, closed/open validation and raw scores for the remaining **66 runs**, for **78** complete runs in total. [Validation results](docs/vysledky-validacie.md)
 - [x] GPU — Completed the frozen validation analyses for **18 occlusion runs** and **nine explanation-deletion runs** in both protocols. The 12 IDs with existing clean exports reused their saved calibration and scores. [Occlusion and explanation results](docs/vysledky-validacie.md#oklúzie)
 - [x] GPU — Benchmarked the retained comparison cohort with matched GPU, precision, CPU threads and validation input. All 36 formal measurements passed their provenance checks. [Benchmark results](docs/benchmark-latencie.md)
-- [ ] CPU — Generate the validation report. Decide the baseline and width with full validation, including open-set metrics, and freeze the final comparisons, checkpoints, protocols and calibration.
-- [ ] GPU — Run held-out test scoring for the full frozen **78-run** list with `JOB_FINAL_TEST=1` and the saved validation thresholds.
+- [x] CPU — Completed the integrated validation report, selected the shared references and preferred width, and locked the comparisons, checkpoints, protocols and calibration. [Verified manifests and decisions](docs/porovnania-validacia.md)
+- [ ] GPU — Run held-out test scoring for the full frozen **78-run** list with `JOB_FINAL_TEST=1`, the existing final-test manifest and the saved validation thresholds.
 - [ ] CPU — Regenerate the final report from test outputs and collect the new artifacts.
 
 ### Remaining research decisions and checks
 
-- [~] The preflight measured letterbox coverage and generated example overlays. Inspection of real training samples and any retained automatic-ROI fallback or foreground coverage is still pending.
+- [x] The preflight measured letterbox coverage and generated overlays. A follow-up used 16 real training images and the resolved settings from all 78 runs to verify whole-image letterboxing and quantify affine border clipping. The final lock records the same preprocessing policy. [Validation lock](docs/porovnania-validacia.md#rozsah-finálneho-testu)
 - [~] The audit covers achieved calibration rates, seed variability and observed memory/runtime. Assess selection/calibration pool sensitivity, source/source-pair composition and bottlenecks on matched hardware before final interpretation.
 - [ ] If retained, run the six optional random/guided subdivision trainings after the required comparisons.
 - [ ] Write measured architecture/tokenization/pretraining/data-size/occlusion/explanation/vector-size conclusions and the transformer-versus-CNN recommendation.

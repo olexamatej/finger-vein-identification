@@ -535,8 +535,9 @@ when implementing this deployment milestone.
 
 Continue the existing frozen study at
 `~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein`.
-All required training, standalone validation and matched inference benchmarks
-are complete. Final evaluation uses the saved `best.pt` checkpoints.
+All required training, validation, matched inference benchmarks and the
+validation review are complete. The manifest now binds the held-out
+evaluation to the saved `best.pt` checkpoints and validation thresholds.
 
 1. **Complete — Validation, occlusion and explanation deletion.** All 78
    checkpoints have calibration, closed/open metrics and raw scores. The 18
@@ -550,18 +551,19 @@ are complete. Final evaluation uses the saved `best.pt` checkpoints.
    iterations. The report records resident and end-to-end median/p95 latency,
    peak allocator memory, deployed parameters, counted FLOPs and observed
    training cost. [Benchmark results](docs/benchmark-latencie.md)
-3. **CPU — Generate and review the validation report.** Run `JOB_MODE=report`
-   after the GPU phases. Check coverage and provenance, compare FNMR,
-   rank-1, DIR and FPIR across seeds, then freeze the final comparisons,
-   embedding-width decision, checkpoints, protocols and validation-calibrated
-   thresholds.
+3. **Complete — Validation review and comparison lock.** A CPU audit
+   recomputed 156 validation exports and verified the integrated benchmark
+   and analysis report. The lock covers 46 paired comparisons and all 78
+   checkpoints and calibrations. The matched architecture comparison uses
+   224 px and d=256. The preferred DeiT width is d=512. ConvNeXt-Femto at
+   288 px is the selected CNN candidate. [Review and checksums](docs/porovnania-validacia.md)
 4. **GPU — Score the held-out test split.** After the freeze, run
    `JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1` for the full frozen list
-   of 78 runs. Omit `JOB_RUN_ID`. This phase records the final-test manifest
-   and scores both protocols plus the frozen analysis rules using the saved
-   validation thresholds. Size the allocation from the measured validation
-   and analysis times. If interrupted, continue the same frozen invocation
-   with the existing result files.
+   of 78 runs. Omit `JOB_RUN_ID`. This phase verifies the existing
+   `final-test.json` and scores both protocols plus the frozen analysis rules
+   using the saved validation thresholds. Size the allocation from the
+   measured validation and analysis times. If interrupted, continue the same
+   frozen invocation with the existing result files.
 5. **CPU — Regenerate the final report and collect artifacts.** Run
    `JOB_MODE=report` again after test scoring. Download the new metrics, raw
    scores, benchmark and analysis outputs, PBS logs and report to the local

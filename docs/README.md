@@ -9,6 +9,7 @@ Pracovný náčrt dokumentácie k projektu. Skúmame, pri akom množstve trénin
 - [Metodika](metodika.md) pokrýva dáta, predspracovanie, tréning, validáciu, oklúzie a interpretáciu.
 - [Experimenty a výsledky](experimenty.md) uvádzajú formálnu maticu, vykonané testy a štruktúru finálnych výsledkov.
 - [Benchmark latencie a pamäte](benchmark-latencie.md) uvádza porovnateľné merania 36 checkpointov a ich validačnú kvalitu.
+- [Vyhodnotenie validácie a uzamknutie porovnaní](porovnania-validacia.md) zdôvodňuje výber referencií a šírky embeddingu a uvádza presný rozsah finálneho testu.
 - [Spustenie a reprodukcia](reprodukovatelnost.md) opisujú používateľský program, výstupné súbory a skripty na vytvorenie tabuliek a grafov.
 
 ## Získanie dát
@@ -17,4 +18,4 @@ O prístup k dátovým sadám požiadajte vedúceho projektu a použite spôsob 
 
 ## Stav náčrtu
 
-Tréning, formálna validácia, analýzy oklúzií a máp aj benchmark latencie a pamäte sú dokončené. Ďalšie kroky pokrývajú spoločné vyhodnotenie, výber finálnych porovnaní a test. [Stav behov a dôkazy](experimenty.md)
+Tréning, formálna validácia, analýzy oklúzií a máp aj benchmark latencie a pamäte sú dokončené. Validačné rozhodnutia, porovnania a protokoly sú uzamknuté pre finálny test. [Stav behov a dôkazy](experimenty.md)
