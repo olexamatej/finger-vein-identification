@@ -151,6 +151,12 @@ class StudyTests(unittest.TestCase):
             self.assertEqual(sum(row["selector_mode"] == "none" for row in macros), 8)
             self.assertEqual(sum(row["selector_mode"] == "random" for row in macros), 4)
             self.assertTrue(all(row["completed"] == row["planned"] == "1" for row in macros))
+            with (report / "explanations.csv").open(newline="") as stream:
+                explanation_scopes = {(row["split"], row["protocol"]) for row in csv.DictReader(stream)}
+            self.assertEqual(explanation_scopes, {("val", "closed"), ("val", "open"),
+                                                  ("test", "closed"), ("test", "open")})
+            self.assertFalse(any(warning["type"] == "analysis_missing"
+                                 for warning in read_json(report / "warnings.json")))
             self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
             self.assertTrue((report / "roc-test-closed-fv_usm.png").is_file())
             self.assertTrue((report / "det-test-closed-fv_usm.png").is_file())

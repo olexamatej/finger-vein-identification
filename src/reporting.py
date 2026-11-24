@@ -111,7 +111,7 @@ def generate_report(root, entries, output, analysis=None):
             for split in ("val", "test"):
                 for protocol in ("closed", "open"):
                     key = f"{method}_{split}_{protocol}"
-                    path = directory / f"{key}.json"
+                    path = directory / f"{method}-{split}-{protocol}.json"
                     run[key] = "missing"
                     if not path.exists():
                         continue

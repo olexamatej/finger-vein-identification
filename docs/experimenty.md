@@ -21,6 +21,8 @@
 
 Ide o 18 konfigurácií pre oklúziu a 9 pre overenie máp. Každá vybraná konfigurácia sa hodnotí v closed-set aj open-set. Čisté hodnotenie je spoločné pre všetkých 78 formálnych variantov. [Výber analýz](../configs/studies/finger_vein.yaml) · [Detaily mriežok](metodika.md#oklúzia)
 
+Priebeh a výsledky formálnej validačnej fázy sú evidované v samostatnom dokumente. [Validácia, oklúzie a mapy pozornosti](vysledky-validacie.md)
+
 ### Voliteľné experimenty
 
 - Subdivízia DeiT má náhodný a pozornosťou riadený variant, každý s troma seedmi. Oba prešli krátkym GPU pilotom. Voliteľný plán rozširuje základné DeiT porovnanie o šesť tréningov. [Voliteľný plán](../configs/studies/finger_vein_subdivision.yaml)
