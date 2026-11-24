@@ -1,17 +1,18 @@
 # Upgrade TODO
 
-Derived from `assingment.md`, `plan.md`, and `current-state.md`. Work is on branch `upgrade`.
+Derived from `assingment.md`, `plan.md`, and `current-state.md`.
 
-Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]` partial or still requiring broader/operational verification. `[x]` does **not** mean that a real experiment, GPU/cluster run, or scientific conclusion has completed. External execution tasks remain unchecked until genuine artifacts exist; no metrics or results will be invented.
+Status key — `[ ]` pending, `[x]` complete for the stated scope, `[~]` partial. Software items use focused checks. Experiment items use archived run artifacts and PBS evidence.
 
 ## Current checkpoint
 
-- The default study has **72 ready runs and 6 conditional width variants**; the matched CNN control is enabled and its configuration is tested. An explicitly separate optional preset, `configs/studies/finger_vein_subdivision.yaml`, adds six DeiT subdivision runs while preserving the original core entries and run IDs.
+- The MetaCentrum study trained all **72 initial configurations and 6 embedding-width variants** for 200 epochs each. All 78 have `best.pt`, `latest.pt` and per-epoch validation history. All 69 training jobs and the embedding-selection job returned exit code 0. [MetaCentrum audit](runs/audit-23-11-2026-.md)
+- **12 of 78** runs have standalone closed-set and open-set validation, checkpoint-specific calibration and raw scores. They cover DeiT-Tiny and SHViT-S1 at 100% data, 224 px and 256 dimensions, with both initializations and all three seeds. The remaining 66 standalone validation exports, formal occlusion/explanation results and matched inference benchmarks are pending. The archived study has **0 held-out test-score exports**. [Progress by iteration](experiments.md#training-counts)
+- The separate optional `configs/studies/finger_vein_subdivision.yaml` preset adds six DeiT subdivision runs. Short patch-8 and random/guided subdivision variants passed in the GPU smoke matrix. The six full optional runs are pending. [Pilot and profiling results](runs/audit-23-11-2026-.md#piloty)
 - Focused study tests passed **3/3**, including default-plan preservation, explicit `none/random/guided` analysis selection, and synthetic subdivision training/evaluation/benchmarking/reporting.
 - The preprocessing suite passed **7/7** and the subdivision suite passed **12/12** after the extraction-mask compatibility correction.
 - After the audit fixes, **100/100 tests passed** in a CPU environment built from `uv.lock` with the DeiT weights cached. Raw-image extraction returns `[B,1,H,W]` masks and normalizes them internally for active selectors.
 - The bulk implementation is commit `2417989`. The ordinary extraction mask fix is commit `f49cec5`.
-- There are **no completed full required experiment runs, real occlusion/explanation study results, comparative real-GPU benchmarks, or real final-test scores**. Synthetic tests and tiny-data pipeline checks are not biometric-performance evidence.
 
 ## 1. Correct evaluation, statistics, and one-source-of-truth reporting
 
@@ -20,20 +21,21 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 - [x] Add deterministic person-grouped bootstrap intervals, achieved rates, independent-person/sample counts, and FMR/FNMR resolution metadata.
 - [x] Extend reports with ROC/DET/CMC, occlusion degradation, explanation masking, provenance, paired-seed deltas, and missing-run/uncertainty warnings.
 - [x] Make study reproduction orchestrate the frozen eight-condition occlusion grid and explanation validation for explicitly selected analysis runs.
-- [~] The default studies use person-disjoint selection and calibration pools. Document finite-FMR resolution, multiple comparisons and the primary comparisons before drawing real conclusions.
-- [ ] Generate all reported curves, intervals, tables, and figures from actual completed runs; current fixtures validate software, not scientific conclusions.
+- [~] The default study uses person-disjoint selection and calibration pools. The audit records FMR resolution and paired-seed variation for available results. Define the primary comparisons and account for multiple comparisons before drawing final conclusions. [Validation audit](runs/audit-23-11-2026-.md#validacia)
+- [~] The 12 completed standalone validations have real ROC, DET, CMC and person-grouped intervals. The audit has validation tables and a training figure from completed runs. Generate the full study report as the remaining evaluations become available.
 
 ## 2. Runtime, artifacts, and reproducibility
 
 - [x] Bind studies to the manifest, dependency lock, executable file contents and Git revision, and bind resume to that code and environment. Pin the ImageNet source revisions before planning.
 - [~] Add deterministic, content-addressed caches. Prepared-image, occlusion-image, and explanation caches have source/model/contract hashes, defensive copies, immutable entries, concurrency-safe publication, source-missing checks, and bounded writes. A general reusable embedding-cache/score-chunking layer and broader clean-embedding reuse remain outstanding.
 - [x] Make protocol/gallery/history/checkpoint publication atomic and protect immutable artifacts such as galleries from accidental overwrite.
-- [~] Configurable loader workers, deterministic augmentation per epoch and sample, sampler exposure logs and validation profiling are implemented. Persistent-worker replay is covered on CPU. Real-GPU execution and integrated training memory, throughput and cost summaries remain.
+- [~] Configurable loader workers, deterministic augmentation per epoch and sample, sampler exposure logs and validation profiling are implemented. Persistent-worker replay is covered on CPU. The formal GPU runs recorded training and validation times and memory, and the audit sums PBS walltime. Comparable throughput and cost measurements across the retained models are pending. [Training audit](runs/audit-23-11-2026-.md#trening)
 - [x] Add wall-clock-aware training stops, publication before stopping, pending-validation recovery, persistent deadlines, stopping records, and synthetic fault/deadline tests.
 - [x] Preserve scientific identity when datasets/artifacts move, with runtime-only relocation overrides and a synthetic relocation test.
 - [ ] Add `reproduce_results.py status` with complete/partial/resumable/running phases and next actions; the current CLI does not expose that mode.
 - [x] Require a frozen final-test manifest and explicit authorization for standalone test evaluation as well as study evaluation.
-- [ ] Exercise all these guarantees under real interruption, scratch relocation, CUDA/AMP, and concurrent cluster jobs.
+- [x] Exercise CUDA/AMP training, fresh-process epoch-boundary resume, scratch-staged data relocation and concurrent formal training on MetaCentrum. The formal jobs used node-local copies of the prepared data, and nine jobs each trained two configurations concurrently.
+- [ ] Verify recovery of an interrupted formal training run across PBS allocations, including resume after scratch and checkpoint artifacts are relocated.
 
 ## 3. Explanation, inference, and benchmarking improvements
 
@@ -53,16 +55,16 @@ Status key: `[ ]` pending, `[x]` implemented with focused automated checks, `[~]
 
 ## 5. MetaCentrum operations
 
-- [~] PBS smoke, bounded profiling with `jobs/profile.pbs`, DeiT epoch-boundary resume in a fresh process, and cross-node study locks passed on MetaCentrum. The remaining operational checks cover recovery across PBS allocations, scratch relocation and concurrent real training. See [the verified P0 runs](experiments.md#verified-p0-results-and-next-submission).
+- [x] Run PBS smoke, bounded profiling with `jobs/profile.pbs`, DeiT epoch-boundary resume in a fresh process, and cross-node study lock checks on MetaCentrum. [Successful PBS jobs and logs](runs/audit-23-11-2026-.md#uspesne)
 - [ ] Add focused PBS-shell/job-injection tests and jobs documentation covering staging, wall-time limits, safe restart, log/artifact collection, and recovery of incomplete or corrupt runs.
-- [x] Profile the six ImageNet settings and derive repeat-profile requests from measured GPU, RAM and elapsed time. The DataLoader settings and full-matrix budget remain to be confirmed.
-- [ ] Close the P0 padding audit, freeze the study, and complete the first three formal 25% / ImageNet / seed-42 runs with shared validation protocols and saved calibration.
+- [x] Profile the six ImageNet settings and derive repeat-profile requests from measured GPU, RAM and elapsed time. The completed matrix used 119.0 GPU-hours based on PBS-reported walltime.
+- [x] Close the P0 padding audit and freeze the study with aspect-ratio letterbox and padding value 0 after normalization. Geometry and six checkpoint-specific padding probes informed the decision. [Padding audit](runs/audit-23-11-2026-.md#piloty)
 - [x] Require PBS requests below 24 hours including headroom. Document the padding probe with checkpoint-specific validation calibration and matching frozen protocol inputs.
 
 ## 6. Verification and documentation
 
 - [x] Cover statistics, cache concurrency, relocation, subdivision, the frozen final-test gate and interruption while publishing the best checkpoint in the offline CPU suite.
-- [~] Run CPU synthetic end-to-end and local cached-pretrained model checks; these have been exercised. Add and run optional real-GPU smoke tests for CUDA/AMP/scaler resume, attention captures, dynamic shapes, memory behavior, timing synchronization, and mixed precision.
+- [~] CPU synthetic end-to-end and local cached-pretrained model checks passed. MetaCentrum exercised FP16/BF16 training, 224 and 288 px inputs, DeiT resume and memory profiling. Focused real-GPU validation of attention captures and timing synchronization remains.
 - [x] Mark the original audit and plan handoff as historical. Document frozen inputs, standalone test authorization, and PBS runtime overrides in README and the jobs guide.
 - [~] Keep the DeiT subdivision adapter scoped to its supported topology and verify the full inference and benchmark path on real hardware.
 
@@ -76,15 +78,30 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
 ## 7. Real experiments and deliverables
 
 - [x] Profile all three backbones on MetaCentrum at 25% / 224 and 100% / 288, and record measured GPU/RAM/epoch/validation/checkpoint results. [A40 resource baseline](jobs/README.md#a40-resource-baseline)
-- [ ] Complete the initial three 25% ImageNet/seed-42 validation-only baselines with shared protocols.
+- [x] Train the initial three 25% ImageNet/seed-42 baselines for 200 epochs with the shared validation protocols and save their histories and checkpoints.
 - [x] Enable the conditional matched CNN control in the default study; its plan comparison and configuration are tested.
-- [ ] Complete all **9 matched-control runs**. Enabling them is not experimental completion.
-- [ ] Complete all **69 required core/resolution/embedding-dimension runs** and validation-only baseline/width decisions without test tuning.
-- [ ] Inspect real training samples and any retained automatic-ROI fallback/foreground coverage before choosing preprocessing.
-- [ ] Generate frozen-protocol validation tables, all retained occlusion/explanation studies, and comparable latency/memory/compute measurements.
-- [ ] Inspect selection/calibration pool sensitivity, achieved calibration rates, source/source-pair composition, seed variability, and real memory/runtime bottlenecks before interpreting results.
-- [ ] Execute retained subdivision runs only after the required core comparison is complete; no subdivision recognition conclusions have been established.
-- [ ] Freeze every retained model, protocol, calibration threshold, comparison, and report scope, then perform final test scoring once without retuning on test.
+- [x] Train all **9 matched-control runs** and verify their completed histories and checkpoint hashes.
+- [x] Train all **69 required core/resolution/embedding-dimension runs** and verify their completed histories and checkpoint hashes.
+- [x] Export calibration, closed-set/open-set validation and raw scores for the 12 width-selection candidates. Select the architecture and initialization for the width ablation. DeiT-Tiny with ImageNet weights was selected.
+- [x] Verify the recorded backbone and head learning-rate schedule for every epoch of all 78 formal runs against the frozen settings. [Training audit](runs/audit-23-11-2026-.md#trening)
+- [x] Check all 78 learning curves for late-epoch overfitting on validation. Comparing epochs 101–150 with 151–200 found seven runs with decreasing training loss and increasing validation FNMR. Rank-1 also fell in four of those seven. [Overfitting check and learning curves](runs/audit-23-11-2026-.md#overfit)
+
+### Remaining MetaCentrum jobs
+
+Continue the existing frozen study with its saved `best.pt` checkpoints. [Execution order and PBS modes](plan.md#17-remaining-metacentrum-jobs)
+
+- [ ] GPU — Export standalone calibration, closed/open validation and raw scores for the remaining **66 runs** (42 core, nine matched, nine resolution and six width variants).
+- [ ] GPU — Complete the frozen validation analyses for **18 occlusion runs** and **nine explanation-deletion runs** in both protocols. The validation jobs for six of the 66 runs also cover scheduled analyses. Revisit the 12 IDs with existing clean exports to add their analyses using saved calibration and scores.
+- [ ] GPU — Benchmark the retained comparison cohort with matched GPU, precision, CPU threads and non-test input.
+- [ ] CPU — Generate the validation report. Decide the baseline and width with full validation, including open-set metrics, and freeze the final comparisons, checkpoints, protocols and calibration.
+- [ ] GPU — Run held-out test scoring for the full frozen **78-run** list with `JOB_FINAL_TEST=1` and the saved validation thresholds.
+- [ ] CPU — Regenerate the final report from test outputs and collect the new artifacts.
+
+### Remaining research decisions and checks
+
+- [~] The preflight measured letterbox coverage and generated example overlays. Inspection of real training samples and any retained automatic-ROI fallback or foreground coverage is still pending.
+- [~] The audit covers achieved calibration rates, seed variability and observed memory/runtime. Assess selection/calibration pool sensitivity, source/source-pair composition and bottlenecks on matched hardware before final interpretation.
+- [ ] If retained, run the six optional random/guided subdivision trainings after the required comparisons.
 - [ ] Write measured architecture/tokenization/pretraining/data-size/occlusion/explanation/vector-size conclusions and the transformer-versus-CNN recommendation.
 
 ## Deliberately deferred optional research

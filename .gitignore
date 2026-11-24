@@ -23,7 +23,9 @@ __pycache__/
 !.env.example
 /outputs/
 /checkpoints/
-/runs/
+/runs/*
+!/runs/audit-23-11-2026-.md
+!/runs/audit-23-11-2026-training.png
 /wandb/
 *.pt
 *.pth

@@ -470,9 +470,11 @@ retain working baseline checkpoints and keep test scoring for the final phase.
 ## 16. MetaCentrum PBS deployment and first training batch
 
 The P0 smoke, six resource profiles, epoch-boundary resume and cross-node
-lock verification have completed. See [the next submission in the experiment
-plan](experiments.md#verified-p0-results-and-next-submission) for the remaining
-padding audit, study freeze and first three formal training runs.
+lock verification have completed, along with the padding audit, the study
+freeze and the first three formal runs. All 78 formal trainings have since
+finished. This section records the initial deployment procedure. See
+[the remaining MetaCentrum jobs](#17-remaining-metacentrum-jobs) for the
+current execution plan. [MetaCentrum audit](runs/audit-23-11-2026-.md)
 
 - Connect to `xsajko01@skirit.metacentrum.cz`. Discover persistent storage, quota,
   modules and PBS limits. Use the frontend for staging/job management and PBS
@@ -528,3 +530,60 @@ Follow current [GPU rules](https://docs.metacentrum.cz/en/docs/computing/gpu-com
 [scratch/signal handling](https://docs.metacentrum.cz/en/docs/computing/jobs/trap-command)
 and [uv CUDA setup](https://docs.astral.sh/uv/guides/integration/pytorch/)
 when implementing this deployment milestone.
+
+## 17. Remaining MetaCentrum jobs
+
+Continue the existing frozen study at
+`~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein`.
+All required training is complete. The evaluation and benchmark phases below
+use the saved `best.pt` checkpoints.
+
+1. **GPU — Complete validation and the scheduled analyses.** Run
+   `JOB_MODE=evaluate,JOB_SPLIT=val` with `JOB_RUN_ID` for each run that needs
+   output. The 66 missing clean validation exports cover 42 core, nine matched
+   CNN, nine resolution and six embedding-width runs. Each needs
+   checkpoint-specific calibration, closed/open metrics and raw scores.
+   The frozen analysis rules also require occlusion for 18 runs and
+   explanation-deletion for nine of those runs, in both protocols. Six of the
+   66 clean-export runs also need occlusion, and three of those six need
+   explanation-deletion. The other 12 already have clean exports. Run the same
+   validation mode on those 12 IDs to add occlusion and, for six of them,
+   explanation-deletion. The evaluator verifies and reuses their saved clean
+   outputs and thresholds. With one ID per job, this is 78 targeted
+   validation submissions in total.
+2. **GPU — Benchmark the retained comparison cohort.** Run
+   `JOB_MODE=benchmark` with the retained run IDs and a fixed non-test image.
+   Keep hardware, precision, CPU threads, warmup and measured iterations
+   consistent, preferably in one allocation. Record deployed parameters,
+   FLOPs, resident and end-to-end latency, and peak memory. Choose the run IDs
+   on validation and record the cohort before submitting this phase.
+3. **CPU — Generate and review the validation report.** Run `JOB_MODE=report`
+   after the GPU phases. Check coverage and provenance, compare FNMR,
+   rank-1, DIR and FPIR across seeds, then freeze the final comparisons,
+   embedding-width decision, checkpoints, protocols and validation-calibrated
+   thresholds.
+4. **GPU — Score the held-out test split.** After the freeze, run
+   `JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1` for the full frozen list
+   of 78 runs. Omit `JOB_RUN_ID`. This phase records the final-test manifest
+   and scores both protocols plus the frozen analysis rules using the saved
+   validation thresholds. Size the allocation from the measured validation
+   and analysis times. If interrupted, continue the same frozen invocation
+   with the existing result files.
+5. **CPU — Regenerate the final report and collect artifacts.** Run
+   `JOB_MODE=report` again after test scoring. Download the new metrics, raw
+   scores, benchmark and analysis outputs, PBS logs and report to the local
+   archive.
+
+Reporting can also run locally from the downloaded study artifacts.
+
+Use the frozen source checkout, environment and validation protocols for these
+jobs. If staging data to scratch, pass a valid `JOB_DATA_ROOT` with the
+unchanged prepared manifest. Measure clean validation, occlusion and explanation
+deletion on representative run IDs from the queue before assigning walltime to
+the remaining jobs. Use the project's below-24-hour PBS walltime limit and
+leave the configured headroom. [Study job commands](jobs/README.md#run-a-study)
+
+The six full random/guided subdivision trainings belong to the optional study.
+Schedule them only if retained after the required comparisons. The separate
+PBS recovery check in TODO can use a pilot allocation to verify resume across
+allocations and relocated scratch. [Remaining verification](TODO.md#2-runtime-artifacts-and-reproducibility)
