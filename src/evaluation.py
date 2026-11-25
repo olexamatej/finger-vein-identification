@@ -431,13 +431,13 @@ def make_validator(bundle, target_fmr, calibration_bundle=None):
                      "calibration_shared": shared, "calibration": calibration_embeddings.get("telemetry", {})}
         calibration = calibrate(calibration_embeddings, "current-training-model", target_fmr)
         result = evaluate(embeddings, calibration, "current-training-model",
-                          include_curves=False, include_eer=False)
+                          include_curves=False, include_eer=True)
         metrics = result["macro"]
         if any(row[key] is None for row in result["databases"].values() for key in ("fnmr", "rank1")):
             raise ValueError("Each validation database needs genuine pairs and known probes")
         telemetry["wall_seconds"] = time.perf_counter() - started
         validate.last_telemetry = telemetry
-        return {key: metrics[key] for key in ("fnmr", "rank1", "fmr")}
+        return {key: metrics[key] for key in ("fnmr", "fmr", "eer", "rank1")}
 
     validate.metadata = {key: bundle[key] for key in ("protocol_id", "preprocessing_id")}
     validate.metadata.update(target_fmr=target_fmr, calibration_protocol_id=calibration_bundle["protocol_id"],

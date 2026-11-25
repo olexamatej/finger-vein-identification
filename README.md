@@ -222,7 +222,7 @@ scratch-only matched ConvNeXt runs (75 ready runs total). The six
 runs total). Training defaults in `configs/base.yaml` use AdamW with
 `no_weight_decay_1d: true`, mixed-database `P x K` batches (`batch_mixing:
 mixed_databases`), cosine decay with `min_lr_ratio: 0.01`, `triplet_warmup_epochs: 15`,
-`scratch_drop_path_rate: 0.1`, `scratch_lr: 0.001`, `shvit_s1` pretrained
+`scratch_drop_path_rate: 0.1`, `scratch_lr: 0.0008`, `shvit_s1` pretrained
 `backbone_lr: 0.00025`, and 300 epochs (`configs/training/plateau.yaml` and
 `configs/training/arcface.yaml` provide optional ReduceLROnPlateau and ArcFace
 overlays; `scripts/tune_lr.py` runs validation-only Optuna or grid LR tuning).
@@ -277,13 +277,16 @@ with the same image and device for every run. This phase is optional.
 
 `report` reads saved artifacts and writes tables and PNG figures in `report/`.
 `runs.csv` lists missing, partial and completed phases. `metrics.csv` contains
-individual results per seed and database, and `operating-points.csv` records
-additional calibrated operating points (such as `FMR = 0.1%`). `summary.csv`
+individual results per seed and database, and `operating-points.csv` /
+`operating-points-summary.csv` record additional calibrated operating points
+(such as `FMR = 0.1%`). `summary.csv`
 reports completed versus planned seed counts and the mean and sample standard
 deviation, with a blank standard deviation for one observation. Curve plots
 (ROC, DET, CMC, and open-set `fpir-dir-*.png`) focus on the primary comparison
-cohort with low-FMR zoom and external legends. Graphs show data size, resolution,
-and embedding width separately for validation and test. Latency tables and
+cohort with low-FMR zoom and external legends. Summary line plots cover Rank-1,
+FNMR, achieved FMR (with the 1% target reference line), EER, DIR, and FPIR
+across data size, resolution, and embedding width separately for validation and
+test. Latency tables and
 figures group only matching measurement setups and include fused Conv+BN
 timings when applicable. Reports can be regenerated without the dataset,
 checkpoint files or model execution.
@@ -382,10 +385,10 @@ The defaults below come from `configs/base.yaml`.
 | Key under `preprocessing.augmentation` | Default | Accepted values and effect |
 | --- | --- | --- |
 | `enabled` | `true` | Boolean. Set to `false` to disable all random transformations. |
-| `rotation_degrees` | `8.0` | From 0 to 180. Maximum absolute angle in degrees. |
-| `translation_fraction` | `0.08` | From 0 to 1. Maximum shift along either axis as a fraction of the model input size. |
-| `brightness` | `0.15` | From 0 to 1. Maximum deviation from a brightness factor of 1 in either direction. |
-| `contrast` | `0.15` | From 0 to 1. Maximum deviation from a contrast factor of 1 in either direction. |
+| `rotation_degrees` | `5.0` | From 0 to 180. Maximum absolute angle in degrees. |
+| `translation_fraction` | `0.05` | From 0 to 1. Maximum shift along either axis as a fraction of the model input size. |
+| `brightness` | `0.05` | From 0 to 1. Maximum deviation from a brightness factor of 1 in either direction. |
+| `contrast` | `0.0` | From 0 to 1. Maximum deviation from a contrast factor of 1 in either direction. |
 
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
 Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20%

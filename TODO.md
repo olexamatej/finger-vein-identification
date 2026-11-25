@@ -109,8 +109,8 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 - [x] Added pure tokenization ablation (`deit_patch8` at 224 px, 3 seeds) to `configs/studies/finger_vein.yaml` (75 ready runs + 6 pending embedding-width runs = 81 total).
 - [x] Added fused Conv+BN inference benchmarking (`timm.utils.reparameterize_model`) in `src/benchmark.py` and `latency-summary.csv` (fuses all 73 `BatchNorm2d` layers in `SHViT-S1`).
 - [x] Added secondary stricter operating point (`extra_target_fmrs: [0.001]` -> `operating-points.csv`), exact open-set FPIR–DIR curves (`dir_at_fpir_05`, `dir_at_fpir_01`, `fpir-dir-*.png`), and cleaned up ROC/DET/CMC report plots (primary cohort filter, low-FMR zoom, external legends).
-- [x] Added local illumination/contrast normalization (`intensity: {mode: local_norm}`, `configs/preprocessing/local_norm.yaml`), bumped `max_epochs: 300`, `scratch_lr: 0.001`, `shvit_s1 backbone_lr: 0.00025`, and strengthened cross-session augmentation (`rotation: 8°`, `translation: 0.08`, `brightness/contrast: 0.15`) based on the 4-job MetaCentrum validation pilot (`DeiT ImageNet 97.43%`, `SHViT ImageNet +11.2 pp`, `DeiT Scratch +9.0 pp`, `LeeMask A/B -1.83 pp macro / -6.08 pp fv_db`).
-- [ ] Run quick MetaCentrum `local_norm` A/B check (with/without `LeeMask`), then launch full 81-run study matrix and final held-out test.
+- [x] Completed second 4-job MetaCentrum validation pilot: confirmed `SHViT-S1 ImageNet` (`backbone_lr: 0.00025`) jumps to `93.78%` Rank-1 / `5.06%` FNMR / `0.0065` loss (ep80: `94.24%`), confirmed clean horizontal input (`roi: null`, `intensity: none`, `97.43%` Rank-1 / `3.11%` FNMR) beats both `LeeMask` and `local_norm`, reverted `scratch_lr: 0.0008` and mild augmentation (`5°/0.05/0.05/0.0`) after catching the scratch stall at `1e-3 + local_norm`, and added per-epoch validation `EER`, summary `FMR`/`EER` plots, and `operating-points-summary.csv`.
+- [ ] Pull locked `master` on MetaCentrum and launch full 81-run study matrix (`300` epochs) + final held-out test + report.
 
 ### Remaining research decisions and checks
 
