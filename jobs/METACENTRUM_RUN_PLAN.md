@@ -35,6 +35,48 @@ STUDY=runs/studies/finger-vein-2026-final
 JOB_PYTHON=$PWD/.venv-cuda/bin/python
 ```
 
+### Step 0b: Pre-Cache & Offline-Verify All 3 ImageNet Checkpoints (MANDATORY!)
+
+To prevent Hugging Face HTTP 429 rate limits, missing compute-node internet, or parallel cache-write races when 2 models start on 1 GPU, **pre-download and verify all 3 pinned ImageNet models on the login node BEFORE submitting any PBS job**:
+
+```bash
+export HF_HOME="$PWD/.cache/huggingface"
+mkdir -p "$HF_HOME"
+
+# 1. Download all 3 pinned ImageNet models + patch-8 adaptation inputs into shared HF_HOME
+"$JOB_PYTHON" - <<'PY'
+from src.config import load_config
+from src.models import build_model
+
+for path in (
+    "configs/experiments/deit_tiny.yaml",
+    "configs/experiments/shvit_s1.yaml",
+    "configs/experiments/convnext_femto.yaml",
+):
+    cfg = load_config(path)
+    m = build_model(cfg["model"], preprocessing=cfg["preprocessing"])
+    print("CACHED:", cfg["model"]["name"], "rev=", m.checkpoint_revision)
+PY
+
+# 2. Verify 100% offline loading (including deit_patch8 bilinear transfer)
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$JOB_PYTHON" - <<'PY'
+from src.config import load_config
+from src.models import build_model
+
+for path, overlays in (
+    ("configs/experiments/deit_tiny.yaml", []),
+    ("configs/experiments/deit_tiny.yaml", ["configs/ablations/deit_patch8.yaml"]),
+    ("configs/experiments/shvit_s1.yaml", []),
+    ("configs/experiments/convnext_femto.yaml", []),
+):
+    cfg = load_config(path, {"model": {"initialization": "imagenet"}}, overlays=overlays)
+    m = build_model(cfg["model"], preprocessing=cfg["preprocessing"])
+    print("OFFLINE OK:", cfg["model"]["name"], "patch=", cfg["model"]["kwargs"].get("patch_size"), "rev=", m.checkpoint_revision)
+PY
+```
+
+`jobs/experiments-pair.pbs` defaults to `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` so compute nodes never touch the network for weights. Also pass `HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface` to `jobs/experiments.pbs` submissions!
+
 ---
 
 ## Step 1: Create CUDA Study Manifest & Run `plan` (CPU)
@@ -85,6 +127,15 @@ Group the 75 runs from `$STUDY/study.json` by cost so paired workers finish toge
 | `deit_patch8` (`100% / 224 px`, 784 tokens) | 3 | **1 / GPU** (3 jobs) | `ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=4gb` | `09:00:00` (`7.2`) |
 
 > **Why `deit_patch8` is 1 per GPU:** 784-token self-attention uses roughly 4× the attention activation memory of 196-token models; running each seed solo on a `>=24 GB` GPU avoids OOM completely. All other 72 runs safely run **2 per GPU** with `gpu_mem=16gb` (224 px) or `24gb` (288 px).
+
+### Chaining Subsequent Phases Automatically (`-W depend=afterok:...`)
+
+To avoid idle gaps between phases, chain dependent PBS jobs automatically with `-W depend=afterok:<id1>:<id2>:...`:
+1. Chain **Step 3 (val evaluation pairs)** directly onto each corresponding **Step 2 (training pair)** job ID (`-W depend=afterok:$train_job_id`) so validation starts immediately after each pair finishes!
+2. Chain **Step 4 (`--mode select`)** onto all 75 validation job IDs (`-W depend=afterok:${val_ids[*]}`).
+3. After `select` produces `$STUDY/embedding-selection.json`, submit the **6 embedding-width runs** (3 train pairs) with their **3 validation pairs** chained via `afterok`, plus **Step 6 (matched single-GPU benchmark)** and **Step 7 (pre-test report)**.
+4. Once `warnings.json == []` is confirmed, submit **Step 8 (`--mode evaluate --split test --final-test`)** with **Step 9 (final `--mode report`)** chained directly via `-W depend=afterok:$final_test_job_id`!
+5. If any training job stops at walltime (`stopping.json` reason `wall_deadline`) or fails, resubmit only those incomplete run IDs (completed runs with `trained.json` are skipped automatically) and complete the remaining chain until **all 81 runs have train + val + test + benchmark + final report with `warnings.json == []`**.
 
 ### Submission Pattern (per pair)
 ```bash

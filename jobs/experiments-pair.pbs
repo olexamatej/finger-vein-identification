@@ -18,6 +18,9 @@ source jobs/common.sh
     job_error "experiments-pair.pbs supports JOB_MODE=train or JOB_MODE=evaluate only"
 
 JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+JOB_THREADS=${JOB_THREADS:-8}
+export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
 job_init
 
 # Stage datasets/prepared once into fast node-local $SCRATCHDIR unless caller overrides.
