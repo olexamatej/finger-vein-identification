@@ -32,7 +32,7 @@ Galériu pripraví `infer.py enroll` zo snímok s identitami alebo z uloženého
 4. **Spustiť zvolené šírky.** Režim `select` vytvorí `embedding-selection.json` so šiestimi novými ID. Nasleduje tréning a validácia týchto variantov.
 5. **Zmerať výpočtové náklady.** Režim `benchmark` použije rovnakú súkromnú netestovaciu snímku, batch 1, rovnaké rozlíšenie, hardvér, presnosť, počet vlákien, warmup a počet meraní. Meria prípravu obrázka, prenos, samotnú extrakciu aj celkovú latenciu oddelene. Výsledky eviduje podľa kohorty merania.
 6. **Uzamknúť porovnania a testovacie protokoly.** Štúdia má po validačnej kontrole `final-comparisons.json` so zvolenými porovnaniami a `final-test.json` s hashmi 78 checkpointov, kalibrácií a protokolov. [Rozhodnutia a kontrolné súčty](porovnania-validacia.md)
-7. **Vyhodnotiť záverečný test.** Režim `evaluate --split test --final-test` pre celý zoznam behov overí uzamknutý manifest a použije uložené validačné prahy.
+7. **Vyhodnotiť záverečný test.** Pripravený PBS skript spustí `evaluate --split test --final-test` pre celý zoznam behov, overí uzamknutý manifest a použije uložené validačné prahy. [Skúška a obnovovanie](priprava-finalneho-testu.md)
 8. **Vygenerovať tabuľky a grafy.** Režim `report` alebo `plots` spracuje uložené výsledky. Súbor `warnings.json` uvedie chýbajúce vstupy, ktoré treba doplniť.
 
 [Orchestrátor experimentov](../scripts/reproduce_results.py) · [Príkazy štúdie](../experiments.md#orchestrator-commands) · [Meranie latencie](../src/benchmark.py)

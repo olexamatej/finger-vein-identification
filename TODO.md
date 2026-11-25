@@ -96,8 +96,9 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 - [x] GPU — Completed the frozen validation analyses for **18 occlusion runs** and **nine explanation-deletion runs** in both protocols. The 12 IDs with existing clean exports reused their saved calibration and scores. [Occlusion and explanation results](docs/vysledky-validacie.md#oklúzie)
 - [x] GPU — Benchmarked the retained comparison cohort with matched GPU, precision, CPU threads and validation input. All 36 formal measurements passed their provenance checks. [Benchmark results](docs/benchmark-latencie.md)
 - [x] CPU — Completed the integrated validation report, selected the shared references and preferred width, and locked the comparisons, checkpoints, protocols and calibration. [Verified manifests and decisions](docs/porovnania-validacia.md)
-- [ ] GPU — Run held-out test scoring for the full frozen **78-run** list with `JOB_FINAL_TEST=1`, the existing final-test manifest and the saved validation thresholds.
-- [ ] CPU — Regenerate the final report from test outputs and collect the new artifacts.
+- [x] Preflight — Verified all formal inputs and the scratch archive. Rehearsed GPU scoring, restart and report generation with synthetic acquisitions on MetaCentrum. [Final test readiness](docs/priprava-finalneho-testu.md)
+- [x] GPU — Final test job `25932510.pbs-m1.metacentrum.cz` completed all **78 runs** with both held-out protocols. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
+- [x] CPU — Report job `25932511.pbs-m1.metacentrum.cz` completed after the test. Verified and collected the aggregate tables and figures. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
 
 ### Remaining research decisions and checks
 

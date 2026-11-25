@@ -25,7 +25,9 @@ Priebeh a výsledky formálnej validačnej fázy sú evidované v samostatnom do
 
 Na jednom GPU sme zmerali latenciu a pamäť všetkých 36 checkpointov s plnými tréningovými dátami. Tabuľky spájajú výpočtové náklady s validačnou kvalitou pri jednotlivých architektúrach, rozlíšeniach a šírkach embeddingu. [Benchmark latencie a pamäte](benchmark-latencie.md)
 
-Pre finálny test je uzamknutých 78 checkpointov a 46 párových porovnaní. Referencie pre architektúry používajú 224 px a 256 rozmerov. Preferovaná šírka predtrénovaného DeiT je 512. [Validačné rozhodnutia a manifesty](porovnania-validacia.md)
+Pred finálnym testom sme uzamkli 78 checkpointov a 46 párových porovnaní. Referencie pre architektúry používajú 224 px a 256 rozmerov. Preferovaná validačná šírka predtrénovaného DeiT je 512. [Validačné rozhodnutia a manifesty](porovnania-validacia.md)
+
+Finálny test aj generovanie tabuliek a grafov na MetaCentre prešli. Výsledky pokrývajú obe testovacie schémy pre všetkých 78 checkpointov. [Overenie a umiestnenie reportu](priprava-finalneho-testu.md#overenie-po-dokončení)
 
 ### Voliteľné experimenty
 

@@ -557,17 +557,13 @@ evaluation to the saved `best.pt` checkpoints and validation thresholds.
    checkpoints and calibrations. The matched architecture comparison uses
    224 px and d=256. The preferred DeiT width is d=512. ConvNeXt-Femto at
    288 px is the selected CNN candidate. [Review and checksums](docs/porovnania-validacia.md)
-4. **GPU — Score the held-out test split.** After the freeze, run
-   `JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1` for the full frozen list
-   of 78 runs. Omit `JOB_RUN_ID`. This phase verifies the existing
-   `final-test.json` and scores both protocols plus the frozen analysis rules
-   using the saved validation thresholds. Size the allocation from the
-   measured validation and analysis times. If interrupted, continue the same
-   frozen invocation with the existing result files.
-5. **CPU — Regenerate the final report and collect artifacts.** Run
-   `JOB_MODE=report` again after test scoring. Download the new metrics, raw
-   scores, benchmark and analysis outputs, PBS logs and report to the local
-   archive.
+4. **Complete — Held-out test.** GPU job `25932510.pbs-m1.metacentrum.cz`
+   completed in 4 h 25 min and produced both test protocols for all 78 frozen
+   runs with the saved validation thresholds. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
+5. **Complete — Final report and artifact collection.** CPU job
+   `25932511.pbs-m1.metacentrum.cz` completed in 11 min 13 s. The aggregate
+   tables and figures cover all checkpoints, scheduled analyses, 36 benchmark
+   measurements and 46 locked comparisons. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
 
 Reporting can also run locally from the downloaded study artifacts.
 

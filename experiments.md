@@ -429,7 +429,7 @@ MetaCentrum verified CUDA AMP smoke (`25887593.pbs-m1.metacentrum.cz`), all six 
 
 The verified formal output is `~/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein` on MetaCentrum. It contains the 78 completed runs and the embedding-selection record.
 
-Standalone validation, the scheduled analyses, the matched inference benchmark and the final comparison review are complete. The manifests bind held-out scoring to the existing checkpoints, protocols and calibration. [Frozen comparisons](docs/porovnania-validacia.md) · [Execution plan](plan.md#17-remaining-metacentrum-jobs)
+Standalone validation, the scheduled analyses, the matched inference benchmark, held-out evaluation and aggregate reporting are complete. The manifests bind held-out scoring to the existing checkpoints, protocols and calibration. [Frozen comparisons](docs/porovnania-validacia.md) · [Execution plan](plan.md#17-remaining-metacentrum-jobs)
 
 ### Training counts
 
@@ -441,8 +441,8 @@ Standalone validation, the scheduled analyses, the matched inference benchmark a
 | 3 | Repeat the same settings at seeds 67 and 69 | 42/42 | 42/42 | Complete |
 | 4 | Train the 288 px and selected embedding-width variants | 15/15 | 15/15 | Complete, d=512 preferred for DeiT |
 | 5 | Audit occlusion, explanations and matched inference cost | — | — | Complete |
-| 6 | Freeze final choices, score held-out test data and generate the report | — | — | Choices frozen, test and final report pending |
-| | **Total** | **78/78** | **78/78** | **Validation complete** |
+| 6 | Freeze final choices, score held-out test data and generate the report | — | — | Test and report complete |
+| | **Total** | **78/78** | **78/78** | **78/78 with both test protocols** |
 
 ### Iteration 0 — Data, validation and job setup
 
@@ -490,15 +490,15 @@ Recovery of interrupted formal runs across separate PBS allocations is a remaini
 
 ### Iteration 6 — Final test and reproducible report
 
-**Comparisons frozen.** The CPU review verified all 156 validation exports, the analysis tables and the benchmark. The held-out protocols have been prepared and there are zero test-score exports for the formal runs. [Review and manifest checksums](docs/porovnania-validacia.md)
+**Comparisons frozen before scoring.** The CPU review verified all 156 validation exports, the analysis tables and the benchmark. It locked all 46 paired comparisons and both held-out protocols. [Review and manifest checksums](docs/porovnania-validacia.md)
 
-- Preserve the frozen run list, comparisons, analysis rules, benchmark cohort and 200 person-bootstrap resamples specified in the lock.
-- Run the held-out evaluation for the full frozen study. Apply the validation-calibrated thresholds to closed/open test scores and retained perturbations. Report achieved FMR/FNMR, rank-1, DIR/FPIR, per-database and macro results, paired deltas and uncertainty.
-- Generate reproducible tables and figures. Check the prediction demo with a fixed checkpoint and calibrated gallery, including the embedding, decision and explanation export. Base the recommendation on measured recognition, robustness and cost.
+**Test and report complete.** MetaCentrum produced 156 held-out exports for the full frozen study. The report includes per-database and macro metrics, uncertainty, paired deltas, occlusion, deletion and benchmark results. [Completion audit and artifact location](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
+
+- Check the prediction demo with a fixed checkpoint and calibrated gallery, including the embedding, decision and explanation export. Base the written recommendation on measured recognition, robustness and cost.
 
 ### Orchestrator commands
 
-Generated study artifacts under `runs/` are kept in the study archive. The commands below show the lifecycle for a fresh study. The existing MetaCentrum study has completed validation and an immutable manifest for the held-out phase. [Execution plan](plan.md#17-remaining-metacentrum-jobs) · [PBS guide](jobs/README.md)
+Generated study artifacts under `runs/` are kept in the study archive. The commands below show the lifecycle for a fresh study. [Execution plan](plan.md#17-remaining-metacentrum-jobs) · [PBS guide](jobs/README.md)
 
 ```bash
 export STUDY=runs/finger-vein-study
