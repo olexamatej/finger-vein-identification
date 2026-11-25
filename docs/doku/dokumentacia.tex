@@ -1,46 +1,44 @@
-% Zostavenie z docs/doku: latexmk -pdf dokumentacia.tex
-% Šablóna: https://www.overleaf.com/latex/templates/elsevier-article-elsarticle-template/vdzfjgjbckgz
+% Build from docs/doku with latexmk -pdf dokumentacia.tex
+% Template: https://www.overleaf.com/latex/templates/elsevier-article-elsarticle-template/vdzfjgjbckgz
 \documentclass[final,5p,twocolumn]{elsarticle}
 
 \usepackage[utf8]{inputenc}
-\usepackage[slovak]{babel}
+\usepackage[english]{babel}
 \usepackage{lmodern}
 \usepackage{amsmath,booktabs,tabularx,placeins,etoolbox,flushend}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
 \usepackage[hidelinks]{hyperref}
 \graphicspath{{obrazky/}}
-\hypersetup{pdftitle={Transformery v biometrickom rozpoznávaní},pdfsubject={BIO 2026/2027, FIT VUT}}
-\ifdefined\abstracttitle\abstracttitle{Abstrakt}\fi
-\ifdefined\keywordtitle\keywordtitle{Kľúčové slová}\fi
+\hypersetup{pdftitle={Transformers for biometric recognition},pdfsubject={BIO 2026/2027, FIT BUT}}
 \AtBeginEnvironment{thebibliography}{\small\raggedright}
 
 \newcommand{\rankone}{Rank-1}
-\newcommand{\pp}{p.\,b.}
+\newcommand{\pp}{pp}
 
 \begin{document}
 \begin{frontmatter}
-\title{Transformery v biometrickom rozpoznávaní: tokenizácia, predtrénovanie a odolnosť voči oklúzii}
-% Sem doplňte mená a školské loginy, napr. \author[fit]{Meno Priezvisko (xlogin00)}.
-\author[fit]{Mená autorov a školské loginy}
-\affiliation[fit]{organization={BIO 2026/2027, Fakulta informačních technologií, Vysoké učení technické v Brně}}
+\title{Transformers for biometric recognition: tokenization, pretraining, and robustness to occlusion}
+% Fill in the author names and university usernames, e.g. \author[fit]{First Last (xlogin00)}.
+\author[fit]{Author names and university usernames}
+\affiliation[fit]{organization={BIO 2026/2027, Faculty of Information Technology, Brno University of Technology}}
 \begin{abstract}
-Porovnávame dva transformery a konvolučnú sieť pri identifikácii podľa žíl prsta. Záverečný test zahŕňal 78 checkpointov a štyri databázy s delením podľa osôb. Pri plných dátach, vstupe 224 px a váhach z ImageNetu dosiahli ConvNeXt-Femto a DeiT-Tiny \rankone{} 96,44\,\% a 95,87\,\%. Pri súvislom zakrytí 25\,\% obsahu si DeiT udržal 57,60\,\% oproti 53,89\,\% pri ConvNeXt. Vyššia hustota tokenov DeiT priniesla 0,45 percentuálneho bodu \rankone{} pri náraste z 2,51 na 4,52 GFLOPs. Predtrénovanie výrazne pomohlo DeiT aj ConvNeXt, kým SHViT v základnom recepte dosiahol lepší výsledok pri tréningu od nuly.
+We compare two transformers and a convolutional network for finger-vein identification. The final test covered 78 checkpoints and four databases with subject-disjoint splits. With all training data, 224 px inputs, and ImageNet weights, ConvNeXt-Femto and DeiT-Tiny achieved \rankone{} rates of 96.44\,\% and 95.87\,\%, respectively. When a single block covered 25\,\% of the probe content, DeiT retained 57.60\,\% compared with 53.89\,\% for ConvNeXt. Increasing DeiT's token density improved \rankone{} by 0.45 percentage points while increasing computation from 2.51 to 4.52 GFLOPs. Pretraining substantially improved DeiT and ConvNeXt. SHViT performed better from scratch under the baseline training settings.
 \end{abstract}
 \begin{keyword}
-biometria \sep žily prsta \sep vision transformer \sep tokenizácia \sep oklúzia
+biometrics \sep finger veins \sep vision transformer \sep tokenization \sep occlusion
 \end{keyword}
 \end{frontmatter}
 
-\section{Úvod}
-Cieľom projektu je zistiť, kedy sa pri identifikácii podľa žíl prsta \cite{miura} oplatí použiť transformerový extraktor príznakov namiesto konvolučnej siete. Porovnávame transformery DeiT-Tiny a SHViT-S1 s konvolučnou neurónovou sieťou ConvNeXt. Skúmame vplyv tokenizácie, predtrénovania a množstva dát na presnosť a odolnosť voči čiastočnému zakrytiu. Pri porovnaní zohľadňujeme aj počet parametrov a latenciu extrakcie embeddingu.
+\section{Introduction}
+This project investigates when a transformer feature extractor is preferable to a convolutional network for finger-vein identification \cite{miura}. We compare DeiT-Tiny and SHViT-S1 with ConvNeXt and study how tokenization, pretraining, and training set size affect accuracy and robustness to partial occlusion. The comparison also accounts for parameter count and embedding extraction latency.
 
-\section{Návrh riešenia}
+\section{System design}
 
-\subsection{Spracovanie biometrickej vzorky}
-Pri práci s datasetom program načíta snímku vybranú podľa manifestu a overí jej kontrolný súčet. Pillow, knižnica Pythonu na prácu s obrázkami, otvorí súbor, opraví orientáciu podľa EXIF a prevedie snímku na sivú \cite{pillow}. Kód podporuje aj voliteľný výrez oblasti prsta. Vo finálnom teste sa použil celý dodaný obraz. Aktuálna predvolená konfigurácia navyše otáča zvislé snímky o $90^\circ$ vodorovne. Pri inferencii sa používa nastavenie uložené v checkpointe.
+\subsection{Processing a biometric sample}
+For dataset samples, the program reads the image selected from the manifest and verifies its checksum. Pillow, a Python imaging library, opens the file, applies the EXIF orientation, and converts it to grayscale \cite{pillow}. The code supports an optional crop of the finger region. The final test used each supplied image in full. The current default configuration additionally rotates portrait images by $90^\circ$ to landscape. Inference uses the preprocessing settings stored in the checkpoint.
 
-Snímka si zachová pomer strán a jej dlhšia strana sa upraví na 224 alebo 288 px. Intenzitu vydelíme 255 a skopírujeme do troch kanálov, ktoré očakáva model. Napríklad sivý pixel s intenzitou 120 má v každom kanáli hodnotu $120/255$. Potom hodnoty normalizujeme po kanáloch podľa konfigurácie modelu. Obsah vystredíme na štvorcovom plátne s nulovou výplňou (\emph{letterbox}). Výsledkom je \emph{tensor}, čiže číselné pole s rozmermi kanály $\times$ výška $\times$ šírka, napríklad $3\times224\times224$ \cite{pytorch}. Maska obsahu označuje plochu snímky vrátane prípadného pozadia a používa sa pri zakrývaní. Extraktor spracúva celé plátno vrátane výplne. Len pri tréningu sa pred zmenou veľkosti náhodne mení jas a po vystredení sa obraz aj maska posúvajú a otáčajú.
+We preserve the aspect ratio and resize the longer side to 224 or 288 px. We divide grayscale intensities by 255 and replicate them across the three channels expected by the model. A pixel with intensity 120, for example, has the value $120/255$ in each channel. We then normalize each channel using the model settings and center the image on a zero-filled square canvas (\emph{letterboxing}). The resulting \emph{tensor} is a numerical array with dimensions channels $\times$ height $\times$ width, for example $3\times224\times224$ \cite{pytorch}. A content mask marks the image area, including any background inside it, for occlusion analysis. The extractor receives the entire canvas. During training only, we apply random brightness changes before resizing and rotate and shift the image and its mask after centering.
 
 \begin{figure}[!t]
 \centering
@@ -52,192 +50,193 @@ Snímka si zachová pomer strán a jej dlhšia strana sa upraví na 224 alebo 28
     data/.style={flowbox,fill=blue!7,draw=blue!40!black!55},
     arrow/.style={-{Stealth[length=1.8mm]},draw=black!80,semithick}
 ]
-\node[data] (sample) {\textbf{Snímka prsta}\\{\scriptsize obrazový súbor}};
-\node[flowbox,right=of sample] (prep) {\textbf{Príprava snímky}\\{\scriptsize sivá + letterbox}};
-\node[data,right=of prep] (tensor) {\textbf{Tensor pixelov}\\{\scriptsize $3\times H\times W$}};
-\node[flowbox,below=of tensor] (encoder) {\textbf{Extraktor}\\{\scriptsize model + projekcia}};
-\node[data,left=of encoder] (vector) {\textbf{Embedding}\\{\scriptsize 256 hodnôt}\\\resizebox{22mm}{!}{\scriptsize v základnom nastavení}};
-\node[flowbox,left=of vector] (match) {\textbf{Identifikácia}\\{\scriptsize galéria + prah}};
+\node[data] (sample) {\textbf{Finger image}\\{\scriptsize image file}};
+\node[flowbox,right=of sample] (prep) {\textbf{Image prep.}\\{\scriptsize grayscale + letterbox}};
+\node[data,right=of prep] (tensor) {\textbf{Pixel tensor}\\{\scriptsize $3\times H\times W$}};
+\node[flowbox,below=of tensor] (encoder) {\textbf{Extractor}\\{\scriptsize model + projection}};
+\node[data,left=of encoder] (vector) {\textbf{Embedding}\\{\scriptsize 256 values by default}};
+\node[flowbox,left=of vector] (match) {\textbf{Identification}\\{\scriptsize gallery + threshold}};
 \draw[arrow] (sample) -- (prep);
 \draw[arrow] (prep) -- (tensor);
 \draw[arrow] (tensor) -- (encoder);
 \draw[arrow] (encoder) -- (vector);
 \draw[arrow] (vector) -- (match);
 \end{tikzpicture}
-\caption{Tok od snímky po identitu alebo označenie \uv{neznámy}. Výstup možno doplniť mapou vysvetlenia.}
+\caption{Processing from an input image to an identity or an \emph{unknown} decision. An explanation map is an optional output.}
 \label{fig:pipeline}
 \end{figure}
 
-Každý model vytvorí zo vstupného tensoru \emph{embedding}, číselný opis prsta s 256 hodnotami v základnom nastavení. Pri predtrénovanom DeiT-Tiny sme skúšali aj 128 a 512 hodnôt. Extraktor používa LayerNorm \cite{layernorm}, lineárnu projekciu na dimenziu $d$ a normalizáciu $\ell_2$. Tréning približuje embeddingy snímok toho istého prsta. Predikcia porovná embedding s galériou kosínusovou podobnosťou (obr.~\ref{fig:pipeline}). Vráti embedding, skóre a podľa prahu identitu najbližšieho kandidáta alebo \uv{neznámy}. Voliteľne exportuje mapu vysvetlenia prekrytú cez pôvodnú snímku.
+Each model turns the input tensor into an \emph{embedding}, a numerical description of the finger with 256 values in the baseline setting. We also tested 128 and 512 values for pretrained DeiT-Tiny. The extractor applies LayerNorm \cite{layernorm}, a linear projection to dimension $d$, and $\ell_2$ normalization. Training brings embeddings of the same finger closer together. At inference, the program compares the embedding with the gallery using cosine similarity (Fig.~\ref{fig:pipeline}). It returns the embedding, a score, and either the nearest candidate's identity or \emph{unknown}, depending on the threshold. It can also export an explanation map overlaid on the original image.
 
-\subsection{Použité architektúry}
-\textbf{DeiT-Tiny} \cite{deit} reprezentuje obraz ako neprekrývajúce sa patche $16\times16$ px. Globálna pozornosť spája tokeny a reprezentácia CLS slúži na projekciu. \textbf{SHViT-S1} \cite{shvit} používa konvolučný vstup a hierarchiu troch stupňov s jednohlavovou pozornosťou v neskorších stupňoch. Overuje alternatívu s nižším počtom operácií. \textbf{ConvNeXt-Femto} \cite{convnext,timm} je konvolučná referencia so štyrmi stupňami. Širší \textbf{ConvNeXt-Matched} kontroluje počet parametrov pri tréningu od nuly. Extraktory vrátane projekcie pri $d=256$ majú 5,574 M (DeiT), 6,092 M (SHViT), 4,932 M (Femto) a 5,767 M parametrov (Matched). Pre vybraný predtrénovaný DeiT skúšame aj $d=128$ a $d=512$.
+\subsection{Model architectures}
+\textbf{DeiT-Tiny} \cite{deit} represents the image as non-overlapping $16\times16$ px patches. Global attention connects the tokens, and the CLS representation feeds the projection layer. \textbf{SHViT-S1} \cite{shvit} uses a convolutional stem and a three-stage hierarchy with single-head attention in later stages. It provides a transformer alternative with fewer operations. \textbf{ConvNeXt-Femto} \cite{convnext,timm} is a four-stage convolutional baseline. The wider \textbf{ConvNeXt-Matched} controls for parameter count when training from scratch. At $d=256$, the extractors including their projection layers have 5.574 M (DeiT), 6.092 M (SHViT), 4.932 M (Femto), and 5.767 M parameters (Matched). We also test $d=128$ and $d=512$ for the selected pretrained DeiT.
 
-\subsection{Trénovanie modelov}
-DeiT-Tiny, SHViT-S1 aj ConvNeXt trénujeme rovnakým postupom. V jednom kroku model spracuje dávku snímok viacerých prstov a pre každú snímku vytvorí jeden embedding. Dávka obsahuje viac záberov toho istého prsta, aby sme medzi embeddingmi mohli porovnať zhodné aj rozdielne identity.
+\subsection{Model training}
+We train DeiT-Tiny, SHViT-S1, and ConvNeXt using the same procedure. In each step, the model processes a batch of images from several fingers and produces one embedding per image. The batch includes several images of each finger so that the loss can compare embeddings of matching and different identities.
 
-Pri každej snímke cross-entropy učí klasifikačnú hlavu dať najvyššie skóre správnej tréningovej identite. Batch-hard triplet loss porovnáva embeddingy v rámci dávky. Pre danú snímku vyberie najvzdialenejší záber toho istého prsta a najbližší záber iného prsta \cite{triplet}. Model sa učí priblížiť prvú dvojicu a oddialiť druhú. Takto získané embeddingy používame pri porovnávaní prstov mimo tréningovej množiny.
+For each image, cross-entropy teaches the classification head to give the correct training identity the highest score. Batch-hard triplet loss compares embeddings within the batch. For each image, it selects the farthest image of the same finger and the nearest image of a different finger \cite{triplet}. The model learns to bring the first pair closer and push the second farther apart. We use the resulting embeddings to compare fingers outside the training set.
 
-Porovnávame tréning od nuly s doladením váh ImageNet-1k, aby sme zistili, či príznaky naučené na bežných obrazoch pomáhajú pri rozlišovaní žilovej kresby \cite{timm,imagenet,weights}.
+We compare training from scratch with fine-tuning ImageNet-1k weights to test whether features learned from general-purpose images help distinguish vein patterns \cite{timm,imagenet,weights}.
 
-\section{Metodika experimentov}
+\section{Experimental methodology}
 
-\subsection{Dátová sada}
-Používame žilovú časť SDUMLA-HMT (\texttt{raw}, $320\times240$) \cite{sdumla}, MMCBNU-6000 (\texttt{ROIs}, $128\times60$) \cite{mmcbnu}, FV-USM (\texttt{extractedvein}, $100\times300$) \cite{fvusm} a THU (\texttt{FV2}, $100\times200$ px) \cite{thu}. Rozmery uvádzame pred naším predspracovaním. Kontrola manifestu pri delení 60/20/20 podľa osôb v každej databáze overuje disjunktnosť osôb, identít prstov aj zhodných pixelov. Po filtrovaní pohľadov zostali počty uvedené v tab.~\ref{tab:data}. Prístup k dátam poskytuje vedúci projektu.
+\subsection{Dataset}
+We use the finger-vein subset of SDUMLA-HMT (\texttt{raw}, $320\times240$) \cite{sdumla}, MMCBNU-6000 (\texttt{ROIs}, $128\times60$) \cite{mmcbnu}, FV-USM (\texttt{extractedvein}, $100\times300$) \cite{fvusm}, and THU (\texttt{FV2}, $100\times200$ px) \cite{thu}. Dimensions refer to images before our preprocessing. We split subjects 60/20/20 within each database and check for overlap in subjects, finger identities, and identical pixel arrays across splits. Table~\ref{tab:data} gives the counts after view filtering. The project supervisor provides access to the datasets.
 
 \begin{table}[!t]
-\caption{Veľkosti množín po filtrovaní pohľadov. Identita znamená jeden prst.}
+\caption{Split sizes after view filtering. Each identity corresponds to one finger.}
 \label{tab:data}
 \centering
 \begin{tabular}{lrrr}
 \toprule
-Množina & Osoby & Identity & Snímky \\
+Split & Subjects & Identities & Images \\
 \midrule
-Tréning & 564 & 1\,406 & 10\,181 \\
-Validácia & 188 & 468 & 3\,394 \\
-Test & 187 & 464 & 3\,349 \\
+Training & 564 & 1,406 & 10,181 \\
+Validation & 188 & 468 & 3,394 \\
+Test & 187 & 464 & 3,349 \\
 \midrule
-Spolu & 939 & 2\,338 & 16\,924 \\
+Total & 939 & 2,338 & 16,924 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Experimentálne nastavenie}
-Formálna matica obsahuje 78 behov s troma seedmi (42, 67 a 69). Základ tvorí 54 behov troch architektúr, dvoch inicializácií a troch veľkostí dát. Pribudlo deväť behov parametricky porovnateľnej CNN, deväť behov vyššieho rozlíšenia a šesť behov šírky embeddingu. Galérie, sondy a pravidlá kalibrácie platia rovnako pre porovnávané varianty.
+\subsection{Experimental setup}
+The formal study comprises 78 runs with three seeds (42, 67, and 69). The core 54 runs span three architectures, two initializations, and three training set sizes. We add nine runs for the parameter-matched CNN, nine at higher resolution, and six for different embedding dimensions. Compared variants share the same galleries, probes, and calibration rules.
 
-Tréning mal 200 epoch s AdamW \cite{adamw}, weight decay 0,05 a orezaním normy gradientu na 1. Rýchlosť učenia bola $3\cdot10^{-4}$ od nuly aj pre nové hlavy a $3\cdot10^{-5}$ pre doladený extraktor. Po piatich epochách lineárneho nábehu klesala kosínusovo. Dávka mala spravidla 64 snímok z jednej databázy (16 prstov po štyroch snímkach). Straty mali rovnakú váhu a triplet margin 0,2. Augmentácia zahŕňala rotáciu do $\pm5^\circ$, posun do $\pm5$\,\% strany plátna a zmenu jasu do $\pm5$\,\%.
+We trained for 200 epochs with AdamW \cite{adamw}, weight decay of 0.05, and gradient norm clipping at 1. The learning rate was $3\cdot10^{-4}$ for training from scratch and for new heads, and $3\cdot10^{-5}$ for the fine-tuned extractor. A five-epoch linear warmup was followed by cosine decay. A typical batch contained 64 images from one database (four images per finger across 16 fingers). The losses had equal weights, with a triplet margin of 0.2. Augmentation used rotations up to $\pm5^\circ$, shifts up to $\pm5$\,\% of the canvas side, and brightness changes up to $\pm5$\,\%.
 
 \begin{table}[!t]
-\caption{Prehľad experimentov a porovnávaných podmienok.}
+\caption{Experiments and conditions compared.}
 \label{tab:design}
 \centering
 \small
 \begin{tabularx}{\columnwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
 \toprule
-Experiment & Varianty a fixné podmienky \\
+Experiment & Variants and fixed conditions \\
 \midrule
-Architektúra & DeiT, SHViT a ConvNeXt pri 224 px a $d=256$. Inicializácie sa porovnávajú samostatne. \\
-Tokenizácia & 224/288 px, ImageNet, plné dáta, $d=256$. DeiT drží patch $16\times16$ px, mení mriežku $14\times14$ na $18\times18$. \\
-Predtrénovanie & Od nuly alebo ImageNet pri rovnakej architektúre, podmnožine, vstupe a seede. \\
-Množstvo dát & Vnorených 25/50/100\,\% tréningových osôb, stratifikovaných podľa databázy. Ide o 2\,570/5\,090/10\,181 snímok. \\
-Oklúzia & 10/25/40/60\,\% obsahu sondy. Jeden blok alebo päť rozptýlených obdĺžnikov, päť umiestnení na podmienku. \\
-Interpretácia & Rovnakých 20\,\% obsahu s vysokou, nízkou alebo náhodnou hodnotou mapy. Nulová výplň a rozmazanie. \\
+Architecture & DeiT, SHViT, and ConvNeXt at 224 px and $d=256$. Each initialization is compared separately. \\
+Tokenization & 224/288 px, ImageNet, full training set, $d=256$. DeiT keeps $16\times16$ px patches and changes the grid from $14\times14$ to $18\times18$. \\
+Pretraining & From scratch or ImageNet at the same architecture, subset, input size, and seed. \\
+Training data & Nested subsets of 25/50/100\,\% of training subjects, stratified by database (2,570/5,090/10,181 images). \\
+Occlusion & 10/25/40/60\,\% of probe content. A single block or five scattered rectangles, with five placements per condition. \\
+Interpretation & Cover the same 20\,\% of content using high-ranked, low-ranked, or random regions. Test zero fill and blurring. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-% Rezervuje miesto pre širokú tabuľku na začiatku výsledkov.
+% Queue the wide table for the start of the results.
 \begin{table*}[!t]
-\caption{Čistý finálny test pri 224 px, plných dátach a $d=256$. Metriky sú v percentách, parametre v miliónoch. Latencia je od snímky po embedding, hodnota v zátvorke je samotná extrakcia na GPU.}
+\caption{Final test on clean images at 224 px, with all training data and $d=256$. Metrics are percentages and parameter counts are in millions. Latency covers image loading through embedding extraction, with GPU extraction alone in parentheses.}
 \label{tab:main}
 \centering\small
 \begin{tabular}{llrrrrrrr r}
 \toprule
-Model & Inicializácia & Param. & \rankone{} $\uparrow$ & FMR & FNMR $\downarrow$ & EER $\downarrow$ & FPIR $\downarrow$ & FNIR $\downarrow$ & Latencia [ms] \\
+Model & Initialization & Params. & \rankone{} $\uparrow$ & FMR & FNMR $\downarrow$ & EER $\downarrow$ & FPIR $\downarrow$ & FNIR $\downarrow$ & Latency [ms] \\
 \midrule
-ConvNeXt-Femto & ImageNet & 4,932 & 96,44 & 0,82 & 3,32 & 1,80 & 34,69 & 4,14 & 4,73 (3,57) \\
-DeiT-Tiny & ImageNet & 5,574 & 95,87 & 0,97 & 2,93 & 1,74 & 41,15 & 4,40 & 5,24 (4,10) \\
-SHViT-S1 & ImageNet & 6,092 & 70,67 & 1,05 & 28,47 & 10,15 & 36,53 & 32,74 & 10,60 (9,33) \\
+ConvNeXt-Femto & ImageNet & 4.932 & 96.44 & 0.82 & 3.32 & 1.80 & 34.69 & 4.14 & 4.73 (3.57) \\
+DeiT-Tiny & ImageNet & 5.574 & 95.87 & 0.97 & 2.93 & 1.74 & 41.15 & 4.40 & 5.24 (4.10) \\
+SHViT-S1 & ImageNet & 6.092 & 70.67 & 1.05 & 28.47 & 10.15 & 36.53 & 32.74 & 10.60 (9.33) \\
 \midrule
-ConvNeXt-Matched & Od nuly & 5,767 & 78,52 & 0,90 & 18,54 & 5,19 & 41,82 & 22,28 & 4,65 (3,53) \\
-DeiT-Tiny & Od nuly & 5,574 & 45,30 & 1,07 & 50,64 & 15,06 & 39,69 & 57,82 & 5,21 (4,05) \\
-SHViT-S1 & Od nuly & 6,092 & 83,44 & 0,99 & 17,23 & 6,15 & 38,39 & 20,86 & 10,65 (9,39) \\
+ConvNeXt-Matched & From scratch & 5.767 & 78.52 & 0.90 & 18.54 & 5.19 & 41.82 & 22.28 & 4.65 (3.53) \\
+DeiT-Tiny & From scratch & 5.574 & 45.30 & 1.07 & 50.64 & 15.06 & 39.69 & 57.82 & 5.21 (4.05) \\
+SHViT-S1 & From scratch & 6.092 & 83.44 & 0.99 & 17.23 & 6.15 & 38.39 & 20.86 & 10.65 (9.39) \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-\subsection{Evaluačný protokol a metriky}
-Galéria obsahuje jeden vzor pre každú zapísanú identitu v danej databáze. Sondy sú iné akvizície. Vo FV-USM pochádza galéria z prvej a sondy z druhej snímacej relácie. Kosínusové skóre jednotkových embeddingov sondy $z$ a vzoru $g_i$ je $s_i=z^\top g_i$. V \emph{closed-set} je každý prst zapísaný. \rankone{} a Rank-5 merajú, ako často je správna identita na prvom mieste alebo medzi prvými piatimi. V \emph{open-set} je zapísaných približne $\tfrac{2}{3}$ oprávnených osôb. Najlepší kandidát sa prijme pri $\max_i s_i\geq\tau$.
+\subsection{Evaluation protocol and metrics}
+The gallery contains one template per enrolled identity in each database. Probes are separate acquisitions. For FV-USM, gallery images come from the first acquisition session and probes from the second. For unit-norm embeddings $z$ (probe) and $g_i$ (template), the cosine score is $s_i=z^\top g_i$. In \emph{closed-set} identification, every probe identity is enrolled. \rankone{} and Rank-5 measure how often the correct identity ranks first or within the top five. In \emph{open-set} identification, roughly $\tfrac{2}{3}$ of eligible subjects are enrolled. The top candidate is accepted when $\max_i s_i\geq\tau$.
 
-\textbf{FMR} je podiel prijatých porovnaní rôznych identít a \textbf{FNMR} podiel odmietnutých porovnaní rovnakej identity. \textbf{EER} je doplnková párová chybovosť v bode, kde sa FMR a FNMR vyrovnajú, podľa potreby lineárne interpolovaná. \textbf{FPIR} je podiel nesprávne prijatých nezapísaných sond. \textbf{DIR} je podiel zapísaných sond, kde správny kandidát skončí prvý a jeho skóre dosiahne prah. Pre toto rozhodovacie pravidlo je \textbf{FNIR} $=1-\mathrm{DIR}$ \cite{nist}.
+\textbf{FMR} is the fraction of different-identity pairs accepted, and \textbf{FNMR} is the fraction of same-identity pairs rejected. \textbf{EER} is the pairwise error rate where FMR equals FNMR, with linear interpolation as needed. \textbf{FPIR} is the proportion of unenrolled probes incorrectly accepted. \textbf{DIR} is the proportion of enrolled probes for which the correct candidate ranks first and meets the threshold. For this decision rule, \textbf{FNIR} $=1-\mathrm{DIR}$ \cite{nist}.
 
-Validačné osoby delíme na kalibračnú a výberovú časť. Pre každý checkpoint a databázu nastavujeme prah na kalibračných pároch s cieľovou FMR 1\,\%. Vyberáme checkpoint podľa výberového FNMR, pri zhode podľa \rankone{}. Checkpointy, protokoly a prahy pred testom uzamkneme. Na teste platí rovnaký prah aj po zakrytí sondy. Výsledky agregujeme rovnakou váhou databáz a priemerom troch seedov. Neistotu odhadujeme bootstrapom po osobách s 200 opakovaniami na teste \cite{bootstrap}.
+We split validation subjects into calibration and selection subsets. For each checkpoint and database, we set the threshold on calibration pairs at a target FMR of 1\,\%. We select checkpoints by FNMR on the selection subset, breaking ties by \rankone{}. We freeze the checkpoints, protocols, and thresholds before testing. The same threshold applies to clean and occluded probes. We give all databases equal weight and average across three seeds. We estimate uncertainty with 200 bootstrap resamples of test subjects \cite{bootstrap}.
 
-\textbf{Latenciu} meriame na RTX 2080 Ti v FP32, pri dávke jedna, štyroch CPU vláknach, 30 zahriatiach a 200 opakovaniach. Meriame model na už prenesenom vstupe aj čas od načítania snímky po embedding. Latencia v tabuľkách je medián z mediánov troch seedov. Grafy vytvára Matplotlib \cite{matplotlib}.
+We measure \textbf{latency} on an RTX 2080 Ti in FP32 with batch size one, four CPU threads, 30 warm-up iterations, and 200 timed repetitions. We measure GPU extraction with inputs already transferred and the total time from loading the image to producing the embedding. The tables report the median of the three seed medians. We use Matplotlib to plot results \cite{matplotlib}.
 
-\section{Výsledky a diskusia}
+\section{Results and discussion}
 
-\subsection{Porovnanie architektúr}
+\subsection{Architecture comparison}
 
-Pri ImageNet inicializácii je rozdiel \rankone{} medzi CNN a DeiT len 0,57 \pp{} a poradie sa mení medzi seedmi (tab.~\ref{tab:main}). ConvNeXt je o 0,50 ms rýchlejší a má nižšie FPIR o 6,46 \pp. DeiT má nižšie FNMR o 0,40 \pp. Pri tréningu od nuly vedie SHViT nad parametricky podobnou CNN o 4,92 \pp{} v \rankone{} za približne 2,3-násobnú latenciu. Párová FMR na teste je pri troch predtrénovaných modeloch 0,82--1,05\,\%, kým FPIR je 34,69--41,15\,\%. Pár a vyhľadanie najlepšej zhody v celej galérii predstavujú odlišné pokusy.
+With ImageNet initialization, ConvNeXt and DeiT were 0.57 \pp{} apart in \rankone{}, and the better-performing model varied by seed (Table~\ref{tab:main}). ConvNeXt was 0.50 ms faster and had 6.46 \pp{} lower FPIR. DeiT had 0.40 \pp{} lower FNMR. When trained from scratch, SHViT exceeded the similarly sized CNN by 4.92 \pp{} in \rankone{}, with roughly 2.3 times the latency. The test FMR of the three pretrained models ranged from 0.82 to 1.05\,\%, while FPIR ranged from 34.69 to 41.15\,\%. Pairwise verification scores a single comparison. Open-set identification searches the entire gallery for the highest score.
 
-\subsection{Vplyv tokenizácie}
+\subsection{Effect of tokenization}
 
 \begin{table}[!t]
-\caption{Zmena vstupu pri ImageNet, plných dátach a $d=256$.}
+\caption{Effect of input resolution with ImageNet initialization, all training data, and $d=256$.}
 \label{tab:resolution}
 \centering\small
 \begin{tabular}{@{}lrrr@{}}
 \toprule
-Model & \rankone{} [\%] & GFLOPs & Latencia [ms] \\
+Model & \rankone{} [\%] & GFLOPs & Latency [ms] \\
  & 224 $\to$ 288 & 224 $\to$ 288 & 224 $\to$ 288 \\
 \midrule
-DeiT & 95,87 $\to$ 96,32 & 2,51 $\to$ 4,52 & 5,24 $\to$ 5,46 \\
-SHViT & 70,67 $\to$ 69,88 & 0,48 $\to$ 0,79 & 10,60 $\to$ 10,85 \\
-ConvNeXt & 96,44 $\to$ 95,98 & 1,56 $\to$ 2,58 & 4,73 $\to$ 4,96 \\
+DeiT & 95.87 $\to$ 96.32 & 2.51 $\to$ 4.52 & 5.24 $\to$ 5.46 \\
+SHViT & 70.67 $\to$ 69.88 & 0.48 $\to$ 0.79 & 10.60 $\to$ 10.85 \\
+ConvNeXt & 96.44 $\to$ 95.98 & 1.56 $\to$ 2.58 & 4.73 $\to$ 4.96 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Pri DeiT narástol počet obrazových tokenov zo 196 na 324. Zisk 0,45 \pp{} je pri 80\,\% náraste GFLOPs malý (tab.~\ref{tab:resolution}). FPIR pritom kleslo z 41,15\,\% na 34,99\,\% pri poklese DIR o 0,37 \pp. Zmena rozlíšenia súčasne mení obrazové detaily aj mriežku. Variant s patchom $8\times8$ px a varianty s delením vybraných tokenov prešli krátkymi pilotmi. Šírky embeddingu 128/256/512 dosiahli pri DeiT s 224 px \rankone{} 95,53/95,87/96,45\,\%. Pri $d=512$ stúpla špička alokovanej VRAM z 33,1 na 34,7 MiB a celková latencia zostala približne 5,2 ms.
+DeiT used 196 image tokens at 224 px and 324 at 288 px. The increase improved \rankone{} by 0.45 \pp{} and raised GFLOPs by 80\,\% (Table~\ref{tab:resolution}). FPIR fell from 41.15\,\% to 34.99\,\% and DIR fell by 0.37 \pp. Changing the resolution affects both image detail and the token grid. Short pilots covered $8\times8$ px patches and variants that split selected tokens. At 224 px, DeiT achieved \rankone{} of 95.53\,\%, 95.87\,\%, and 96.45\,\% with embeddings of 128, 256, and 512 dimensions, respectively. With $d=512$, peak allocated VRAM rose from 33.1 to 34.7 MiB, and end-to-end latency remained approximately 5.2 ms.
 
-\subsection{Vplyv predtrénovania a množstva dát}
+\subsection{Effect of pretraining and training set size}
 
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=0.91\textwidth]{predtrenovanie.pdf}
-\caption{\rankone{} na finálnom teste podľa podielu tréningových osôb pri 224 px a $d=256$. Línie ukazujú priemer, drobné body jednotlivé seedy.}
+\caption{Final-test \rankone{} by share of training subjects at 224 px and $d=256$. Lines show means and small points show individual seeds.}
 \label{fig:data-size}
 \end{figure*}
 
-ImageNet zvýšil \rankone{} DeiT o 44,22 až 50,57 \pp{} naprieč všetkými veľkosťami dát (obr.~\ref{fig:data-size}). Pri CNN bol prínos najväčší pri 25\,\% dát (+34,69 \pp.) a pri plných dátach klesol na +18,06 \pp. SHViT v základnej receptúre získal pri plných dátach tréningom od nuly +12,76 \pp{} oproti doladeniu. Toto porovnanie zahŕňa váhy aj odlišnú rýchlosť učenia. Samostatný pilot po uzamknutí testu zvýšil validačné \rankone{} pri seede 42 z 81,79\,\% na 88,12\,\% po použití $3\cdot10^{-4}$ pre extraktor. Formálne testové výsledky sa vzťahujú na pôvodnú receptúru.
+ImageNet initialization increased DeiT \rankone{} by 44.22 to 50.57 \pp{} across the three training set sizes (Fig.~\ref{fig:data-size}). The CNN gained 34.69 \pp{} with 25\,\% of the data and 18.06 \pp{} with all the data. With all the data, SHViT trained from scratch scored 12.76 \pp{} higher than fine-tuned SHViT. Both the initial weights and the learning rate differed between these runs. After the test protocol was locked, a separate pilot at seed 42 raised validation \rankone{} from 81.79\,\% to 88.12\,\% using an extractor learning rate of $3\cdot10^{-4}$. The reported test results use the original configuration.
 
-\subsection{Odolnosť voči oklúzii}
+\subsection{Robustness to occlusion}
 
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=0.91\textwidth]{okluzia.pdf}
-\caption{Zmena \rankone{} po zakrytí oproti čistej sonde. ImageNet, plné dáta, 224 px a $d=256$. Každý bod je priemer troch seedov a piatich umiestnení.}
+\caption{Change in \rankone{} from clean probes under occlusion. Models use ImageNet initialization, all training data, 224 px, and $d=256$. Each point averages three seeds and five occlusion placements.}
 \label{fig:occlusion}
 \end{figure*}
 
-Oklúzia nastaví zvolené pixely obsahu na nulu po normalizácii. Pri 25\,\% súvislom zakrytí majú DeiT a ConvNeXt \rankone{} 57,60\,\% a 53,89\,\%. Pri rozptýlenom zakrytí rovnakej plochy dosiahli 63,34\,\% a 58,93\,\%. DeiT má pri 25--60\,\% oboch typov zakrytia najvyšší absolútny \rankone{} v tejto skupine, pri 10\,\% tesne vedie CNN. Pri 60\,\% oklúzii zostáva \rankone{} všetkých troch pod 12\,\%. Porovnávame absolútne výsledky aj poklesy, pretože slabšia čistá referencia má menší priestor na pokles (obr.~\ref{fig:occlusion}).
+We set the selected content pixels to zero after normalization. With a single block occluding 25\,\% of the content, DeiT and ConvNeXt reached \rankone{} of 57.60\,\% and 53.89\,\%, respectively. With scattered occlusion of the same area, they reached 63.34\,\% and 58.93\,\%. DeiT had the highest absolute \rankone{} at 25--60\,\% for both occlusion types. The CNN had a slight lead at 10\,\%. At 60\,\%, all three models scored below 12\,\%. We report both absolute accuracy and the drop because a model with a lower clean score has less room to decline (Fig.~\ref{fig:occlusion}).
 
-\subsection{Interpretácia máp pozornosti}
-DeiT používa \emph{CLS attention rollout} \cite{rollout}, SHViT priemer prichádzajúcej pozornosti z dostupných vrstiev \cite{shvit} a ConvNeXt kladnú časť súčtu gradientu krát vstup voči skóre najbližšieho čistého vzoru \cite{gradient}. Na mriežke $14\times14$ vyberáme najvyššie, najnižšie a päť náhodných súborov oblastí \cite{deletion}. Každý zásah vypočíta nový embedding s rovnakou galériou a prahom.
+\subsection{Interpretation of attention maps}
+
+DeiT uses \emph{CLS attention rollout} \cite{rollout}. SHViT averages incoming attention across available layers \cite{shvit}. For ConvNeXt, we compute the gradient of the score for the gallery template that best matches the clean probe, multiply it by the input, sum over channels, and retain the positive part \cite{gradient}. On a $14\times14$ grid, we select the highest-ranked regions, the lowest-ranked regions, and five random sets of regions \cite{deletion}. Each intervention produces a new embedding with the same gallery and threshold.
 
 \begin{figure}[!t]
 \centering
 \includegraphics[width=0.92\columnwidth]{mapy-pozornosti.pdf}
-\caption{Ukážky výstupu mapovania. Reálne mapy z verejných ImageNet checkpointov na syntetickej snímke. Oranžová označuje silnejšiu pozornosť v rámci danej mapy.}
+\caption{Explanation maps generated by public ImageNet checkpoints for a synthetic image. Orange marks higher values within each map.}
 \label{fig:attention}
 \end{figure}
 
 \begin{table}[!t]
-\caption{Pokles \rankone{} v \pp{} po vynulovaní 20\,\% obsahu.}
+\caption{\rankone{} drop in \pp{} after setting 20\,\% of the content to zero.}
 \label{tab:deletion}
 \centering
 \begin{tabular}{lrrr}
 \toprule
-Model & Vysoká & Nízka & Náhodná \\
+Model & High & Low & Random \\
 \midrule
-DeiT & 29,75 & 2,03 & 4,89 \\
-SHViT & 52,91 & 17,59 & 61,15 \\
-ConvNeXt & 45,05 & 8,20 & 35,99 \\
+DeiT & 29.75 & 2.03 & 4.89 \\
+SHViT & 52.91 & 17.59 & 61.15 \\
+ConvNeXt & 45.05 & 8.20 & 35.99 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Zásah do oblastí s vysokou hodnotou na reálnych testovacích sondách poškodil DeiT a ConvNeXt viac než náhodný zásah (tab.~\ref{tab:deletion}). Pri SHViT po vynulovaní viac škodilo náhodné zakrytie, po rozmazaní vysoká pozornosť (pokles 8,99 oproti 2,95 \pp.). Test teda pri SHViT závisí od zvolenej náhrady pixelov. Žilové línie a vetvenia sú očakávané diskriminatívne oblasti \cite{miura}. Kvantitatívny test určuje význam častí vstupu pre skóre, anatomická zhoda s ručne označenými žilami ostáva neoverená. Ilustrácia v obr.~\ref{fig:attention} ukazuje formát máp bez súkromných snímok.
+On real test probes, zeroing high-scoring regions reduced DeiT and ConvNeXt accuracy more than zeroing random regions (Table~\ref{tab:deletion}). Random zeroing reduced SHViT accuracy more, but blurring high-scoring regions caused a larger drop than random blurring (8.99 vs. 2.95 \pp). The SHViT result therefore depends on the pixel replacement method. Vein lines and branches are expected to be discriminative \cite{miura}. The quantitative experiment measures how input regions affect the score. Agreement with manually annotated veins remains unverified. Figure~\ref{fig:attention} illustrates the output using a synthetic image.
 
 \FloatBarrier
-\section{Záver}
-Pri čistých snímkach je ConvNeXt-Femto pri 224 px vhodným kompromisom (96,44\,\%, 4,73 ms, 34,69\,\% FPIR). Pri očakávanom strednom zakrytí dáva zmysel predtrénovaný DeiT. Pri 25\,\% zakrytí viedol o 3,71 \pp{} pri súvislom bloku a o 4,41 \pp{} pri rozptýlených blokoch. Vstup 224 px s patchmi $16\times16$ je úspornejšia voľba, kým 288 px má pri DeiT malý prínos pre \rankone{} a citeľnejší pokles FPIR pri vyššom výpočte. Predtrénovanie sa oplatilo DeiT aj CNN už pri 25\,\% dát. SHViT od nuly prekonal podobne veľkú CNN v presnosti, pri viac než dvojnásobnej latencii. V otvorenom režime zostáva vysoké FPIR praktickým obmedzením.
+\section{Conclusion}
+For clean images, ConvNeXt-Femto at 224 px achieves 96.44\,\% \rankone{}, 4.73 ms latency, and 34.69\,\% FPIR. At 25\,\% occlusion, pretrained DeiT leads by 3.71 \pp{} with a single block and 4.41 \pp{} with scattered rectangles. For DeiT, $16\times16$ px patches at 224 px cost less to process. At 288 px, \rankone{} rises slightly and FPIR falls. Pretraining improves DeiT and ConvNeXt even with 25\,\% of the data. SHViT from scratch exceeds the similarly sized CNN in \rankone{} at over twice the latency. High FPIR limits open-set use.
 
-\section*{Použitie LLM}
-Jazykový model OpenAI GPT-6.2 bol použitý ako pomocný nástroj pri návrhu, implementácii a kontrole vybraných častí experimentálneho kódu, pri analýze zaznamenaných výsledkov a pri príprave textu, grafov a LaTeX zostavenia dokumentácie.
+\section*{Use of LLMs}
+OpenAI GPT-6.2 was used to assist with the design, implementation, and review of selected parts of the experimental code, the analysis of recorded results, and the preparation of the text, figures, and LaTeX build.
 
-\renewcommand{\refname}{Literatúra}
+\renewcommand{\refname}{References}
 \bibliographystyle{elsarticle-num}
 \bibliography{literatura}
 \end{document}

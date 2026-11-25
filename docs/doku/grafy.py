@@ -65,10 +65,10 @@ def plot_data(metrics):
         prettify(axis)
         axis.set(title=name, xticks=fractions, ylim=(35, 102), xlim=(17, 108))
     axes[0].set_ylabel("Rank‑1 [%]")
-    figure.supxlabel("Podiel tréningových osôb [%]", y=0.145, fontsize=9)
+    figure.supxlabel("Share of training subjects [%]", y=0.145, fontsize=9)
     figure.legend(
         [Line2D([], [], color=".25"), Line2D([], [], color=".25", linestyle="--")],
-        ["ImageNet", "Od nuly"], loc="lower center", bbox_to_anchor=(0.5, -0.02),
+        ["ImageNet", "From scratch"], loc="lower center", bbox_to_anchor=(0.5, -0.02),
         ncol=2, frameon=False,
     )
     figure.subplots_adjust(left=0.075, right=0.99, top=0.84, bottom=0.32, wspace=0.19)
@@ -79,7 +79,7 @@ def plot_data(metrics):
 def plot_occlusion(rows):
     percentages = (0, 10, 25, 40, 60)
     figure, axes = plt.subplots(1, 2, figsize=(7.2, 2.15), sharey=True)
-    for axis, kind, title in zip(axes, ("block", "scattered"), ("Súvislý blok", "Päť obdĺžnikov")):
+    for axis, kind, title in zip(axes, ("block", "scattered"), ("Single block", "Five scattered rectangles")):
         for model, (name, color, marker) in MODELS.items():
             means = [0.0] + [
                 mean(seed_values(
@@ -91,8 +91,8 @@ def plot_occlusion(rows):
             axis.plot(percentages, means, marker=marker, color=color, label=name, linewidth=1.6)
         prettify(axis)
         axis.set(title=title, xticks=percentages, ylim=(-100, 4), xlim=(-2, 62))
-    axes[0].set_ylabel("Zmena Rank‑1 [p. b.]")
-    figure.supxlabel("Zakrytý obsah sondy [%]", y=0.14, fontsize=9)
+    axes[0].set_ylabel("Rank-1 change [pp]")
+    figure.supxlabel("Occluded probe content [%]", y=0.14, fontsize=9)
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, -0.02), ncol=3, frameon=False)
     figure.subplots_adjust(left=0.088, right=0.985, top=0.84, bottom=0.31, wspace=0.18)
@@ -144,11 +144,11 @@ def plot_maps():
     image = synthetic_sample()
     figure, axes = plt.subplots(3, 1, figsize=(3.48, 3.0))
     axes[0].imshow(image, cmap="gray", vmin=0, vmax=255)
-    axes[0].set_title("Syntetická snímka", loc="left", fontsize=8.5)
+    axes[0].set_title("Synthetic image", loc="left", fontsize=8.5)
     with TemporaryDirectory() as temporary:
-        sample = Path(temporary) / "synteticka.png"
+        sample = Path(temporary) / "synthetic.png"
         image.save(sample)
-        for axis, name, title in zip(axes[1:], ("deit_tiny", "shvit_s1"), ("DeiT · CLS rollout", "SHViT · prichádzajúca pozornosť")):
+        for axis, name, title in zip(axes[1:], ("deit_tiny", "shvit_s1"), ("DeiT: CLS rollout", "SHViT: incoming attention")):
             config = load_config(ROOT / "configs/experiments" / f"{name}.yaml")
             model = build_model(config["model"], preprocessing=config["preprocessing"]).eval()
             tensor, mask, geometry = prepare_image(image, model.preprocessing)
