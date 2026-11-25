@@ -1,0 +1,8 @@
+# Local zero-mean / unit-std illumination normalization (enhances faint NIR veins
+# and removes cross-session brightness and shading shifts across all databases).
+preprocessing:
+  intensity:
+    mode: local_norm
+    window: 21
+    eps: 0.03
+    clip: 2.5

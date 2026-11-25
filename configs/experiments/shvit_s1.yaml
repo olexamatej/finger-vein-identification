@@ -12,3 +12,6 @@ model:
     qk_dim: [16, 16, 16]
     types: [i, s, s]
     drop_rate: 0.0
+training:
+  # SHViT's 73 Conv+BN layers adapt ~2.5x slower than LayerNorm backbones under fine-tuning.
+  backbone_lr: 0.00025

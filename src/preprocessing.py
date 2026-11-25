@@ -45,7 +45,18 @@ def _intensity_settings(value):
         if all(factor == 1 for factor in factors.values()):
             return None
         return {"mode": mode, **{key: float(factor) for key, factor in factors.items()}}
-    raise ValueError("Invalid options for preprocessing.intensity; choose none, fixed, or autocontrast")
+    if mode == "local_norm" and value.keys() <= {"mode", "window", "eps", "clip"}:
+        window = value.get("window", 21)
+        eps = value.get("eps", 0.03)
+        clip = value.get("clip", 2.5)
+        if type(window) is not int or window < 3 or window % 2 == 0:
+            raise ValueError("preprocessing.intensity.window must be an odd integer >= 3")
+        if type(eps) not in (int, float) or not math.isfinite(eps) or not 0 < eps <= 1:
+            raise ValueError("preprocessing.intensity.eps must be in (0, 1]")
+        if type(clip) not in (int, float) or not math.isfinite(clip) or not 0 < clip <= 10:
+            raise ValueError("preprocessing.intensity.clip must be in (0, 10]")
+        return {"mode": mode, "window": int(window), "eps": float(eps), "clip": float(clip)}
+    raise ValueError("Invalid options for preprocessing.intensity; choose none, fixed, autocontrast, or local_norm")
 
 
 def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_output="crop"):
@@ -179,6 +190,18 @@ def preprocessing_id(settings: dict) -> str:
     return hashlib.sha256(json.dumps(deterministic, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _apply_local_norm(image: Image.Image, *, window: int, eps: float, clip: float) -> Image.Image:
+    """Zero-mean / unit-std local contrast normalization for uneven NIR illumination."""
+    from scipy.ndimage import uniform_filter
+
+    pixels = np.asarray(image, dtype=np.float32) / 255.0
+    local_mean = uniform_filter(pixels, size=window, mode="nearest")
+    local_var = uniform_filter((pixels - local_mean) ** 2, size=window, mode="nearest")
+    normalized = (pixels - local_mean) / (np.sqrt(np.maximum(local_var, 0.0)) + eps)
+    scaled = np.clip((normalized + clip) / (2.0 * clip), 0.0, 1.0)
+    return Image.fromarray(np.rint(scaled * 255.0).astype(np.uint8), mode="L")
+
+
 def _uniform(radius, generator=None):
     return float(torch.empty(1).uniform_(-radius, radius, generator=generator)) if radius else 0.0
 
@@ -242,6 +265,10 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
     if intensity is not None:
         if intensity["mode"] == "autocontrast":
             image = ImageOps.autocontrast(image, cutoff=intensity["cutoff"])
+        elif intensity["mode"] == "local_norm":
+            image = _apply_local_norm(
+                image, window=intensity["window"], eps=intensity["eps"], clip=intensity["clip"],
+            )
         else:
             image = ImageEnhance.Brightness(image).enhance(intensity["brightness"])
             image = ImageEnhance.Contrast(image).enhance(intensity["contrast"])

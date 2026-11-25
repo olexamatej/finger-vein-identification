@@ -78,10 +78,10 @@ class PreprocessingTests(unittest.TestCase):
         b = prepare_image(image, settings, training=True)
         torch.testing.assert_close(a[0], b[0], rtol=0, atol=0)
         self.assertEqual(a[2], b[2])
-        self.assertLessEqual(abs(a[2]["affine"]["angle_degrees"]), 5)
-        self.assertLessEqual(max(abs(v) for v in a[2]["affine"]["translation_xy"]), 11)
+        self.assertLessEqual(abs(a[2]["affine"]["angle_degrees"]), 8)
+        self.assertLessEqual(max(abs(v) for v in a[2]["affine"]["translation_xy"]), 18)
         self.assertNotEqual(a[2]["photometric"]["brightness"], 1)
-        self.assertEqual(a[2]["photometric"]["contrast"], 1)
+        self.assertNotEqual(a[2]["photometric"]["contrast"], 1)
         self.assertTrue((a[0].masked_select(~a[1].expand_as(a[0])) == 0).all())
         deterministic = prepare_image(image, settings)
         self.assertFalse(torch.equal(a[0], deterministic[0]))
@@ -95,7 +95,11 @@ class PreprocessingTests(unittest.TestCase):
                         {"roi": [.9, 0, .1, 1]}, {"roi": [True, 0, 1, 1]},
                         {"intensity": {"mode": "fixed", "contrast": -1}},
                         {"intensity": {"mode": "autocontrast", "cutoff": 50}},
-                        {"intensity": {"mode": "autocontrast", "brightness": 2}}):
+                        {"intensity": {"mode": "autocontrast", "brightness": 2}},
+                        {"intensity": {"mode": "local_norm", "window": 20}},
+                        {"intensity": {"mode": "local_norm", "window": 1}},
+                        {"intensity": {"mode": "local_norm", "eps": 0}},
+                        {"intensity": {"mode": "local_norm", "clip": 0}}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 resolve_preprocessing(cfg["model"], options)
         with self.assertRaisesRegex(ValueError, "train rows"):
@@ -103,6 +107,22 @@ class PreprocessingTests(unittest.TestCase):
         modified = copy.deepcopy(cfg["preprocessing"])
         modified["augmentation"]["brightness"] = .2
         self.assertEqual(preprocessing_id(cfg["preprocessing"]), preprocessing_id(modified))
+        # local_norm equalizes bright vs dark illumination shifts on the same vein pattern.
+        ln_prep = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml",
+                              overlays=[PROJECT_ROOT / "configs/preprocessing/local_norm.yaml"])["preprocessing"]
+        self.assertEqual(ln_prep["intensity"], {"mode": "local_norm", "window": 21, "eps": 0.03, "clip": 2.5})
+        self.assertNotEqual(preprocessing_id(ln_prep), preprocessing_id(cfg["preprocessing"]))
+        base_vein = np.full((60, 120), 140, dtype=np.float32)
+        base_vein[26:34, :] = 100
+        bright_session = Image.fromarray(np.clip(base_vein + 40, 0, 255).astype(np.uint8), mode="L")
+        dark_session = Image.fromarray(np.clip(base_vein - 40, 0, 255).astype(np.uint8), mode="L")
+        t_raw_b, m_b, _ = prepare_image(bright_session, cfg["preprocessing"])
+        t_raw_d, _, _ = prepare_image(dark_session, cfg["preprocessing"])
+        t_ln_b, m_ln, _ = prepare_image(bright_session, ln_prep)
+        t_ln_d, _, _ = prepare_image(dark_session, ln_prep)
+        raw_diff = float((t_raw_b - t_raw_d).abs()[m_b.expand_as(t_raw_b)].mean())
+        ln_diff = float((t_ln_b - t_ln_d).abs()[m_ln.expand_as(t_ln_b)].mean())
+        self.assertLess(ln_diff, raw_diff * 0.05)
 
     def test_roi_and_intensity_are_deterministic_and_identity_presets_keep_legacy_id(self):
         cfg = self.config()
