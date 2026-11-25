@@ -21,13 +21,15 @@ from test_data import fixture
 
 
 class StudyTests(unittest.TestCase):
-    def test_default_matrix_has_72_ready_runs_and_6_pending_width_variants(self):
+    def test_default_matrix_has_75_ready_runs_and_6_pending_width_variants(self):
         path = PROJECT_ROOT / "configs/studies/finger_vein.yaml"
         plan = build_plan(path)
-        self.assertEqual(len(plan["runs"]), 72)
+        self.assertEqual(len(plan["runs"]), 75)
         self.assertEqual(sum("core" in run["groups"] for run in plan["runs"]), 54)
         self.assertEqual(sum("resolution" in run["groups"] for run in plan["runs"]), 18)
         self.assertEqual(sum("matched" in run["groups"] for run in plan["runs"]), 9)
+        self.assertEqual(sum("tokenization" in run["groups"] for run in plan["runs"]), 6)
+        self.assertEqual(sum(run["model"] == "deit_patch8" for run in plan["runs"]), 3)
         self.assertEqual(sum(analysis_selected(run, plan["analysis"]) for run in plan["runs"]), 18)
         self.assertEqual(len(plan["embedding"]["dimensions"]), 2)
         self.assertEqual(plan, build_plan(path))
@@ -35,7 +37,7 @@ class StudyTests(unittest.TestCase):
     def test_optional_subdivision_preserves_core_and_adds_matched_modes(self):
         original = build_plan(PROJECT_ROOT / "configs/studies/finger_vein.yaml")
         extended = build_plan(PROJECT_ROOT / "configs/studies/finger_vein_subdivision.yaml")
-        self.assertEqual(len(extended["runs"]), 78)
+        self.assertEqual(len(extended["runs"]), 81)
         retained = {run["id"]: run for run in extended["runs"]}
         self.assertEqual({run["id"]: run for run in original["runs"]},
                          {run_id: run for run_id, run in retained.items() if "subdivision" not in run["groups"][0]})
@@ -160,6 +162,8 @@ class StudyTests(unittest.TestCase):
             self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
             self.assertTrue((report / "roc-test-closed-fv_usm.png").is_file())
             self.assertTrue((report / "det-test-closed-fv_usm.png").is_file())
+            self.assertTrue((report / "fpir-dir-test-open-fv_usm.png").is_file())
+            self.assertTrue((report / "operating-points.csv").is_file())
             self.assertTrue((report / "latency-1.png").is_file())
 
 

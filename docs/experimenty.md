@@ -7,8 +7,9 @@
 | Základ | DeiT-Tiny, SHViT-S1 a ConvNeXt-Femto. Inicializácia od nuly alebo ImageNet. Podmnožiny 25 %, 50 % a 100 %. Seedy 42, 67 a 69. Vstup 224 px, embedding 256. | 54 |
 | Kontrola počtu parametrov | Širší ConvNeXt od nuly pri troch podieloch dát a troch seedoch. Vstup 224 px, embedding 256. | 9 |
 | Rozlíšenie | Tri základné modely s ImageNet váhami, 100 % dát, vstup 288 px, embedding 256 a tri seedy. Pre porovnanie sa použijú existujúce 224 px behy. | 9 |
+| Tokenizácia (patch-8) | `deit_patch8` s adaptovanými ImageNet váhami pri pevnom vstupe 224 px (784 vs. 196 tokenov), 100 % dát, embedding 256 a tri seedy. | 3 |
 | Šírka embeddingu | Víťazná dvojica architektúra a inicializácia. Šírky 128 a 512, plná sada, 224 px a tri seedy. Hodnota 256 sa preberá zo základnej matice. | 6 |
-| **Spolu** | **72 behov z prvého plánu a 6 podmienených behov.** | **78** |
+| **Spolu** | **75 behov z prvého plánu a 6 podmienených behov.** | **81** |
 
 Šírku skúšame na jednom vybranom nastavení. Porovnávame štyri dvojice vzniknuté z DeiT a SHViT a z oboch inicializácií. Každá má tri uzatvorené validačné výsledky pri 100 % dát, 224 px a šírke 256. Vyhráva nižšie priemerné makro FNMR, pri zhode vyšší priemerný rank-1. Výber sa zapisuje spolu s identifikátorom zamknutého plánu. [Matica v YAML](../configs/studies/finger_vein.yaml) · [Výber šírky v kóde](../src/experiments.py)
 
@@ -31,9 +32,9 @@ Finálny test aj generovanie tabuliek a grafov na MetaCentre prešli. Výsledky 
 
 ### Voliteľné experimenty
 
-- Subdivízia DeiT má náhodný a pozornosťou riadený variant, každý s troma seedmi. Oba prešli krátkym GPU pilotom. Voliteľný plán rozširuje základné DeiT porovnanie o šesť tréningov. [Voliteľný plán](../configs/studies/finger_vein_subdivision.yaml)
-- DeiT patch-8 prešiel krátkym GPU pilotom od nuly aj s adaptovanými ImageNet váhami. Na oddelené porovnanie veľkosti patchu možno použiť rovnakých 224 px a rovnaké protokoly. [Ablácia patch-8](../configs/ablations/deit_patch8.yaml)
-- Pripravené sú aj samostatné nastavenia na ROI a potlačenie pozadia pomocou Lee masky, vypnutie augmentácie, prácu len s FV-USM a krátke overenie preučenia. Každé vyžaduje vlastné experimentálne označenie a porovnateľný základ. [Konfigurácie](../configs/) · [Inventár voliteľných behov](../experiments.md#7-optional-and-auxiliary-experiments)
+- Subdivízia DeiT má náhodný a pozornosťou riadený variant, každý s troma seedmi. Oba prešli krátkym GPU pilotom. Voliteľný plán rozširuje základné DeiT porovnanie o šesť tréningov (81 pripravených behov pred výberom šírky). [Voliteľný plán](../configs/studies/finger_vein_subdivision.yaml)
+- DeiT patch-8 (224 px, 784 tokenov) je zaradený priamo v hlavnom pláne (`tokenization` v `configs/studies/finger_vein.yaml`) pre čisté porovnanie veľkosti patchu pri pevnom rozlíšení. [Ablácia patch-8](../configs/ablations/deit_patch8.yaml)
+- Pripravené sú aj samostatné nastavenia pre automatický vpísaný Lee ROI orez na surových snímkach (`configs/preprocessing/lee_mask.yaml`), dynamický LR (`configs/training/plateau.yaml`), stratovú funkciu ArcFace (`configs/training/arcface.yaml`), validačný tuner LR (`scripts/tune_lr.py`), vypnutie augmentácie, prácu len s FV-USM a krátke overenie preučenia. [Konfigurácie](../configs/) · [Inventár voliteľných behov](../experiments.md#7-optional-and-auxiliary-experiments)
 
 ## Čo sme už overili
 

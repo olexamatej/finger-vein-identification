@@ -6,6 +6,7 @@ model:
   embedding_dim: 256
   num_classes: null  # Set only when the training identity count is known.
   checkpoint_revision: null  # ImageNet runs resolve and record the Hub commit.
+  scratch_drop_path_rate: 0.1  # Applied to scratch runs when the backbone supports drop_path_rate.
 runtime:
   device: cpu
   seed: 42
@@ -41,7 +42,9 @@ data:
   fv_usm_view: extractedvein
   exclude_nupt: true
 training:
-  loss: cross_entropy_batch_hard_triplet
+  loss: cross_entropy_batch_hard_triplet  # cross_entropy_batch_hard_triplet | arcface | arcface_batch_hard_triplet
+  arcface_scale: 30.0  # Feature scale s for ArcFace loss variants.
+  arcface_margin: 0.3  # Angular margin m (radians) for ArcFace loss variants.
   optimizer: adamw
   lr_scheduler: cosine  # cosine | plateau (validation FNMR ReduceLROnPlateau)
   min_lr_ratio: 0.01  # Floor as fraction of base LR.
@@ -69,10 +72,11 @@ training:
   validation_interval: 1
 protocol:
   target_fmr: 0.01
+  extra_target_fmrs: [0.001]  # Additional stricter validation-calibrated operating points.
   enrolled_person_fraction: 0.6666666667
   output_dir: runs/protocols
-  gallery_sessions: {fv_usm: 1st_session}
-  probe_sessions: {fv_usm: 2nd_session}
+  gallery_sessions: {fv_usm: 1st_session, thu: Train}
+  probe_sessions: {fv_usm: 2nd_session, thu: Test}
   max_people_per_database: null
   max_probes_per_identity: null
   validation_calibration_fraction: null  # null = explicitly shared selection/calibration pool
@@ -103,6 +107,7 @@ tracking:
   mode: null  # Uses WANDB_MODE when set; otherwise the SDK defaults to online.
 
 preprocessing:
+  orientation: horizontal  # none | horizontal (rotate portrait ROIs 90 deg CCW to match landscape DBs)
   augmentation:
     enabled: true  # Training manifest loader only; validation/inference stay deterministic.
     rotation_degrees: 5.0

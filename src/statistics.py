@@ -88,6 +88,40 @@ def cmc_curve(ranks: torch.Tensor, gallery_size: int | None = None) -> list[floa
             for rank in range(1, maximum + 1)]
 
 
+def open_set_curve(nearest_scores: torch.Tensor, known: torch.Tensor, nearest_correct: torch.Tensor, *,
+                   include_curve: bool = True) -> dict[str, Any]:
+    """Compute exact open-set FPIR vs DIR curve and DIR at FPIR <= 5% and <= 1%."""
+    scores = nearest_scores.detach().to(device="cpu", dtype=torch.float64).flatten()
+    known = known.detach().to(device="cpu", dtype=torch.bool).flatten()
+    correct = nearest_correct.detach().to(device="cpu", dtype=torch.bool).flatten()
+    if scores.ndim != 1 or known.shape != scores.shape or correct.shape != scores.shape or not scores.numel():
+        return {}
+    unknown = ~known
+    known_count, unknown_count = int(known.sum().item()), int(unknown.sum().item())
+    if not known_count or not unknown_count:
+        return {}
+    ordering = torch.argsort(scores, descending=True, stable=True)
+    ordered = scores[ordering]
+    ends = torch.cat((torch.nonzero(ordered[:-1] != ordered[1:]).flatten() + 1,
+                      torch.tensor([len(scores)])))
+    unique_scores = ordered[ends - 1]
+    false_pos = torch.cumsum(unknown[ordering].to(torch.long), dim=0)[ends - 1]
+    true_det = torch.cumsum((known & correct)[ordering].to(torch.long), dim=0)[ends - 1]
+    fpir = torch.cat((torch.zeros(1, dtype=torch.float64), false_pos.double() / unknown_count,
+                      torch.ones(1, dtype=torch.float64)))
+    dir_vals = torch.cat((torch.zeros(1, dtype=torch.float64), true_det.double() / known_count,
+                          true_det[-1:].double() / known_count))
+    result: dict[str, Any] = {
+        "dir_at_fpir_05": float(dir_vals[fpir <= 0.05].max().item()),
+        "dir_at_fpir_01": float(dir_vals[fpir <= 0.01].max().item()),
+    }
+    if include_curve:
+        result["fpir"] = fpir.tolist()
+        result["dir"] = dir_vals.tolist()
+        result["threshold"] = [None, *unique_scores.tolist(), None]
+    return result
+
+
 def _weighted_mean(values: torch.Tensor, groups: torch.Tensor, counts: torch.Tensor) -> float | None:
     if not values.numel():
         return None

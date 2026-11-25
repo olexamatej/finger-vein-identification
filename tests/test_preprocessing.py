@@ -56,7 +56,8 @@ class PreprocessingTests(unittest.TestCase):
                     torch.testing.assert_close(torch.get_rng_state(), state, rtol=0, atol=0)
 
     def test_training_translation_moves_content_mask_and_records_geometry(self):
-        settings = self.config()["preprocessing"]
+        settings = copy.deepcopy(self.config()["preprocessing"])
+        settings.pop("orientation", None)
         settings["augmentation"].update(rotation_degrees=0, brightness=0, contrast=0)
         with patch("src.preprocessing._uniform", side_effect=[0, 0, 0, .05, 0]):
             tensor, mask, geometry = prepare_image(Image.new("L", (20, 80), 128), settings, training=True)

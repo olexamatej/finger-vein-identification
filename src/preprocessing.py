@@ -121,12 +121,17 @@ def resolve_preprocessing(model_config: dict, options: dict | None = None) -> di
                 "interpolation": weights.interpolation, "input_size": model_config["input_size"],
                 "grayscale": "repeat_three_channels", "resize": "aspect_ratio_letterbox", "padding_value": 0.0}
     options = options or {}
-    unknown = options.keys() - (settings.keys() | {"augmentation", "roi", "intensity", "lee_mask"})
+    unknown = options.keys() - (settings.keys() | {"augmentation", "orientation", "roi", "intensity", "lee_mask"})
     if unknown:
         raise ValueError(f"Unsupported preprocessing options: {sorted(unknown)}")
     for key, expected in settings.items():
         if key in options and options[key] != expected:
             raise ValueError(f"preprocessing.{key} must match the checkpoint/core preprocessing: {expected}")
+    orientation = options.get("orientation")
+    if orientation not in (None, "none", "horizontal"):
+        raise ValueError("preprocessing.orientation must be none or horizontal")
+    if orientation == "horizontal":
+        settings["orientation"] = "horizontal"
     roi = options.get("roi")
     raw_lee = options.get("lee_mask")
     # Preserve legacy mask semantics when loading older checkpoints that stored lee_mask without output.
@@ -227,6 +232,12 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
             if finger is not None:
                 lee_applied = True
                 lee_fg_fraction = float(finger.mean())
+    rotated_horizontal = False
+    if preprocessing.get("orientation") == "horizontal" and image.height > image.width:
+        image = image.transpose(Image.Transpose.ROTATE_90)
+        if finger is not None:
+            finger = np.rot90(finger)
+        rotated_horizontal = True
     intensity = preprocessing.get("intensity")
     if intensity is not None:
         if intensity["mode"] == "autocontrast":
@@ -278,6 +289,8 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
                 "photometric": {"brightness": brightness, "contrast": contrast}}
     if crop is not None:
         geometry["crop_ltrb"] = crop
+    if rotated_horizontal:
+        geometry["rotated_horizontal"] = True
     if masking is not None:
         lee_info = {"applied": lee_applied, "foreground_fraction": lee_fg_fraction}
         if lee_skipped_view:

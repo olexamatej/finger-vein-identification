@@ -72,7 +72,7 @@ def _case(alias, config, group, *, base_model=None, inputs=None):
 def build_plan(path):
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     _mapping(spec, ("models", "initializations", "data_fractions", "seeds", "baseline"),
-             "study", optional=("overrides", "resolution", "embedding", "matched_control", "subdivision", "analysis"))
+             "study", optional=("overrides", "resolution", "embedding", "matched_control", "tokenization", "subdivision", "analysis"))
     models = spec["models"]
     if not isinstance(models, dict) or not models or any(
             not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", key) or not isinstance(value, str)
@@ -89,7 +89,7 @@ def build_plan(path):
     inputs = None
 
     def add(alias, config_path, initialization, fraction, seed, size, width, group,
-            *, selector=None, base_model=None):
+            *, selector=None, base_model=None, overlays=()):
         nonlocal inputs
         run_settings = deepcopy(overrides)
         if selector is not None:
@@ -98,7 +98,8 @@ def build_plan(path):
             initialization=initialization, input_size=size, embedding_dim=width)
         run_settings.setdefault("runtime", {}).update(seed=seed)
         run_settings.setdefault("data", {}).update(subset_fraction=fraction)
-        config = load_config(PROJECT_ROOT / config_path, run_settings)
+        overlay_paths = [PROJECT_ROOT / path for path in overlays]
+        config = load_config(PROJECT_ROOT / config_path, run_settings, overlays=overlay_paths)
         if initialization == "imagenet" and not re.fullmatch(r"[0-9a-f]{40}", config["model"]["checkpoint_revision"] or ""):
             raise ValueError(f"{alias}: ImageNet study runs require an explicit checkpoint commit SHA")
         if inputs is None:
@@ -133,6 +134,27 @@ def build_plan(path):
                 raise ValueError("Use the matched_control section for convnext_matched")
             for fraction, seed in product(fractions, seeds):
                 add("convnext_matched", control["config"], "scratch", fraction, seed, size, width, "matched")
+    tokenization = None
+    if "tokenization" in spec:
+        section = _mapping(spec["tokenization"],
+                           ("enabled", "alias", "base_model", "overlay", "initialization", "data_fraction", "input_size", "embedding_dim"),
+                           "tokenization")
+        if type(section["enabled"]) is not bool:
+            raise ValueError("tokenization.enabled must be boolean")
+        if section["enabled"]:
+            alias = section["alias"]
+            base_model = section["base_model"]
+            if not isinstance(alias, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", alias) or alias in models:
+                raise ValueError("tokenization.alias must be a unique safe identifier")
+            if base_model not in models:
+                raise ValueError("tokenization.base_model must identify a model in the study mapping")
+            for seed in seeds:
+                add(alias, models[base_model], section["initialization"], section["data_fraction"],
+                    seed, section["input_size"], section["embedding_dim"], "tokenization",
+                    overlays=(section["overlay"],))
+                add(base_model, models[base_model], section["initialization"], section["data_fraction"],
+                    seed, section["input_size"], section["embedding_dim"], "tokenization")
+            tokenization = deepcopy(section)
     subdivision = None
     if "subdivision" in spec:
         section = _mapping(spec["subdivision"],
@@ -200,6 +222,8 @@ def build_plan(path):
             raise ValueError(f"Overlapping analysis rules for {entry['id']}")
     plan = {"version": 2, "inputs": inputs, "runs": sorted(runs.values(), key=lambda r: r["id"]),
             "embedding": embedding, "analysis": analysis}
+    if tokenization is not None:
+        plan["tokenization"] = tokenization
     if subdivision is not None:
         plan["subdivision"] = subdivision
     return plan
@@ -413,7 +437,8 @@ def evaluate_run(root, entry, validation, paths, split, analysis=None, *, final_
                 value["target_fmr"] != config["protocol"]["target_fmr"] for value in artifact["databases"].values()):
             raise ValueError("Saved calibration uses a different validation protocol")
     else:
-        artifact = calibrate(embeddings(calibration_protocol), checkpoint_id, config["protocol"]["target_fmr"])
+        artifact = calibrate(embeddings(calibration_protocol), checkpoint_id, config["protocol"]["target_fmr"],
+                             extra_target_fmrs=config["protocol"].get("extra_target_fmrs", ()))
         store_once(calibration_path, artifact)
     for output, protocol_path in expected.values():
         protocol_id = read_json(Path(protocol_path))["protocol_id"]

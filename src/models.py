@@ -51,6 +51,9 @@ def build_model(config: dict, *, preprocessing=None, extraction_batch_size=None,
     if pretrained and config.get("scratch_only", False):
         raise ValueError("This custom-width control is scratch-only; no pretrained weights exist")
     kwargs = dict(config["kwargs"])
+    scratch_drop_path = config.get("scratch_drop_path_rate", 0.0)
+    if not pretrained and scratch_drop_path > 0 and "drop_path_rate" in kwargs and kwargs["drop_path_rate"] == 0.0:
+        kwargs["drop_path_rate"] = float(scratch_drop_path)
     revision = None
     if pretrained:
         hub_id = f"timm/{config['timm_name']}"

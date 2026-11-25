@@ -31,10 +31,12 @@ Freeze separate closed/open protocols (assignments only; no test scoring):
 uv run python scripts/prepare_protocols.py --config configs/experiments/deit_tiny.yaml
 ```
 
-The command prints paths below `runs/protocols/<id>/`. FV-USM uses session 1 for
-gallery, session 2 for probes. Open-set enrollment is by person. Protocol IDs,
+The command prints paths below `runs/protocols/<id>/`. FV-USM uses `1st_session`
+for gallery and `2nd_session` for probes; THU uses `Train` for gallery and `Test`
+for probes. Open-set enrollment is by person. Protocol IDs,
 acquisitions and within-database pairs are model/seed independent. Configure
-budgets and optional disjoint validation pools under `protocol` in YAML.
+budgets, extra calibration operating points (`protocol.extra_target_fmrs`,
+default `[0.001]`), and optional disjoint validation pools under `protocol` in YAML.
 
 Train using the printed **val-closed.json** path (`--validation` and
 `--calibration-protocol` accept frozen JSON protocols only):
@@ -199,8 +201,10 @@ explanation rendering are outside both measurements.
 
 The JSON reports median and nearest-rank p95 in milliseconds, along with model,
 checkpoint hash, input shape, dtype, device, CPU/accelerator, PyTorch/CUDA
-versions and CPU threads. Warmup runs are discarded. Use the same device,
-image, input size, precision and thread count when comparing checkpoints.
+versions and CPU threads. For BatchNorm backbones (such as `SHViT-S1`), the
+benchmark also measures fused `Conv+BN` inference via `timm.utils.reparameterize_model`
+under `fused_bn` after verifying output parity. Warmup runs are discarded. Use the
+same device, image, input size, precision and thread count when comparing checkpoints.
 
 ### Experiment studies
 
@@ -211,13 +215,20 @@ Copy `configs/studies/finger_vein.yaml` to set up a study. Use project-relative
 or absolute model config paths. `overrides` uses the same sections as ordinary
 model YAML, so a smoke study can set a small epoch budget, select a single data
 source or change `runtime.device`. The default uses seeds 42, 67 and 69. It
-plans 54 core runs and nine new 288 px runs, reusing the 224 px baselines.
-The six 128/512-dimensional runs are added after validation chooses their
-baseline. The default also enables nine scratch-only matched ConvNeXt runs.
+plans 54 core runs, nine new 288 px runs (reusing the 224 px baselines), three
+`deit_patch8` pure tokenization runs at 224 px (784 vs. 196 tokens), and nine
+scratch-only matched ConvNeXt runs (75 ready runs total). The six
+128/512-dimensional runs are added after validation chooses their baseline (81
+runs total). Training defaults in `configs/base.yaml` use AdamW with
+`no_weight_decay_1d: true`, mixed-database `P x K` batches (`batch_mixing:
+mixed_databases`), cosine decay with `min_lr_ratio: 0.01`, `triplet_warmup_epochs: 15`,
+`scratch_drop_path_rate: 0.1`, and 250 epochs (`configs/training/plateau.yaml` and
+`configs/training/arcface.yaml` provide optional ReduceLROnPlateau and ArcFace
+overlays; `scripts/tune_lr.py` runs validation-only Optuna or grid LR tuning).
 The default validation protocol splits selection and calibration by person.
 Its occlusion comparison covers both the ImageNet baseline and a scratch
-comparison with the matched ConvNeXt. Omit `resolution` or `embedding` for a study
-without that comparison.
+comparison with the matched ConvNeXt. Omit `resolution`, `tokenization`, or
+`embedding` for a study without that comparison.
 
 ```bash
 study=runs/studies/finger-vein
@@ -265,19 +276,25 @@ with the same image and device for every run. This phase is optional.
 
 `report` reads saved artifacts and writes tables and PNG figures in `report/`.
 `runs.csv` lists missing, partial and completed phases. `metrics.csv` contains
-individual results per seed and database. `summary.csv` reports completed versus
-planned seed counts and the mean and sample standard deviation, with a blank
-standard deviation for one observation. Graphs show data size, resolution and
-embedding width separately for validation and test. Latency tables and figures
-group only matching measurement setups. Reports can be regenerated without the
-dataset, checkpoint files or model execution.
+individual results per seed and database, and `operating-points.csv` records
+additional calibrated operating points (such as `FMR = 0.1%`). `summary.csv`
+reports completed versus planned seed counts and the mean and sample standard
+deviation, with a blank standard deviation for one observation. Curve plots
+(ROC, DET, CMC, and open-set `fpir-dir-*.png`) focus on the primary comparison
+cohort with low-FMR zoom and external legends. Graphs show data size, resolution,
+and embedding width separately for validation and test. Latency tables and
+figures group only matching measurement setups and include fused Conv+BN
+timings when applicable. Reports can be regenerated without the dataset,
+checkpoint files or model execution.
 
 ### Preprocessing parameters
 
-`encode` saves embeddings, content masks and geometry. The default uses the
-whole image and applies grayscale, aspect-ratio resize with letterbox padding,
-and checkpoint normalization. To enable automatic ROI or an intensity variant, put
-the settings in a YAML override and pass it to training with `--override`:
+`encode` saves embeddings, content masks and geometry. The default converts to
+grayscale, canonicalizes portrait ROIs to horizontal (`orientation: horizontal`),
+applies aspect-ratio resize with letterbox padding, and uses checkpoint
+normalization. To enable automatic inscribed interior ROI cropping or an
+intensity variant, put the settings in a YAML override and pass it to training
+with `--override`:
 
 ```yaml
 preprocessing:
@@ -289,7 +306,8 @@ preprocessing:
 
 | Key under `preprocessing` | Default | Accepted values and effect |
 | --- | --- | --- |
-| `roi` | `null` | `null` keeps the whole image. `auto` detects the finger using LeeMask. A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
+| `orientation` | `horizontal` | `horizontal` rotates portrait images (`height > width`) 90° CCW so all databases share horizontal finger orientation; `none` keeps original orientation. Overlays rotate heatmaps back to original dimensions. |
+| `roi` | `null` | `null` keeps the whole image. `auto` crops an inscribed interior finger ROI using Lee edge localization on raw captures (`only_views: [raw]`, leaving pre-cropped ROI views untouched). A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
 | `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. |
 | `intensity.brightness` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 darkens, 1 has no effect, and above 1 brightens. |
 | `intensity.contrast` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 reduces contrast, 1 has no effect, and above 1 increases contrast. |
@@ -317,25 +335,29 @@ only the ROI changed, use the same training seeds and compare validation FNMR
 and rank-1 per database. Isolate intensity changes in separate runs.
 
 Set `roi: auto` under `preprocessing` or use
-`--override configs/preprocessing/lee_mask.yaml` to enable automatic ROI.
-The [Lee edge-filter method](https://www.idiap.ch/software/bob/docs/bob/docs/v8.0.0/bob/bob.bio.vein/doc/api.html)
-finds opposite edges in the two halves of a grayscale image. This implementation
-uses the existing SciPy dependency, checks both edge polarities and uses the
-long image axis as the presumed finger direction. It estimates the mask before
-intensity adjustment. The mask follows the image
-resize, and background values are scaled after normalization. Training
-augmentation then transforms the masked image as usual.
+`--override configs/preprocessing/lee_mask.yaml` to enable automatic inscribed
+interior ROI cropping. The [Lee edge-filter method](https://www.idiap.ch/software/bob/docs/bob/docs/v8.0.0/bob/bob.bio.vein/doc/api.html)
+locates upper and lower finger edges along the long axis using `bright_foreground`
+polarity, trims left/right hardware rails (`horizontal_trim: 0.08`), takes an
+inscribed interior rectangle (`edge_percentile: 85`, `vertical_inset: 0.04`),
+and by default gates execution to raw captures (`only_views: ["raw"]`) so
+already-cropped ROI datasets (`MMCBNU`, `FV-USM`, `THU`) pass through untouched.
+Legacy background-zeroing masking remains available via `output: mask` or
+`background_gain` (e.g. `roi: {mode: auto, background_gain: 0.2}`).
 
-For custom settings, use a mapping such as
-`roi: {mode: auto, background_gain: 0.2}`.
-
-| Key under `preprocessing.roi` in `mode: auto` | Default | Accepted values and effect |
+| Key under `preprocessing.roi` in `mode: auto` | Default (`output: crop`) | Accepted values and effect |
 | --- | --- | --- |
+| `output` | `crop` | `crop` extracts an inscribed interior ROI rectangle; `mask` preserves full frame and scales background by `background_gain`. |
+| `only_views` | `["raw"]` | List of manifest views where LeeMask runs (`null` applies to all views). Skips pre-cropped ROI views by default. |
+| `polarity` | `bright_foreground` | `bright_foreground` requires a bright finger on dark background (rejects inverted dark veins); `both` checks both polarities. |
+| `horizontal_trim` | `0.08` | Fraction in [0, 0.4) trimmed from left/right edges to exclude sensor rails. |
+| `edge_percentile` | `85.0` | Percentile in [50, 100] of interior edge curves used for inscribed top/bottom crop bounds. |
+| `vertical_inset` | `0.04` | Extra inward margin fraction in [0, 0.4) inside the detected finger height. |
 | `filter_height` | `4` | Even integer ≥ 2. Height of the signed edge filter in source pixels. |
 | `filter_width` | `40` | Positive integer. Smoothing width along the assumed finger axis, capped at the source length. |
-| `min_edge_strength` | `0.02` | Fraction in (0, 1]. Minimum local intensity difference at each edge. |
-| `min_valid_fraction` | `0.8` | Fraction in (0, 1]. Minimum proportion of columns with two reliable edges. Remaining columns use interpolated edge positions. |
-| `background_gain` | `0` | Fraction in [0, 1]. Zero suppresses normalized background values and one disables the transform. |
+| `min_edge_strength` | `0.015` | Fraction in (0, 1]. Minimum local intensity difference at each edge (`0.02` in legacy `mask` mode). |
+| `min_valid_fraction` | `0.75` | Fraction in (0, 1]. Minimum proportion of interior columns with two reliable edges (`0.8` in legacy `mask` mode). |
+| `background_gain` | `0` (`mask` mode) | Fraction in [0, 1]. Zero suppresses normalized background values and one disables the transform. |
 
 If the detector finds too few reliable edge pairs or the input is too small,
 the image passes through without masking. Image geometry reports

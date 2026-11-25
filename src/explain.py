@@ -143,6 +143,8 @@ def save_overlay(image_path, ranking, content, geometry, output):
     valid = valid - valid.min()
     valid = valid / valid.max().clamp_min(torch.finfo(valid.dtype).eps)
     heat = Image.fromarray((valid * 255).byte().numpy())
+    if geometry.get("rotated_horizontal"):
+        heat = heat.transpose(Image.Transpose.ROTATE_270)
     with Image.open(image_path) as original:
         original = ImageOps.exif_transpose(original).convert("RGB")
     crop = geometry.get("crop_ltrb")

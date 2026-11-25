@@ -21,6 +21,16 @@ embedding:
 matched_control:
   enabled: true
   config: configs/controls/convnext_matched.yaml
+# Pure tokenization ablation at fixed 224 px (patch-8: 784 tokens vs patch-16: 196 tokens).
+tokenization:
+  enabled: true
+  alias: deit_patch8
+  base_model: deit_tiny
+  overlay: configs/ablations/deit_patch8.yaml
+  initialization: imagenet
+  data_fraction: 1.0
+  input_size: 224
+  embedding_dim: 256
 # Required retained-model occlusion and explanation studies across all three seeds.
 analysis:
   - models: [deit_tiny, shvit_s1, convnext_femto]

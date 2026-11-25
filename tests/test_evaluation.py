@@ -192,6 +192,21 @@ class EvaluationTests(unittest.TestCase):
                 match(checkpoint, images[:1], tmp / "gallery.pt", calibration_path=tmp / "calibration.json",
                       database="fixture", preprocessing_id="wrong")
 
+    def test_extra_operating_points_and_open_set_fpir_dir_curve(self):
+        val = protocol("val")
+        cal = calibrate(val, "ckpt-1", target_fmr=0.01, extra_target_fmrs=[0.001])
+        self.assertIn("0.001", cal["extra_operating_points"])
+        res = evaluate(val, cal, "ckpt-1", include_curves=True)
+        db = res["databases"]["fixture"]
+        self.assertIn("0.001", db["operating_points"])
+        self.assertIn("0.001", res["macro"]["operating_points"])
+        self.assertIn("open_set_curve", db)
+        self.assertIn("dir_at_fpir_05", db)
+        self.assertIn("dir_at_fpir_01", db)
+        self.assertEqual(len(db["open_set_curve"]["fpir"]), len(db["open_set_curve"]["dir"]))
+        self.assertEqual(db["open_set_curve"]["fpir"][0], 0.0)
+        self.assertEqual(db["open_set_curve"]["fpir"][-1], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

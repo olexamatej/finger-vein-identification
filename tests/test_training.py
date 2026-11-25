@@ -296,6 +296,20 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(dbs, {"db_a", "db_b"})
         self.assertEqual(sampler.last_usage["batches"], 2)
 
+        # 6. ArcFace loss variants train with finite loss/gradients and scratch_drop_path_rate applies to DeiT only on scratch.
+        with tempfile.TemporaryDirectory() as tmp:
+            arc_cfg = copy.deepcopy(cfg)
+            arc_cfg["model"]["kwargs"]["depth"] = 2
+            arc_cfg["training"].update(loss="arcface_batch_hard_triplet", arcface_scale=16.0, arcface_margin=0.2,
+                                       max_epochs=2, warmup_epochs=0, triplet_warmup_epochs=0)
+            arc_m, arc_h = train(arc_cfg, loader(), Path(tmp) / "arc", synthetic=True)
+            self.assertEqual(len(arc_h), 2)
+            self.assertTrue(all(math.isfinite(row["loss"]) for row in arc_h))
+            # scratch_drop_path_rate applied to scratch DeiT blocks (default 0.1 from base.yaml).
+            drop_probs = [m.drop_prob for m in arc_m.backbone.modules() if hasattr(m, "drop_prob")]
+            self.assertTrue(drop_probs)
+            self.assertAlmostEqual(max(drop_probs), arc_cfg["model"]["scratch_drop_path_rate"], places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

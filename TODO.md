@@ -100,6 +100,17 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 - [x] GPU — Final test job `25932510.pbs-m1.metacentrum.cz` completed all **78 runs** with both held-out protocols. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
 - [x] CPU — Report job `25932511.pbs-m1.metacentrum.cz` completed after the test. Verified and collected the aggregate tables and figures. [Completion audit](docs/priprava-finalneho-testu.md#overenie-po-dokončení)
 
+### Pipeline fixes & study upgrades (post-audit)
+
+- [x] Fixed `LeeMask` ROI cropping (`src/lee_mask.py`, `src/preprocessing.py`, `configs/preprocessing/lee_mask.yaml`) to extract an inscribed interior ROI on raw captures only (`only_views: ["raw"]`) with `bright_foreground` polarity and rail trimming, leaving pre-cropped ROI views (`MMCBNU`, `FV-USM`, `THU`) untouched.
+- [x] Added canonical horizontal orientation (`preprocessing.orientation: horizontal`) rotating portrait ROIs (`FV-USM`, `THU`) 90° CCW with matching inverse rotation in `save_overlay()`.
+- [x] Fixed training dynamics in `configs/base.yaml`, `src/training.py`, `src/data.py`, `src/losses.py`, `src/models.py`: AdamW `no_weight_decay_1d: true`, mixed-database `P×K` batches (`batch_mixing: mixed_databases`) + optional `freeze_backbone_bn`, cosine LR floor (`min_lr_ratio: 0.01`), `triplet_warmup_epochs: 15`, `scratch_drop_path_rate: 0.1`, updated LRs (`backbone_lr: 1e-4`, `head_lr: 5e-4`, `scratch_lr: 8e-4`), 250 epochs, optional `configs/training/plateau.yaml` and `configs/training/arcface.yaml`, and validation-only `scripts/tune_lr.py` (Optuna / grid).
+- [x] Pinned `THU` cross-session direction (`gallery_sessions: {fv_usm: 1st_session, thu: Train}`, `probe_sessions: {fv_usm: 2nd_session, thu: Test}`) in `configs/base.yaml`.
+- [x] Added pure tokenization ablation (`deit_patch8` at 224 px, 3 seeds) to `configs/studies/finger_vein.yaml` (75 ready runs + 6 pending embedding-width runs = 81 total).
+- [x] Added fused Conv+BN inference benchmarking (`timm.utils.reparameterize_model`) in `src/benchmark.py` and `latency-summary.csv` (fuses all 73 `BatchNorm2d` layers in `SHViT-S1`).
+- [x] Added secondary stricter operating point (`extra_target_fmrs: [0.001]` -> `operating-points.csv`), exact open-set FPIR–DIR curves (`dir_at_fpir_05`, `dir_at_fpir_01`, `fpir-dir-*.png`), and cleaned up ROC/DET/CMC report plots (primary cohort filter, low-FMR zoom, external legends).
+- [ ] Sync updated `master` to MetaCentrum, run validation-only pilot (`SHViT-S1`, `DeiT-Tiny` scratch, and `LeeMask` A/B), then re-run full study matrix and final held-out test.
+
 ### Remaining research decisions and checks
 
 - [x] The preflight measured letterbox coverage and generated overlays. A follow-up used 16 real training images and the resolved settings from all 78 runs to verify whole-image letterboxing and quantify affine border clipping. The final lock records the same preprocessing policy. [Validation lock](docs/porovnania-validacia.md#rozsah-finálneho-testu)

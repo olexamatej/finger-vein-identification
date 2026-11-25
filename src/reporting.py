@@ -13,7 +13,8 @@ from src.experiments import analysis_for, read_json, run_dir
 SETTINGS = ("model", "initialization", "data_fraction", "input_size", "embedding_dim", "selector_mode")
 CONDITIONS = (*SETTINGS, "split", "protocol", "database")
 LATENCY = ("median_ms", "p95_ms", "preprocessing_median_ms", "device_transfer_median_ms",
-           "end_to_end_median_ms", "end_to_end_p95_ms", "peak_allocated_bytes", "forward_flops")
+           "end_to_end_median_ms", "end_to_end_p95_ms", "peak_allocated_bytes", "forward_flops",
+           "fused_median_ms", "fused_p95_ms", "fused_end_to_end_median_ms", "fused_bn_layers")
 INTERVAL_FIELDS = tuple(f"{metric}_{bound}" for metric in RATES if metric != "eer" for bound in ("ci_lower", "ci_upper"))
 DELTA_FIELDS = tuple(f"{metric}_delta_vs_clean" for metric in RATES)
 ANALYSIS_COMMON = ("run_id", *SETTINGS, "seed", "split", "protocol", "database")
@@ -58,7 +59,7 @@ EXPLANATION_FIELDS = (*ANALYSIS_COMMON, "method", "fill", "region", "random_repe
 
 def generate_report(root, entries, output, analysis=None):
     output.mkdir(parents=True, exist_ok=True)
-    runs, records, latencies, provenance, curves = [], [], [], [], []
+    runs, records, latencies, provenance, curves, operating_points = [], [], [], [], [], []
     occlusion_records, explanation_records = [], []
     for entry in entries:
         directory = run_dir(root, entry)
@@ -106,7 +107,15 @@ def generate_report(root, entries, output, analysis=None):
                                        for key in RATES if key != "eer" for bound in ("ci_lower", "ci_upper")}})
                     curves.append({"run_id": entry["id"], **settings, "seed": run["seed"],
                                    "split": split, "protocol": protocol, "database": database,
-                                   **{key: values.get(key) for key in ("roc", "det", "cmc")}})
+                                   **{key: values.get(key) for key in ("roc", "det", "cmc", "open_set_curve")}})
+                    for label, point in sorted((values.get("operating_points") or {}).items()):
+                        operating_points.append({
+                            "run_id": entry["id"], **settings, "seed": run["seed"],
+                            "split": split, "protocol": protocol, "database": database,
+                            "target_fmr": label,
+                            "threshold": point.get("threshold"),
+                            **{k: point.get(k) for k in ("fmr", "fnmr", "dir", "fpir", "unknown_rejection")},
+                        })
         for method in ("occlusion", "explanations"):
             for split in ("val", "test"):
                 for protocol in ("closed", "open"):
@@ -140,6 +149,7 @@ def generate_report(root, entries, output, analysis=None):
                 *(('precision',) if "precision" in result else ()))}
             if "precision" in result:
                 cohort["precision"] = result["precision"]
+            fused = result.get("fused_bn") or {}
             latencies.append({"run_id": entry["id"], **settings, "seed": run["seed"],
                               "cohort": json.dumps(cohort, sort_keys=True),
                               **result["embedding"], "preprocessing_median_ms": result["preprocessing"]["median_ms"],
@@ -147,10 +157,17 @@ def generate_report(root, entries, output, analysis=None):
                               "end_to_end_median_ms": result.get("end_to_end", {}).get("median_ms"),
                               "end_to_end_p95_ms": result.get("end_to_end", {}).get("p95_ms"),
                               "peak_allocated_bytes": result.get("memory", {}).get("device_peak_allocated_bytes"),
-                              "forward_flops": result.get("compute", {}).get("forward_flops")})
+                              "forward_flops": result.get("compute", {}).get("forward_flops"),
+                              "fused_median_ms": fused.get("embedding", {}).get("median_ms"),
+                              "fused_p95_ms": fused.get("embedding", {}).get("p95_ms"),
+                              "fused_end_to_end_median_ms": fused.get("end_to_end", {}).get("median_ms"),
+                              "fused_bn_layers": fused.get("fused_layers")})
 
     _write_csv(output / "runs.csv", list(runs[0]), runs)
     _write_csv(output / "metrics.csv", ("run_id", *SETTINGS, "seed", "split", "protocol", "database", *RATES, *INTERVAL_FIELDS), records)
+    _write_csv(output / "operating-points.csv",
+               ("run_id", *SETTINGS, "seed", "split", "protocol", "database", "target_fmr",
+                "threshold", "fmr", "fnmr", "dir", "fpir", "unknown_rejection"), operating_points)
     _write_csv(output / "latency.csv", ("run_id", *SETTINGS, "seed", "cohort", *LATENCY), latencies)
     _write_csv(output / "occlusion.csv", OCCLUSION_FIELDS, occlusion_records)
     _write_csv(output / "explanations.csv", EXPLANATION_FIELDS, explanation_records)
@@ -355,6 +372,35 @@ def _paired_deltas(records):
     return output
 
 
+def _primary_curve_groups(groups):
+    """Focus crowded multi-study curve plots on primary full-data baseline models."""
+    if len(groups) <= 8:
+        return groups
+    max_frac = max(setting[2] for setting in groups)
+    min_size = min(setting[3] for setting in groups)
+    dims = sorted({setting[4] for setting in groups})
+    base_dim = 256 if 256 in dims else dims[len(dims) // 2]
+    filtered = {
+        setting: rows for setting, rows in groups.items()
+        if setting[2] == max_frac and setting[3] == min_size and setting[4] == base_dim and setting[5] == "none"
+    }
+    return filtered if len(filtered) >= 2 else groups
+
+
+def _curve_label(setting):
+    model, init, frac, size, dim, sel = setting
+    parts = [model, init]
+    if frac != 1.0:
+        parts.append(f"{int(round(frac * 100))}%")
+    if size != 224:
+        parts.append(f"{size}px")
+    if dim != 256:
+        parts.append(f"d={dim}")
+    if sel != "none":
+        parts.append(sel)
+    return " · ".join(parts)
+
+
 def _plot_biometric_curves(output, records):
     if not records:
         return
@@ -362,7 +408,7 @@ def _plot_biometric_curves(output, records):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    for kind in ("roc", "det", "cmc"):
+    for kind in ("roc", "det", "cmc", "open_set_curve"):
         scopes = sorted({(row["split"], row["protocol"], row["database"]) for row in records if row.get(kind)})
         for split, protocol, database in scopes:
             groups = defaultdict(list)
@@ -371,33 +417,47 @@ def _plot_biometric_curves(output, records):
                     groups[tuple(row[key] for key in SETTINGS)].append(row[kind])
             if not groups:
                 continue
-            figure = Figure(figsize=(9, 6), layout="constrained")
+            groups = _primary_curve_groups(groups)
+            figure = Figure(figsize=(10.5, 5.5), layout="constrained")
             FigureCanvasAgg(figure)
             ax = figure.subplots()
-            grid = np.linspace(0, 1, 201)
-            for setting, rows in sorted(groups.items()):
-                arrays = []
-                if kind == "cmc":
-                    width = max(len(row) for row in rows)
-                    for row in rows:
-                        arrays.append([row[min(index, len(row) - 1)] for index in range(width)])
-                    values = np.mean(np.asarray(arrays), axis=0)
-                    ax.plot(np.arange(1, width + 1), values, label=" / ".join(map(str, setting)))
-                else:
-                    x_name, y_name = ("fmr", "tmar") if kind == "roc" else ("fmr", "fnmr")
-                    for row in rows:
-                        arrays.append(np.interp(grid, np.asarray(row[x_name]), np.asarray(row[y_name])))
-                    values = np.mean(np.asarray(arrays), axis=0)
-                    ax.plot(grid, values, label=" / ".join(map(str, setting)))
-                ax.set(xlabel="Rank" if kind == "cmc" else "FMR",
-                       ylabel="CMC" if kind == "cmc" else ("1 - FNMR" if kind == "roc" else "FNMR"),
-                       title=f"{split} / {protocol}: {database} {kind.upper()} (mean over seeds)")
-                ax.grid(alpha=.2)
             if kind == "cmc":
+                for setting, rows in sorted(groups.items()):
+                    width = max(len(row) for row in rows)
+                    arrays = [[row[min(index, len(row) - 1)] for index in range(width)] for row in rows]
+                    values = np.mean(np.asarray(arrays), axis=0)
+                    limit = min(width, 20)
+                    ax.plot(np.arange(1, limit + 1), values[:limit], marker="o", markersize=3, label=_curve_label(setting))
+                ax.set(xlabel="Rank", ylabel="Identification Rate (CMC)",
+                       title=f"{split} / {protocol}: {database} CMC (mean over seeds)")
                 ax.set_ylim(0, 1.02)
-            ax.legend(fontsize="xx-small")
+            elif kind == "open_set_curve":
+                grid = np.linspace(0, 0.25, 251)
+                for setting, rows in sorted(groups.items()):
+                    arrays = [np.interp(grid, np.asarray(row["fpir"]), np.asarray(row["dir"])) for row in rows]
+                    ax.plot(grid, np.mean(np.asarray(arrays), axis=0), label=_curve_label(setting))
+                ax.axvline(0.05, color="gray", linestyle="--", linewidth=0.9, alpha=0.7)
+                ax.axvline(0.01, color="gray", linestyle=":", linewidth=0.9, alpha=0.7)
+                ax.set(xlabel="FPIR", ylabel="DIR", xlim=(-0.003, 0.25), ylim=(0, 1.02),
+                       title=f"{split} / {protocol}: {database} Open-Set DIR vs FPIR (mean over seeds)")
+            else:
+                grid = np.linspace(0, 0.10, 201)
+                x_name, y_name = ("fmr", "tmar") if kind == "roc" else ("fmr", "fnmr")
+                for setting, rows in sorted(groups.items()):
+                    arrays = [np.interp(grid, np.asarray(row[x_name]), np.asarray(row[y_name])) for row in rows]
+                    ax.plot(grid, np.mean(np.asarray(arrays), axis=0), label=_curve_label(setting))
+                ax.axvline(0.01, color="gray", linestyle="--", linewidth=0.9, alpha=0.7)
+                ax.axvline(0.001, color="gray", linestyle=":", linewidth=0.9, alpha=0.7)
+                ax.set(xlabel="FMR (low-FMR region)",
+                       ylabel="1 - FNMR" if kind == "roc" else "FNMR",
+                       xlim=(-0.002, 0.10),
+                       ylim=(0, 1.02) if kind == "roc" else (-0.01, 1.02),
+                       title=f"{split} / {protocol}: {database} {kind.upper()} (mean over seeds)")
+            ax.grid(alpha=.25)
+            ax.legend(fontsize="small", loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=True)
             suffix = "" if database == "macro" else f"-{database}"
-            figure.savefig(output / f"{kind}-{split}-{protocol}{suffix}.png")
+            stem = "fpir-dir" if kind == "open_set_curve" else kind
+            figure.savefig(output / f"{stem}-{split}-{protocol}{suffix}.png")
 
 
 def _plot(output, summary, latencies, entries):
@@ -426,7 +486,7 @@ def _plot(output, summary, latencies, entries):
                     series[fixed].append(row)
                 if not series:
                     continue
-                figure = Figure(figsize=(10, 5), layout="constrained")
+                figure = Figure(figsize=(10.5, 5), layout="constrained")
                 FigureCanvasAgg(figure)
                 ax = figure.subplots()
                 for fixed, rows in sorted(series.items()):
@@ -435,7 +495,8 @@ def _plot(output, summary, latencies, entries):
                                 yerr=[r[f"{metric}_std"] or 0 for r in rows],
                                 marker="o", label=", ".join(fixed))
                 ax.set(xlabel=label, ylabel=metric.upper(), title=f"{split} / {protocol}: {metric.upper()}")
-                ax.legend(fontsize="x-small")
+                ax.grid(alpha=.25)
+                ax.legend(fontsize="x-small", loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=True)
                 figure.savefig(output / f"{group}-{split}-{protocol}-{metric}.png")
 
     cohorts = defaultdict(list)

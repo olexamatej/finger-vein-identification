@@ -66,6 +66,8 @@ def validate_config(config):
         if not isinstance(legacy, dict) or legacy.keys() != {"enabled"} or legacy["enabled"] is not False:
             raise ValueError("occlusion.enabled was removed; use evaluation CLI options for occlusion")
     defaults = _read_yaml(PROJECT_ROOT / "configs/base.yaml")
+    if isinstance(config.get("model"), dict):
+        config["model"].setdefault("scratch_drop_path_rate", 0.0)
     if isinstance(config.get("runtime"), dict):
         for key in ("num_workers", "persistent_workers", "prefetch_factor", "pin_memory"):
             config["runtime"].setdefault(key, defaults["runtime"][key])
@@ -74,17 +76,19 @@ def validate_config(config):
             "lr_scheduler": "cosine", "min_lr_ratio": 0.0, "plateau_factor": 0.5,
             "plateau_patience": 10, "no_weight_decay_1d": False,
             "triplet_warmup_epochs": 0, "batch_mixing": "single_database",
-            "freeze_backbone_bn": False,
+            "freeze_backbone_bn": False, "arcface_scale": 30.0, "arcface_margin": 0.3,
         }
         for key, fallback in legacy_training_defaults.items():
             config["training"].setdefault(key, fallback)
+    if isinstance(config.get("protocol"), dict):
+        config["protocol"].setdefault("extra_target_fmrs", [])
     if isinstance(config.get("selector"), dict):
         config["selector"] = {**defaults["selector"], **config["selector"]}
     schema = deepcopy(defaults)
     schema["model"].update(name=None, timm_name=None, feature_dim=None, scratch_only=None, patch_transfer=None)
     schema["preprocessing"].update({k: None for k in
         ("version", "mean", "std", "interpolation", "input_size", "grayscale", "resize", "padding_value",
-         "roi", "intensity", "lee_mask")})
+         "orientation", "roi", "intensity", "lee_mask")})
     schema["pilot"] = dict.fromkeys(("database", "pause_after_epochs", "max_cross_entropy", "min_training_accuracy", "output_dir"))
     schema["validation"] = dict.fromkeys(("protocol_id", "preprocessing_id", "target_fmr", "calibration_protocol_id", "selection_calibration_pool"))
     schema["data_provenance"] = dict.fromkeys(("manifest_sha256", "filter_id", "subset_id", "subset_fraction",
@@ -115,6 +119,9 @@ def validate_config(config):
     if m["num_classes"] is not None:
         _number("model.num_classes", m["num_classes"], 1, integer=True)
     _text("model.checkpoint_revision", m["checkpoint_revision"], optional=True)
+    _number("model.scratch_drop_path_rate", m["scratch_drop_path_rate"], 0, 1)
+    if m["scratch_drop_path_rate"] >= 1:
+        raise ValueError("model.scratch_drop_path_rate must be in [0, 1)")
     if m["initialization"] == "scratch":
         m["checkpoint_revision"] = None
     # No hand-maintained timm argument allowlist.
@@ -166,8 +173,13 @@ def validate_config(config):
         _number("data.subset_fractions", value, 0, 1, inclusive=False)
     if len(set(d["subset_fractions"])) != len(d["subset_fractions"]):
         raise ValueError("data.subset_fractions must not contain duplicates")
-    if t["optimizer"] != "adamw" or t["loss"] != "cross_entropy_batch_hard_triplet":
-        raise ValueError("training supports adamw and cross_entropy_batch_hard_triplet")
+    supported_losses = ("cross_entropy_batch_hard_triplet", "arcface", "arcface_batch_hard_triplet")
+    if t["optimizer"] != "adamw" or t["loss"] not in supported_losses:
+        raise ValueError(f"training supports adamw and losses in {supported_losses}")
+    _number("training.arcface_scale", t["arcface_scale"], 0, inclusive=False)
+    _number("training.arcface_margin", t["arcface_margin"], 0, math.pi / 2)
+    if t["arcface_margin"] >= math.pi / 2:
+        raise ValueError("training.arcface_margin must be in [0, pi/2)")
     if t["lr_scheduler"] not in ("cosine", "plateau"):
         raise ValueError("training.lr_scheduler must be cosine or plateau")
     _number("training.min_lr_ratio", t["min_lr_ratio"], 0, 1)
@@ -199,6 +211,14 @@ def validate_config(config):
     _number("protocol.target_fmr", p["target_fmr"], 0)
     if p["target_fmr"] >= 1:
         raise ValueError("protocol.target_fmr must be in [0,1)")
+    if not isinstance(p["extra_target_fmrs"], list):
+        raise ValueError("protocol.extra_target_fmrs must be a list of FMR values in [0, 1)")
+    for value in p["extra_target_fmrs"]:
+        _number("protocol.extra_target_fmrs", value, 0)
+        if value >= 1:
+            raise ValueError("protocol.extra_target_fmrs entries must be in [0, 1)")
+    if len(set(p["extra_target_fmrs"])) != len(p["extra_target_fmrs"]):
+        raise ValueError("protocol.extra_target_fmrs must not contain duplicates")
     for key in ("enrolled_person_fraction", "validation_calibration_fraction"):
         if key == "enrolled_person_fraction" or p[key] is not None:
             _number(f"protocol.{key}", p[key], 0, inclusive=False)

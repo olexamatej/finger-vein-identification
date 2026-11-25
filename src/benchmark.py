@@ -1,10 +1,12 @@
 """Measure batch-one extraction latency and deployed parameter matching."""
+from copy import deepcopy
 from math import ceil
 from pathlib import Path
 import platform
 from statistics import median
 from time import perf_counter_ns
 
+import timm.utils
 import torch
 
 from src.config import PROJECT_ROOT, load_config
@@ -36,6 +38,21 @@ def _cpu_name():
     except OSError:
         pass
     return platform.processor() or platform.machine()
+
+
+def fuse_conv_bn_for_inference(model):
+    """Return a deep-copied model with Conv+BatchNorm layers fused, plus count of fused BN layers."""
+    bn_types = (torch.nn.BatchNorm1d, torch.nn.BatchNorm2d, torch.nn.BatchNorm3d)
+    before = sum(isinstance(module, bn_types) for module in model.backbone.modules())
+    if before == 0:
+        return None, 0
+    fused = deepcopy(model).eval()
+    fused.backbone = timm.utils.reparameterize_model(fused.backbone, inplace=True)
+    after = sum(isinstance(module, bn_types) for module in fused.backbone.modules())
+    fused_layers = before - after
+    if fused_layers <= 0:
+        return None, 0
+    return fused, fused_layers
 
 
 @torch.inference_mode()
@@ -111,7 +128,27 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precis
     flops = counter.get_total_flops()
     if not isinstance(flops, int) or flops <= 0:
         raise ValueError("Compute profiler did not count model operations; do not compare zero FLOPs")
-    return {
+    fused_bn = None
+    fused_model, fused_layers = fuse_conv_bn_for_inference(model)
+    if fused_model is not None:
+        fused_model = fused_model.to(device=device, dtype=dtype)
+        def encode_fused(batch):
+            return fused_model.encode(batch, keys=keys, content_masks=content_masks)
+        fused_out = encode_fused(images)
+        max_abs_diff = float((embedding.float() - fused_out.float()).abs().max().item())
+        if not torch.isfinite(fused_out).all() or max_abs_diff > 1e-2:
+            raise ValueError(f"Fused Conv+BN model diverged from unfused output (max_abs_diff={max_abs_diff})")
+        fused_extraction = _measure_latency(lambda: encode_fused(images), warmup, iterations, synchronize=synchronize)
+        fused_complete = _measure_latency(
+            lambda: encode_fused(prepare().to(device=device, dtype=dtype)), warmup, iterations, synchronize=synchronize)
+        fused_bn = {
+            "fused_layers": fused_layers,
+            "embedding": fused_extraction,
+            "end_to_end": fused_complete,
+            "speedup_vs_unfused": extraction["median_ms"] / fused_extraction["median_ms"] if fused_extraction["median_ms"] > 0 else None,
+            "max_abs_diff": max_abs_diff,
+        }
+    report = {
         "embedding": extraction, "preprocessing": preprocessing, "device_transfer": transfer,
         "end_to_end": complete,
         "precision": precision, "parameter_counts": model.parameter_counts(), "memory": memory,
@@ -129,6 +166,9 @@ def benchmark_extraction(model, image_path, *, warmup=30, iterations=200, precis
         "torch_version": str(torch.__version__), "torch_cuda_version": torch.version.cuda,
         "hardware": hardware,
     }
+    if fused_bn is not None:
+        report["fused_bn"] = fused_bn
+    return report
 
 
 def _process_peak_rss():

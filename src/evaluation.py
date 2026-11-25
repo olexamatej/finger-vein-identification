@@ -7,7 +7,7 @@ import torch
 
 from src.artifacts import sha256, value_hash, write_text_once, write_torch_once
 from src.caching import sha256_bytes
-from src.statistics import bootstrap_people, cmc_curve, verification_curve
+from src.statistics import bootstrap_people, cmc_curve, open_set_curve, verification_curve
 
 RATES = ("fmr", "fnmr", "rank1", "rank5", "dir", "fpir", "unknown_rejection", "eer")
 BOOTSTRAP_RATES = tuple(key for key in RATES if key != "eer")
@@ -79,19 +79,27 @@ def calibrate_threshold(impostor_scores, target_fmr):
             "impostor_pairs": len(scores), "fmr_resolution": 1 / len(scores)}
 
 
-def calibrate(bundle, checkpoint_sha256: str, target_fmr):
+def calibrate(bundle, checkpoint_sha256: str, target_fmr, *, extra_target_fmrs=()):
     _check_protocol(bundle)
     if bundle["split"] != "val":
         raise ValueError("Calibration accepts validation protocols only; test calibration is forbidden")
     thresholds = {}
+    extra_fmrs = [float(f) for f in extra_target_fmrs if float(f) != float(target_fmr)]
+    extra_points = {f"{fmr:g}": {} for fmr in extra_fmrs}
     for database, protocol in bundle["databases"].items():
         _, pair_scores, genuine = _scores(protocol)
         if not genuine.any():
             raise ValueError(f"{database}: calibration requires genuine verification pairs too")
-        thresholds[database] = calibrate_threshold(pair_scores[~genuine], target_fmr)
-    return {"version": 1, "split": "val", "checkpoint_sha256": checkpoint_sha256,
-            "protocol_id": bundle["protocol_id"], "preprocessing_id": bundle["preprocessing_id"],
-            "score_convention": "cosine_accept_ge", "databases": thresholds}
+        impostors = pair_scores[~genuine]
+        thresholds[database] = calibrate_threshold(impostors, target_fmr)
+        for fmr in extra_fmrs:
+            extra_points[f"{fmr:g}"][database] = calibrate_threshold(impostors, fmr)
+    artifact = {"version": 1, "split": "val", "checkpoint_sha256": checkpoint_sha256,
+                "protocol_id": bundle["protocol_id"], "preprocessing_id": bundle["preprocessing_id"],
+                "score_convention": "cosine_accept_ge", "databases": thresholds}
+    if extra_points:
+        artifact["extra_operating_points"] = extra_points
+    return artifact
 
 
 def load_calibration(path, checkpoint_sha256: str, *, preprocessing_id=None, file_sha256=None):
@@ -114,7 +122,23 @@ def check_calibration(artifact, checkpoint_sha256, preprocessing_id=None):
         raise ValueError("Calibration must contain finite per-database thresholds")
 
 
-def _raw_metrics(protocol, threshold, *, include_curves=True, include_eer=True):
+def _operating_point_rates(pair_scores, genuine, nearest_scores, known, nearest_correct, threshold):
+    pair_accepted = pair_scores >= threshold
+    probe_accepted = nearest_scores >= threshold
+    genuine_count, impostor_count = int(genuine.sum()), int((~genuine).sum())
+    known_count, unknown_count = int(known.sum()), int((~known).sum())
+    unknown_accepts = int((probe_accepted & ~known).sum())
+    return {
+        "threshold": threshold,
+        "fmr": int((pair_accepted & ~genuine).sum()) / impostor_count if impostor_count else None,
+        "fnmr": int(((~pair_accepted) & genuine).sum()) / genuine_count if genuine_count else None,
+        "dir": int((probe_accepted & nearest_correct).sum()) / known_count if known_count else None,
+        "fpir": unknown_accepts / unknown_count if unknown_count else None,
+        "unknown_rejection": 1 - unknown_accepts / unknown_count if unknown_count else None,
+    }
+
+
+def _raw_metrics(protocol, threshold, *, include_curves=True, include_eer=True, extra_thresholds=None):
     """Materialize compact pair/rank facts once; all reported rates derive from them."""
     scores, pair_scores, genuine = _scores(protocol)
     gallery, probes = protocol["gallery"], protocol["probes"]
@@ -175,6 +199,20 @@ def _raw_metrics(protocol, threshold, *, include_curves=True, include_eer=True):
     if include_curves:
         metrics.update(roc=statistics.get("roc"), det=statistics.get("det"),
                        cmc=cmc_curve(rank_numbers, len(gallery_ids)))
+    if known_count and unknown_count:
+        os_stats = open_set_curve(nearest_scores, known, nearest_correct, include_curve=include_curves)
+        if os_stats:
+            metrics["dir_at_fpir_05"] = os_stats["dir_at_fpir_05"]
+            metrics["dir_at_fpir_01"] = os_stats["dir_at_fpir_01"]
+            if include_curves and "fpir" in os_stats:
+                metrics["open_set_curve"] = {
+                    "fpir": os_stats["fpir"], "dir": os_stats["dir"], "threshold": os_stats["threshold"],
+                }
+    if extra_thresholds:
+        metrics["operating_points"] = {
+            label: _operating_point_rates(pair_scores, genuine, nearest_scores, known, nearest_correct, extra_t)
+            for label, extra_t in sorted(extra_thresholds.items())
+        }
     return metrics, raw
 
 
@@ -183,6 +221,21 @@ def _macro(results):
     for key in RATES:
         values = [result[key] for result in results.values() if result[key] is not None]
         macro[key] = sum(values) / len(values) if values else None
+    for key in ("dir_at_fpir_05", "dir_at_fpir_01"):
+        values = [result[key] for result in results.values() if result.get(key) is not None]
+        if values:
+            macro[key] = sum(values) / len(values)
+    point_labels = sorted({label for result in results.values() for label in result.get("operating_points", {})})
+    if point_labels:
+        macro["operating_points"] = {}
+        for label in point_labels:
+            macro["operating_points"][label] = {
+                key: (sum(vals) / len(vals) if (vals := [
+                    r["operating_points"][label][key] for r in results.values()
+                    if label in r.get("operating_points", {}) and r["operating_points"][label].get(key) is not None
+                ]) else None)
+                for key in ("fmr", "fnmr", "dir", "fpir", "unknown_rejection")
+            }
     curves = [result["cmc"] for result in results.values() if result.get("cmc")]
     if curves:
         width = max(map(len, curves))
@@ -200,11 +253,18 @@ def evaluate_with_scores(bundle, calibration, checkpoint_sha256: str, *, bootstr
     missing = bundle["databases"].keys() - calibration["databases"].keys()
     if missing:
         raise ValueError(f"No calibrated thresholds for databases: {sorted(missing)}")
+    extra_cal = calibration.get("extra_operating_points", {})
     results, raw = {}, {}
     for database, protocol in bundle["databases"].items():
+        extra_thresholds = {
+            label: per_db[database]["threshold"]
+            for label, per_db in extra_cal.items()
+            if database in per_db
+        }
         results[database], raw[database] = _raw_metrics(
             protocol, calibration["databases"][database]["threshold"],
-            include_curves=include_curves, include_eer=include_eer)
+            include_curves=include_curves, include_eer=include_eer,
+            extra_thresholds=extra_thresholds or None)
     uncertainty = (bootstrap_people(raw, samples=bootstrap, seed=bootstrap_seed)
                    if all(value["probes"]["people"] is not None for value in raw.values()) else {})
     for database, intervals in uncertainty.items():

@@ -2,7 +2,7 @@
 
 ## Dáta a rozdelenie
 
-Pracujeme so snímkami žíl prstov zo štyroch databáz. Používame pohľady Finger Vein Database `raw`, MMCBNU `ROIs`, FV-USM `extractedvein` a THU `FV2`. Voľba jedného pohľadu na databázu obmedzuje opakované použitie tej istej akvizície. NUPT je z tejto štúdie vylúčená, pretože konfigurácia vyžaduje spoľahlivé priradenie vzoriek k osobám. Pri protokole FV-USM ide galéria z prvej a sondy z druhej snímacej relácie. [Konfigurácia dát](../configs/base.yaml) · [Kontroly manifestu](../src/data.py)
+Pracujeme so snímkami žíl prstov zo štyroch databáz. Používame pohľady Finger Vein Database `raw`, MMCBNU `ROIs`, FV-USM `extractedvein` a THU `FV2`. Voľba jedného pohľadu na databázu obmedzuje opakované použitie tej istej akvizície. NUPT je z tejto štúdie vylúčená, pretože konfigurácia vyžaduje spoľahlivé priradenie vzoriek k osobám. Pri protokole FV-USM ide galéria z `1st_session` a sondy z `2nd_session`; pri protokole THU ide galéria z relácie `Train` a sondy z relácie `Test`. [Konfigurácia dát](../configs/base.yaml) · [Kontroly manifestu](../src/data.py)
 
 | Množina | Snímky v pripravenom manifeste | Osoby v pripravenom manifeste | Identity prstov v pripravenom manifeste | Snímky po filtrovaní zdroja a pohľadu |
 | --- | ---: | ---: | ---: | ---: |
@@ -21,7 +21,7 @@ Tabuľka odlišuje stav pripraveného manifestu od údajov po filtrovaní. Konkr
 
 ## Predspracovanie a výplň
 
-Obraz prevedieme na odtiene sivej a zopakujeme ich v troch kanáloch. Obrázok zmeníme na 224 × 224 alebo 288 × 288 px so zachovaním pomeru strán a vystredením. Obsah normalizujeme parametrami danej architektúry. Okolitý voľný priestor doplní **nula po normalizácii**. Binárna maska označuje plochu zmenšeného obrazu. Štandardné architektúry dostanú celé plátno a maska určuje platnú plochu pre analýzy zakrytia. [Predspracovanie](../src/preprocessing.py) · [Audit výplne](../scripts/audit_padding.py)
+Obraz prevedieme na odtiene sivej a zopakujeme ich v troch kanáloch. Pri voliteľnej automatickej detekcii ROI (`configs/preprocessing/lee_mask.yaml`) algoritmus Lee ohraničí vnútornú vpísanú oblasť prsta výhradne na surových snímkach (`only_views: [raw]`, t. j. `finger_vein_database`) a preskočí už orezané ROI pohľady (`MMCBNU`, `FV-USM`, `THU`). Pred zmenou rozlíšenia predvolené nastavenie (`orientation: horizontal`) otočí portrétne ROI (`FV-USM`, `THU`) o 90° proti smeru hodinových ručičiek, aby mali všetky štyri databázy zhodnú horizontálnu orientáciu prsta; pri exporte máp vysvetlenia sa teplo-mapa otočí naspäť do pôvodnej orientácie snímky. Obrázok následne zmeníme na 224 × 224 alebo 288 × 288 px so zachovaním pomeru strán a vystredením. Obsah normalizujeme parametrami danej architektúry. Okolitý voľný priestor doplní **nula po normalizácii**. Binárna maska označuje plochu zmenšeného obrazu. Štandardné architektúry dostanú celé plátno a maska určuje platnú plochu pre analýzy zakrytia. [Predspracovanie](../src/preprocessing.py) · [Lee ROI](../src/lee_mask.py) · [Audit výplne](../scripts/audit_padding.py)
 
 Podiel výplne sa líši podľa pohľadu a zdroja. Na šiestich validačných checkpointoch sme menili iba výplň sond, pri rovnakej galérii a rovnakých prahoch. Porovnali sme aj situáciu, v ktorej sa sivá použila konzistentne pre galériu a sondy a prah sa znova kalibroval na oddelenej validačnej časti. Výsledky viedli k ponechaniu pôvodnej politiky vo všetkých fázach štúdie. [Výsledky auditu](experimenty.md#čo-sme-už-overili)
 
@@ -29,30 +29,30 @@ Podiel výplne sa líši podľa pohľadu a zdroja. Na šiestich validačných ch
 
 | Prvok | Nastavenie a dôvod |
 | --- | --- |
-| Inicializácia | Náhodná inicializácia od nuly a doladenie verejných ImageNet-1k váh. Revízie checkpointov sú pripnuté v YAML. Porovnanie ukáže, či prenos z inej domény pomáha najmä pri menšej tréningovej sade. |
-| Dávka P × K | Cieľ je 16 identít prstov po 4 akvizície. Sampler skladá dávku z jednej databázy, strieda databázy a zohľadňuje dostupnosť identít a akvizícií. Vďaka viacerým vzorkám jednej triedy vzniknú pozitívne aj negatívne páry pre triplet loss. |
-| Stratová funkcia | Cross-entropy učí klasifikátor rozlišovať tréningové identity. Batch-hard triplet loss na normalizovanom embeddingu vyberie najvzdialenejší pozitívny a najbližší negatívny príklad v dávke. Margin je 0,2 a váha tripletovej časti 1,0. |
-| Optimalizácia | AdamW, weight decay 0,05 a clipping normy gradientu na 1,0. LR je 0,0003 pre tréning od nuly a pre nové hlavy. Doladený backbone používa 0,00003. Po 5 epochách warmupu nasleduje kosínusový pokles. |
+| Inicializácia | Náhodná inicializácia od nuly (so stochastickou hĺbkou `scratch_drop_path_rate: 0.1` pri podporovaných architektúrach DeiT a ConvNeXt) a doladenie verejných ImageNet-1k váh. Revízie checkpointov sú pripnuté v YAML. Porovnanie ukáže, či prenos z inej domény pomáha najmä pri menšej tréningovej sade. |
+| Dávka P × K | Cieľ je 16 identít prstov po 4 akvizície. Predvolený sampler (`batch_mixing: mixed_databases`) premiešava všetky štyri databázy v každej dávke (stratifikovane), čím stabilizuje priebežné štatistiky vrstiev `BatchNorm` pri modeli `SHViT-S1` a zachováva tvrdé negatívne páry pre triplet loss. |
+| Stratová funkcia | Predvolene Cross-entropy + Batch-hard triplet loss (`margin: 0.2`, `triplet_weight: 1.0`) s lineárnym nábehom tripletovej váhy počas prvých 15 epoch (`triplet_warmup_epochs: 15`), aby sa predišlo počiatočnému kolapsu ViT od nuly. Voliteľne podporujeme aj aditívnu uhlovú maržu ArcFace (`configs/training/arcface.yaml`). |
+| Optimalizácia | AdamW, weight decay 0,05 s vylúčením 1D parametrov, biasov, normalizačných vrstiev a tokenov (`no_weight_decay_1d: true`) a clipping normy gradientu na 1,0. Predvolené LR sú `0,0008` od nuly, `0,0001` pre doladený backbone a `0,0005` pre hlavu. Po 10 epochách warmupu nasleduje kosínusový pokles s dnom `min_lr_ratio: 0.01`; k dispozícii je aj dynamický `ReduceLROnPlateau` (`configs/training/plateau.yaml`) a validačný tuner LR (`scripts/tune_lr.py`, Optuna alebo mriežka). |
 | Augmentácia | Len na tréningu používame miernu rotáciu, posun a zmenu jasu. Validácia a inferencia sú deterministické. |
-| Dĺžka a presnosť | Plná štúdia má 200 epoch a validáciu po každej epoche. Pri podporovanom CUDA hardvéri používame FP16 pre DeiT a SHViT a BF16 pre oba ConvNeXt varianty. Staršie GPU bez natívnej podpory BF16 prejdú pri ConvNeXt na FP32. |
+| Dĺžka a presnosť | Predvolený plán má 250 epoch a validáciu po každej epoche. Pri podporovanom CUDA hardvéri používame FP16 pre DeiT a SHViT a BF16 pre oba ConvNeXt varianty. Staršie GPU bez natívnej podpory BF16 prejdú pri ConvNeXt na FP32. |
 | Výber checkpointu | Vyberáme najnižšie makro FNMR na validačnej časti určenej na výber. Pri zhode rozhoduje vyšší closed-set rank-1. Prah pre tento výber odhadujeme zo samostatného kalibračného súboru. |
 | Obnovenie | `latest.pt` drží váhy, optimizér, plán LR, generátory a stav samplera. Pokračovanie overí zhodu kódu, prostredia, dát a nastavení. `best.pt` sa používa na vyhodnotenie a inferenciu. |
 
-[Tréningová konfigurácia](../configs/base.yaml) · [Loss](../src/losses.py) · [Tréningová slučka](../src/training.py) · [Checkpointy](../src/checkpoints.py)
+[Tréningová konfigurácia](../configs/base.yaml) · [Loss](../src/losses.py) · [Tréningová slučka](../src/training.py) · [Tuner LR](../scripts/tune_lr.py) · [Checkpointy](../src/checkpoints.py)
 
 ## Protokoly, kalibrácia a metriky
 
 1. Z dostupných akvizícií vytvoríme v každej databáze galériu s jednou vhodnou akvizíciou pre každú zaradenú identitu prsta. Galéria a sondy používajú odlišné akvizície.
 2. **Closed-set** podáva sondy zapísaných identít. **Open-set** zapisuje približne dve tretiny oprávnených osôb a časť sond pochádza od nezapísaných osôb.
 3. Sonda sa porovná s galériou kosínusovou podobnosťou. Pri zhode skóre je poradie deterministické. Rozhodnutie používa pravidlo `skóre ≥ prah`.
-4. Na disjunktnej kalibračnej časti zvolíme prah pre každý checkpoint a databázu pri cieľovej párovej FMR 1 %. Konečný počet párov a zhodné skóre ovplyvňujú dosiahnuteľnú FMR. Preto uvádzame skutočné hodnoty a počty pokusov.
-5. Rovnaký kalibrovaný prah aplikujeme na clean, oklúziu alebo finálny test v príslušnej databáze. Kontroly zväzujú kalibráciu s checkpointom a protokolom.
+4. Na disjunktnej kalibračnej časti zvolíme hlavný prah pre každý checkpoint a databázu pri cieľovej párovej FMR 1 % a doplnkový prísnejší pracovný bod pri FMR 0,1 % (`extra_target_fmrs: [0.001]`). Konečný počet párov a zhodné skóre ovplyvňujú dosiahnuteľnú FMR. Preto uvádzame skutočné hodnoty a počty pokusov.
+5. Rovnaké kalibrované prahy aplikujeme na clean, oklúziu alebo finálny test v príslušnej databáze. Kontroly zväzujú kalibráciu s checkpointom a protokolom.
 
 | Metrika | Čo meria |
 | --- | --- |
-| FMR / FNMR | Podiel chybne prijatých párov rôznych identít a podiel chybne odmietnutých párov tej istej identity. Obe hodnoty uvádzame pri zafixovanom prahu. |
+| FMR / FNMR | Podiel chybne prijatých párov rôznych identít a podiel chybne odmietnutých párov tej istej identity. Obe hodnoty uvádzame pri zafixovanom prahu (hlavný bod FMR 1 % aj doplnkový bod FMR 0,1 % v `operating-points.csv`). |
 | Rank-1 / rank-5 / CMC | Či je správna identita prvá, medzi prvými piatimi alebo v prvých k kandidátoch. Poradie vychádza zo skóre. |
-| DIR / FPIR | Podiel správne identifikovaných a prijatých známych sond a podiel neznámych sond nesprávne prijatých do galérie. |
+| DIR / FPIR a krivka FPIR–DIR | Podiel správne identifikovaných a prijatých známych sond a podiel neznámych sond nesprávne prijatých do galérie; pre open-set navyše ukladáme úplnú krivku DIR vs. FPIR a hodnoty `dir_at_fpir_05` / `dir_at_fpir_01`. |
 | EER / ROC / DET | Doplnkové párové metriky opisujúce správanie pri rôznych prahoch. |
 
 Výsledky uvádzame po databázach a ako makropriemer s rovnakou váhou pre každú databázu. Intervaly neistoty počítame bootstrapom po osobách, 100 opakovaní na validácii a 200 na finálnom teste. Porovnania kombinácií uvádzame po seedoch a ako priemer so smerodajnou odchýlkou. Tri seedy a konečný počet nezávislých osôb obmedzujú silu záverov. [Protokoly](../src/protocols.py) · [Hodnotenie](../src/evaluation.py) · [Štatistika](../src/statistics.py)

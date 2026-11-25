@@ -293,7 +293,10 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                         model.backbone.set_selector_context(batch[3], batch[2].to(device), draw=0)
                     optimizer.zero_grad(set_to_none=True)
                     with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-                        losses = embedding_loss(model(images), labels, epoch_settings)
+                        losses = embedding_loss(
+                            model(images), labels, epoch_settings,
+                            classifier_weight=model.classifier.weight if model.classifier is not None else None,
+                        )
                     if not torch.isfinite(losses["loss"]):
                         raise RuntimeError("Nonfinite training loss")
                     scaler.scale(losses["loss"]).backward()

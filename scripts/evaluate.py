@@ -104,7 +104,11 @@ def main(argv=None):
     elif bundle.get("checkpoint_sha256") != fingerprint:
         parser.error("Cached embeddings need the matching checkpoint_sha256")
     if args.mode == "calibrate":
-        result = calibrate(bundle, fingerprint, args.target_fmr if args.target_fmr is not None else checkpoint["config"]["protocol"]["target_fmr"])
+        result = calibrate(
+            bundle, fingerprint,
+            args.target_fmr if args.target_fmr is not None else checkpoint["config"]["protocol"]["target_fmr"],
+            extra_target_fmrs=checkpoint["config"]["protocol"].get("extra_target_fmrs", ()),
+        )
     else:
         result, raw = evaluate_with_scores(bundle, artifact, fingerprint,
                                           bootstrap=args.bootstrap if args.bootstrap is not None else (200 if args.split == "test" else 100),

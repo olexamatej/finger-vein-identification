@@ -167,6 +167,32 @@ class LeeMaskTests(unittest.TestCase):
                     self.assertEqual(result["preprocessing_id"], preprocessing_id(prep))
                     self.assertEqual(result["geometry"][0], geometry)
 
+    def test_horizontal_orientation_rotates_portrait_and_aligns_overlay(self):
+        portrait = Image.new("L", (40, 120), 30)
+        # Put a bright patch in the upper half of the portrait image.
+        arr = np.asarray(portrait).copy()
+        arr[:40, :] = 200
+        portrait = Image.fromarray(arr)
+        cfg_horiz = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml")["preprocessing"]
+        cfg_none = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml",
+                               {"preprocessing": {"orientation": "none"}})["preprocessing"]
+        self.assertEqual(cfg_horiz["orientation"], "horizontal")
+        self.assertNotIn("orientation", cfg_none)
+        self.assertNotEqual(preprocessing_id(cfg_horiz), preprocessing_id(cfg_none))
+        _, mask_h, geom_h = prepare_image(portrait, cfg_horiz)
+        self.assertTrue(geom_h["rotated_horizontal"])
+        self.assertGreater(geom_h["resized_size"][0], geom_h["resized_size"][1])
+        # Landscape images are untouched.
+        _, _, geom_l = prepare_image(Image.new("L", (120, 40), 30), cfg_horiz)
+        self.assertNotIn("rotated_horizontal", geom_l)
+        # Overlay rotates heatmap back to original portrait dimensions.
+        with TemporaryDirectory() as tmp:
+            src_path, out_path = Path(tmp) / "p.png", Path(tmp) / "ov.png"
+            portrait.save(src_path)
+            save_overlay(src_path, torch.ones(4, 4), mask_h, geom_h, out_path)
+            with Image.open(out_path) as ov:
+                self.assertEqual(ov.size, portrait.size)
+
 
 if __name__ == "__main__":
     unittest.main()

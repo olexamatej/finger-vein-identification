@@ -1,0 +1,6 @@
+# Additive angular margin (ArcFace) combined with batch-hard triplet loss.
+training:
+  loss: arcface_batch_hard_triplet
+  arcface_scale: 30.0
+  arcface_margin: 0.3
+  triplet_weight: 0.5

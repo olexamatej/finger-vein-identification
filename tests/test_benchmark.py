@@ -60,6 +60,22 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertGreater(result[phase]["median_ms"], 0)
                 self.assertGreaterEqual(result[phase]["p95_ms"], result[phase]["median_ms"])
 
+    def test_shvit_benchmark_reports_fused_conv_bn_latency(self):
+        from src.benchmark import benchmark_extraction
+
+        config = load_config(PROJECT_ROOT / "configs/experiments/shvit_s1.yaml", {
+            "model": {"initialization": "scratch", "embedding_dim": 8},
+        })
+        model = build_model(config["model"], preprocessing=config["preprocessing"])
+        with tempfile.TemporaryDirectory() as temp:
+            image = Path(temp) / "probe.png"
+            Image.new("L", (64, 24), 127).save(image)
+            report = benchmark_extraction(model, image, warmup=0, iterations=2)
+        self.assertIn("fused_bn", report)
+        self.assertEqual(report["fused_bn"]["fused_layers"], 73)
+        self.assertLess(report["fused_bn"]["max_abs_diff"], 1e-4)
+        self.assertGreater(report["fused_bn"]["embedding"]["median_ms"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
