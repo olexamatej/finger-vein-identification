@@ -160,10 +160,13 @@ class StudyTests(unittest.TestCase):
             self.assertFalse(any(warning["type"] == "analysis_missing"
                                  for warning in read_json(report / "warnings.json")))
             self.assertTrue((report / "embedding-test-closed-rank1.png").is_file())
+            self.assertTrue((report / "core-test-closed-fmr.png").is_file())
+            self.assertTrue((report / "core-test-closed-eer.png").is_file())
             self.assertTrue((report / "roc-test-closed-fv_usm.png").is_file())
             self.assertTrue((report / "det-test-closed-fv_usm.png").is_file())
             self.assertTrue((report / "fpir-dir-test-open-fv_usm.png").is_file())
             self.assertTrue((report / "operating-points.csv").is_file())
+            self.assertTrue((report / "operating-points-summary.csv").is_file())
             self.assertTrue((report / "latency-1.png").is_file())
 
 

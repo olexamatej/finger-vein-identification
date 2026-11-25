@@ -25,6 +25,19 @@ Obraz prevedieme na odtiene sivej a zopakujeme ich v troch kanáloch. Pri volite
 
 Podiel výplne sa líši podľa pohľadu a zdroja. Na šiestich validačných checkpointoch sme menili iba výplň sond, pri rovnakej galérii a rovnakých prahoch. Porovnali sme aj situáciu, v ktorej sa sivá použila konzistentne pre galériu a sondy a prah sa znova kalibroval na oddelenej validačnej časti. Výsledky viedli k ponechaniu pôvodnej politiky vo všetkých fázach štúdie. [Výsledky auditu](experimenty.md#čo-sme-už-overili)
 
+### Validačný A/B výber predspracovania (`LeeMask` a `local_norm`)
+
+Pred spustením finálnej matice sme na disjunktných validačných protokoloch (`DeiT-Tiny ImageNet`, 60 epoch, seed 42, horizontálna orientácia) overili automatický vpísaný Lee ROI orez na surových snímkach (`finger_vein_database`) a lokálnu normalizáciu kontrastu (`local_norm`):
+
+| Variant predspracovania (validácia, 60 epoch) | Makro Rank-1 | Makro FNMR (@1% FMR) | Makro EER | `finger_vein_database` Rank-1 | `fv_usm` Rank-1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Čistý horizontálny vstup (`roi: null`, `intensity: none`)** | **97,43 %** | **3,11 %** | **2,11 %** | **98,18 %** | **93,59 %** |
+| `+ local_norm` (`window=21, eps=0.03`) | 95,99 % | 4,11 % | 2,49 % | 97,26 % | 89,10 % |
+| `+ LeeMask` (`only_views: [raw]`) | 95,60 % | 5,04 % | 2,68 % | 92,10 % | 91,03 % |
+| `+ LeeMask + local_norm` | 92,92 % | 6,75 % | 3,31 % | 91,79 % | 88,78 % |
+
+Na základe validácie (bez dotyku testovacej množiny) sme pre hlavnú štúdiu ponechali čistý horizontálny vstup (`roi: null`, `intensity: none`). `LeeMask` odstraňuje obrys prsta na single-session snímkach `finger_vein_database` (a zavádza malý posun orezu medzi akvizíciami), zatiaľ čo `local_norm` zosilňuje vysokofrekvenčný šum NIR senzora. Zároveň sme na validácii overili, že `SHViT-S1 ImageNet` s `batch_mixing: mixed_databases` a `backbone_lr: 0.00025` dosahuje 93,78 % Rank-1 (5,06 % FNMR, `loss = 0,0065` za 80 epoch) a `DeiT-Tiny Scratch` pri `scratch_lr: 0.0008` plynulo konverguje bez počiatočného kolapsu.
+
 ## Tréning a výber checkpointu
 
 | Prvok | Nastavenie a dôvod |
@@ -32,9 +45,9 @@ Podiel výplne sa líši podľa pohľadu a zdroja. Na šiestich validačných ch
 | Inicializácia | Náhodná inicializácia od nuly (so stochastickou hĺbkou `scratch_drop_path_rate: 0.1` pri podporovaných architektúrach DeiT a ConvNeXt) a doladenie verejných ImageNet-1k váh. Revízie checkpointov sú pripnuté v YAML. Porovnanie ukáže, či prenos z inej domény pomáha najmä pri menšej tréningovej sade. |
 | Dávka P × K | Cieľ je 16 identít prstov po 4 akvizície. Predvolený sampler (`batch_mixing: mixed_databases`) premiešava všetky štyri databázy v každej dávke (stratifikovane), čím stabilizuje priebežné štatistiky vrstiev `BatchNorm` pri modeli `SHViT-S1` a zachováva tvrdé negatívne páry pre triplet loss. |
 | Stratová funkcia | Predvolene Cross-entropy + Batch-hard triplet loss (`margin: 0.2`, `triplet_weight: 1.0`) s lineárnym nábehom tripletovej váhy počas prvých 15 epoch (`triplet_warmup_epochs: 15`), aby sa predišlo počiatočnému kolapsu ViT od nuly. Voliteľne podporujeme aj aditívnu uhlovú maržu ArcFace (`configs/training/arcface.yaml`). |
-| Optimalizácia | AdamW, weight decay 0,05 s vylúčením 1D parametrov, biasov, normalizačných vrstiev a tokenov (`no_weight_decay_1d: true`) a clipping normy gradientu na 1,0. Predvolené LR sú `0,001` od nuly, `0,0001` pre doladený backbone (`0,00025` pre `SHViT-S1`, ktorého 73 Conv+BN vrstiev sa adaptuje pomalšie) a `0,0005` pre hlavu. Po 10 epochách warmupu nasleduje kosínusový pokles s dnom `min_lr_ratio: 0.01`; k dispozícii je aj dynamický `ReduceLROnPlateau` (`configs/training/plateau.yaml`) a validačný tuner LR (`scripts/tune_lr.py`, Optuna alebo mriežka). |
-| Augmentácia | Len na tréningu používame rotáciu (±8°), posun (±8 %), zmenu jasu (±15 %) a kontrastu (±15 %) pre lepšiu generalizáciu medzi reláciami (`FV-USM`, `THU`). Voliteľná lokálna normalizácia kontrastu (`configs/preprocessing/local_norm.yaml`) potláča nerovnomerné NIR osvetlenie. Validácia a inferencia sú deterministické. |
-| Dĺžka a presnosť | Predvolený plán má 300 epoch a validáciu po každej epoche. Pri podporovanom CUDA hardvéri používame FP16 pre DeiT a SHViT a BF16 pre oba ConvNeXt varianty. Staršie GPU bez natívnej podpory BF16 prejdú pri ConvNeXt na FP32. |
+| Optimalizácia | AdamW, weight decay 0,05 s vylúčením 1D parametrov, biasov, normalizačných vrstiev a tokenov (`no_weight_decay_1d: true`) a clipping normy gradientu na 1,0. Predvolené LR sú `0,0008` od nuly, `0,0001` pre doladený backbone (`0,00025` pre `SHViT-S1`, ktorého 73 Conv+BN vrstiev sa adaptuje pomalšie) a `0,0005` pre hlavu. Po 10 epochách warmupu nasleduje kosínusový pokles s dnom `min_lr_ratio: 0.01`; k dispozícii je aj dynamický `ReduceLROnPlateau` (`configs/training/plateau.yaml`) a validačný tuner LR (`scripts/tune_lr.py`, Optuna alebo mriežka). |
+| Augmentácia | Len na tréningu používame miernu rotáciu (±5°), posun (±5 %) a zmenu jasu (±5 %), ktoré sa v pilotných testoch ukázali stabilné aj pre tréning ViT od nuly. Validácia a inferencia sú deterministické. |
+| Dĺžka a presnosť | Predvolený plán má 300 epoch a validáciu po každej epoche (zaznamenávame `FNMR`, dosiahnuté `FMR`, `EER` aj `Rank-1`). Pri podporovanom CUDA hardvéri používame FP16 pre DeiT a SHViT a BF16 pre oba ConvNeXt varianty. Staršie GPU bez natívnej podpory BF16 prejdú pri ConvNeXt na FP32. |
 | Výber checkpointu | Vyberáme najnižšie makro FNMR na validačnej časti určenej na výber. Pri zhode rozhoduje vyšší closed-set rank-1. Prah pre tento výber odhadujeme zo samostatného kalibračného súboru. |
 | Obnovenie | `latest.pt` drží váhy, optimizér, plán LR, generátory a stav samplera. Pokračovanie overí zhodu kódu, prostredia, dát a nastavení. `best.pt` sa používa na vyhodnotenie a inferenciu. |
 

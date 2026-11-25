@@ -197,6 +197,15 @@ def generate_report(root, entries, output, analysis=None):
                             **_summary(values, RATES)})
     _write_csv(output / "summary.csv", (*CONDITIONS, "completed", "planned", *_metric_fields(RATES)), summary)
 
+    op_metrics = ("fmr", "fnmr", "dir", "fpir", "unknown_rejection")
+    op_groups = defaultdict(list)
+    for row in operating_points:
+        op_groups[tuple(row[k] for k in (*CONDITIONS, "target_fmr"))].append(row)
+    op_summary = [{**dict(zip((*CONDITIONS, "target_fmr"), key)), **_summary(values, op_metrics)}
+                  for key, values in sorted(op_groups.items())]
+    _write_csv(output / "operating-points-summary.csv",
+               (*CONDITIONS, "target_fmr", *_metric_fields(op_metrics)), op_summary)
+
     groups = defaultdict(list)
     for row in latencies:
         groups[tuple(row[k] for k in (*SETTINGS, "cohort"))].append(row)
@@ -475,7 +484,8 @@ def _plot(output, summary, latencies, entries):
               "embedding": ("embedding_dim", "Embedding dimension")}
     for group, (axis, label) in charts.items():
         for split in ("val", "test"):
-            for protocol, metric in (("closed", "rank1"), ("closed", "fnmr"), ("open", "dir"), ("open", "fpir")):
+            for protocol, metric in (("closed", "rank1"), ("closed", "fnmr"), ("closed", "fmr"),
+                                     ("closed", "eer"), ("open", "dir"), ("open", "fpir")):
                 series = defaultdict(list)
                 for row in summary:
                     if (row["split"], row["protocol"], row["database"]) != (split, protocol, "macro"):
@@ -494,6 +504,8 @@ def _plot(output, summary, latencies, entries):
                     ax.errorbar([r[axis] for r in rows], [r[f"{metric}_mean"] for r in rows],
                                 yerr=[r[f"{metric}_std"] or 0 for r in rows],
                                 marker="o", label=", ".join(fixed))
+                if metric == "fmr":
+                    ax.axhline(0.01, color="gray", linestyle="--", linewidth=1.0, alpha=0.75, label="target FMR = 1%")
                 ax.set(xlabel=label, ylabel=metric.upper(), title=f"{split} / {protocol}: {metric.upper()}")
                 ax.grid(alpha=.25)
                 ax.legend(fontsize="x-small", loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=True)
