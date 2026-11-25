@@ -109,7 +109,8 @@ Continue the existing frozen study with its saved `best.pt` checkpoints. [Execut
 - [x] Added pure tokenization ablation (`deit_patch8` at 224 px, 3 seeds) to `configs/studies/finger_vein.yaml` (75 ready runs + 6 pending embedding-width runs = 81 total).
 - [x] Added fused Conv+BN inference benchmarking (`timm.utils.reparameterize_model`) in `src/benchmark.py` and `latency-summary.csv` (fuses all 73 `BatchNorm2d` layers in `SHViT-S1`).
 - [x] Added secondary stricter operating point (`extra_target_fmrs: [0.001]` -> `operating-points.csv`), exact open-set FPIR–DIR curves (`dir_at_fpir_05`, `dir_at_fpir_01`, `fpir-dir-*.png`), and cleaned up ROC/DET/CMC report plots (primary cohort filter, low-FMR zoom, external legends).
-- [ ] Sync updated `master` to MetaCentrum, run validation-only pilot (`SHViT-S1`, `DeiT-Tiny` scratch, and `LeeMask` A/B), then re-run full study matrix and final held-out test.
+- [x] Added local illumination/contrast normalization (`intensity: {mode: local_norm}`, `configs/preprocessing/local_norm.yaml`), bumped `max_epochs: 300`, `scratch_lr: 0.001`, `shvit_s1 backbone_lr: 0.00025`, and strengthened cross-session augmentation (`rotation: 8°`, `translation: 0.08`, `brightness/contrast: 0.15`) based on the 4-job MetaCentrum validation pilot (`DeiT ImageNet 97.43%`, `SHViT ImageNet +11.2 pp`, `DeiT Scratch +9.0 pp`, `LeeMask A/B -1.83 pp macro / -6.08 pp fv_db`).
+- [ ] Run quick MetaCentrum `local_norm` A/B check (with/without `LeeMask`), then launch full 81-run study matrix and final held-out test.
 
 ### Remaining research decisions and checks
 

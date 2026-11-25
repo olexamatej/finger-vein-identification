@@ -50,13 +50,13 @@ training:
   min_lr_ratio: 0.01  # Floor as fraction of base LR.
   plateau_factor: 0.5  # Only for lr_scheduler: plateau.
   plateau_patience: 10  # Only for lr_scheduler: plateau.
-  max_epochs: 250
+  max_epochs: 300
   warmup_epochs: 10
   head_warmup_epochs: 0
   triplet_warmup_epochs: 15  # Linearly ramp triplet weight from 0 -> triplet_weight.
   weight_decay: 0.05
   no_weight_decay_1d: true  # Exclude biases, norms, pos_embed, and cls_token from decay.
-  scratch_lr: 0.0008
+  scratch_lr: 0.001
   backbone_lr: 0.0001
   head_lr: 0.0005
   gradient_clip_norm: 1.0
@@ -110,10 +110,10 @@ preprocessing:
   orientation: horizontal  # none | horizontal (rotate portrait ROIs 90 deg CCW to match landscape DBs)
   augmentation:
     enabled: true  # Training manifest loader only; validation/inference stay deterministic.
-    rotation_degrees: 5.0
-    translation_fraction: 0.05
-    brightness: 0.05
-    contrast: 0.0  # Contrast enhancement/jitter is reserved for an explicit ablation.
+    rotation_degrees: 8.0
+    translation_fraction: 0.08
+    brightness: 0.15
+    contrast: 0.15
 
 parameter_gate:
   enabled: true

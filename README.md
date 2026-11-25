@@ -222,7 +222,8 @@ scratch-only matched ConvNeXt runs (75 ready runs total). The six
 runs total). Training defaults in `configs/base.yaml` use AdamW with
 `no_weight_decay_1d: true`, mixed-database `P x K` batches (`batch_mixing:
 mixed_databases`), cosine decay with `min_lr_ratio: 0.01`, `triplet_warmup_epochs: 15`,
-`scratch_drop_path_rate: 0.1`, and 250 epochs (`configs/training/plateau.yaml` and
+`scratch_drop_path_rate: 0.1`, `scratch_lr: 0.001`, `shvit_s1` pretrained
+`backbone_lr: 0.00025`, and 300 epochs (`configs/training/plateau.yaml` and
 `configs/training/arcface.yaml` provide optional ReduceLROnPlateau and ArcFace
 overlays; `scripts/tune_lr.py` runs validation-only Optuna or grid LR tuning).
 The default validation protocol splits selection and calibration by person.
@@ -308,7 +309,7 @@ preprocessing:
 | --- | --- | --- |
 | `orientation` | `horizontal` | `horizontal` rotates portrait images (`height > width`) 90° CCW so all databases share horizontal finger orientation; `none` keeps original orientation. Overlays rotate heatmaps back to original dimensions. |
 | `roi` | `null` | `null` keeps the whole image. `auto` crops an inscribed interior finger ROI using Lee edge localization on raw captures (`only_views: [raw]`, leaving pre-cropped ROI views untouched). A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
-| `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. |
+| `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. `local_norm` (`configs/preprocessing/local_norm.yaml`) applies local zero-mean/unit-std contrast normalization (`window`, `eps`, `clip`) to remove uneven NIR shading and cross-session brightness shifts. |
 | `intensity.brightness` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 darkens, 1 has no effect, and above 1 brightens. |
 | `intensity.contrast` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 reduces contrast, 1 has no effect, and above 1 increases contrast. |
 | `intensity.cutoff` | `0` | Only for `autocontrast`. Percentage from 0 up to, but excluding, 50. A value of 1 ignores 1% of pixels at each end of the histogram when setting the stretch limits. |
@@ -381,10 +382,10 @@ The defaults below come from `configs/base.yaml`.
 | Key under `preprocessing.augmentation` | Default | Accepted values and effect |
 | --- | --- | --- |
 | `enabled` | `true` | Boolean. Set to `false` to disable all random transformations. |
-| `rotation_degrees` | `5.0` | From 0 to 180. Maximum absolute angle in degrees. |
-| `translation_fraction` | `0.05` | From 0 to 1. Maximum shift along either axis as a fraction of the model input size. |
-| `brightness` | `0.05` | From 0 to 1. Maximum deviation from a brightness factor of 1 in either direction. |
-| `contrast` | `0.0` | From 0 to 1. Maximum deviation from a contrast factor of 1 in either direction. |
+| `rotation_degrees` | `8.0` | From 0 to 180. Maximum absolute angle in degrees. |
+| `translation_fraction` | `0.08` | From 0 to 1. Maximum shift along either axis as a fraction of the model input size. |
+| `brightness` | `0.15` | From 0 to 1. Maximum deviation from a brightness factor of 1 in either direction. |
+| `contrast` | `0.15` | From 0 to 1. Maximum deviation from a contrast factor of 1 in either direction. |
 
 Use repeatable `--override` YAML presets for data/subset/preprocessing/tracking.
 Example: `--override configs/data/quarter.yaml`. Parameter counts and the 10%/20%
