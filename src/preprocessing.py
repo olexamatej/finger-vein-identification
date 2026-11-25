@@ -48,27 +48,71 @@ def _intensity_settings(value):
     raise ValueError("Invalid options for preprocessing.intensity; choose none, fixed, or autocontrast")
 
 
-def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask"):
+def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_output="crop"):
     if value is None:
         return None
-    defaults = {"filter_height": 4, "filter_width": 40, "min_edge_strength": .02,
-                "min_valid_fraction": .8, "background_gain": 0.0}
-    if not isinstance(value, dict) or value.keys() - defaults.keys():
+    allowed_keys = {
+        "output", "filter_height", "filter_width", "min_edge_strength", "min_valid_fraction",
+        "background_gain", "polarity", "horizontal_trim", "edge_percentile", "vertical_inset",
+        "only_views",
+    }
+    if not isinstance(value, dict) or value.keys() - allowed_keys:
         raise ValueError(f"{key_path} must contain known LeeMask options")
-    settings = {**defaults, **value}
+    output = value.get("output", default_output)
+    if output not in ("crop", "mask"):
+        raise ValueError(f"{key_path}.output must be 'crop' or 'mask'")
+    if output == "mask":
+        defaults = {"filter_height": 4, "filter_width": 40, "min_edge_strength": .02,
+                    "min_valid_fraction": .8, "background_gain": 0.0}
+        settings = {**defaults, **{k: v for k, v in value.items() if k != "output"}}
+        if "output" in value:
+            settings["output"] = "mask"
+    else:
+        defaults = {"output": "crop", "filter_height": 4, "filter_width": 40,
+                    "min_edge_strength": .015, "min_valid_fraction": .75,
+                    "polarity": "bright_foreground", "horizontal_trim": 0.08,
+                    "edge_percentile": 85.0, "vertical_inset": 0.04,
+                    "only_views": ["raw"]}
+        settings = {**defaults, **value}
     height, width = settings["filter_height"], settings["filter_width"]
     if type(height) is not int or height < 2 or height % 2:
         raise ValueError(f"{key_path}.filter_height must be a positive even integer")
     if type(width) is not int or width < 1:
         raise ValueError(f"{key_path}.filter_width must be a positive integer")
-    for key in ("min_edge_strength", "min_valid_fraction", "background_gain"):
+    for key in ("min_edge_strength", "min_valid_fraction"):
         number = settings[key]
-        if (type(number) not in (int, float) or not math.isfinite(number) or not 0 <= number <= 1
-                or (key != "background_gain" and number == 0)):
-            raise ValueError(f"Invalid {key_path}.{key}; expected a fraction in [0, 1]"
-                             + (" above zero" if key != "background_gain" else ""))
+        if type(number) not in (int, float) or not math.isfinite(number) or not 0 < number <= 1:
+            raise ValueError(f"Invalid {key_path}.{key}; expected a fraction in (0, 1]")
         settings[key] = float(number)
-    return None if settings["background_gain"] == 1 else settings
+    if "background_gain" in settings:
+        gain = settings["background_gain"]
+        if type(gain) not in (int, float) or not math.isfinite(gain) or not 0 <= gain <= 1:
+            raise ValueError(f"Invalid {key_path}.background_gain; expected a fraction in [0, 1]")
+        settings["background_gain"] = float(gain)
+        if output == "mask" and settings["background_gain"] == 1:
+            return None
+    if "polarity" in settings:
+        if settings["polarity"] not in ("both", "bright_foreground"):
+            raise ValueError(f"{key_path}.polarity must be 'both' or 'bright_foreground'")
+    for key in ("horizontal_trim", "vertical_inset"):
+        if key in settings:
+            number = settings[key]
+            if type(number) not in (int, float) or not math.isfinite(number) or not 0 <= number < 0.4:
+                raise ValueError(f"Invalid {key_path}.{key}; expected a fraction in [0, 0.4)")
+            settings[key] = float(number)
+    if "edge_percentile" in settings:
+        number = settings["edge_percentile"]
+        if type(number) not in (int, float) or not math.isfinite(number) or not 50 <= number <= 100:
+            raise ValueError(f"Invalid {key_path}.edge_percentile; expected a value in [50, 100]")
+        settings["edge_percentile"] = float(number)
+    if "only_views" in settings:
+        views = settings["only_views"]
+        if views is not None:
+            if (not isinstance(views, (list, tuple)) or not views
+                    or any(not isinstance(v, str) or not v for v in views)):
+                raise ValueError(f"{key_path}.only_views must be null or a nonempty list of view names")
+            settings["only_views"] = list(views)
+    return settings
 
 
 def resolve_preprocessing(model_config: dict, options: dict | None = None) -> dict:
@@ -84,14 +128,18 @@ def resolve_preprocessing(model_config: dict, options: dict | None = None) -> di
         if key in options and options[key] != expected:
             raise ValueError(f"preprocessing.{key} must match the checkpoint/core preprocessing: {expected}")
     roi = options.get("roi")
-    masking = _lee_mask_settings(options.get("lee_mask"))
+    raw_lee = options.get("lee_mask")
+    # Preserve legacy mask semantics when loading older checkpoints that stored lee_mask without output.
+    legacy_output = "mask" if isinstance(raw_lee, dict) and "output" not in raw_lee else "crop"
+    masking = _lee_mask_settings(raw_lee, default_output=legacy_output)
     if roi == "auto":
-        masking = _lee_mask_settings({}, key_path="preprocessing.roi")
+        masking = _lee_mask_settings({}, key_path="preprocessing.roi", default_output="crop")
     elif isinstance(roi, dict):
         if roi.get("mode") != "auto":
             raise ValueError("preprocessing.roi mapping requires mode: auto")
-        masking = _lee_mask_settings({key: value for key, value in roi.items() if key != "mode"},
-                                     key_path="preprocessing.roi")
+        sub = {key: value for key, value in roi.items() if key != "mode"}
+        default_out = "mask" if ("background_gain" in sub and "output" not in sub) else "crop"
+        masking = _lee_mask_settings(sub, key_path="preprocessing.roi", default_output=default_out)
     elif "roi" in options and roi is None:
         masking = None
     else:
@@ -130,7 +178,7 @@ def _uniform(radius, generator=None):
     return float(torch.empty(1).uniform_(-radius, radius, generator=generator)) if radius else 0.0
 
 
-def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, generator=None):
+def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, generator=None, view=None):
     image = ImageOps.exif_transpose(image).convert("L")
     original_width, original_height = image.size
     roi = preprocessing.get("roi")
@@ -142,12 +190,43 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
         image = image.crop(crop)
     masking = preprocessing.get("lee_mask")
     finger = None
+    lee_applied = False
+    lee_fg_fraction = None
+    lee_skipped_view = False
     if masking is not None:
-        from src.lee_mask import lee_mask
+        only_views = masking.get("only_views")
+        if view is not None and only_views is not None and view not in only_views:
+            lee_skipped_view = True
+        elif masking.get("output", "mask") == "crop":
+            from src.lee_mask import lee_inscribed_roi
 
-        finger = lee_mask(np.asarray(image), filter_height=masking["filter_height"],
-                          filter_width=masking["filter_width"], min_edge_strength=masking["min_edge_strength"],
-                          min_valid_fraction=masking["min_valid_fraction"])
+            auto_crop, lee_fg_fraction = lee_inscribed_roi(
+                np.asarray(image),
+                filter_height=masking["filter_height"],
+                filter_width=masking["filter_width"],
+                min_edge_strength=masking["min_edge_strength"],
+                min_valid_fraction=masking["min_valid_fraction"],
+                polarity=masking.get("polarity", "bright_foreground"),
+                horizontal_trim=masking.get("horizontal_trim", 0.08),
+                edge_percentile=masking.get("edge_percentile", 85.0),
+                vertical_inset=masking.get("vertical_inset", 0.04),
+            )
+            if auto_crop is not None:
+                lee_applied = True
+                ox, oy = (crop[0], crop[1]) if crop is not None else (0, 0)
+                crop = [ox + auto_crop[0], oy + auto_crop[1], ox + auto_crop[2], oy + auto_crop[3]]
+                image = image.crop(auto_crop)
+        else:
+            from src.lee_mask import lee_mask
+
+            finger = lee_mask(np.asarray(image), filter_height=masking["filter_height"],
+                              filter_width=masking["filter_width"], min_edge_strength=masking["min_edge_strength"],
+                              min_valid_fraction=masking["min_valid_fraction"],
+                              polarity=masking.get("polarity", "both"),
+                              horizontal_trim=masking.get("horizontal_trim", 0.0))
+            if finger is not None:
+                lee_applied = True
+                lee_fg_fraction = float(finger.mean())
     intensity = preprocessing.get("intensity")
     if intensity is not None:
         if intensity["mode"] == "autocontrast":
@@ -200,8 +279,10 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
     if crop is not None:
         geometry["crop_ltrb"] = crop
     if masking is not None:
-        geometry["lee_mask"] = {"applied": finger is not None,
-                                "foreground_fraction": float(finger.mean()) if finger is not None else None}
+        lee_info = {"applied": lee_applied, "foreground_fraction": lee_fg_fraction}
+        if lee_skipped_view:
+            lee_info["skipped_view"] = view
+        geometry["lee_mask"] = lee_info
     return tensor, mask, geometry
 
 

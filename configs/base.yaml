@@ -43,16 +43,24 @@ data:
 training:
   loss: cross_entropy_batch_hard_triplet
   optimizer: adamw
-  max_epochs: 200
-  warmup_epochs: 5
+  lr_scheduler: cosine  # cosine | plateau (validation FNMR ReduceLROnPlateau)
+  min_lr_ratio: 0.01  # Floor as fraction of base LR.
+  plateau_factor: 0.5  # Only for lr_scheduler: plateau.
+  plateau_patience: 10  # Only for lr_scheduler: plateau.
+  max_epochs: 250
+  warmup_epochs: 10
   head_warmup_epochs: 0
+  triplet_warmup_epochs: 15  # Linearly ramp triplet weight from 0 -> triplet_weight.
   weight_decay: 0.05
-  scratch_lr: 0.0003
-  backbone_lr: 0.00003
-  head_lr: 0.0003
+  no_weight_decay_1d: true  # Exclude biases, norms, pos_embed, and cls_token from decay.
+  scratch_lr: 0.0008
+  backbone_lr: 0.0001
+  head_lr: 0.0005
   gradient_clip_norm: 1.0
   identities_per_batch: 16
   acquisitions_per_identity: 4
+  batch_mixing: mixed_databases  # single_database | mixed_databases (stabilizes BatchNorm across DBs)
+  freeze_backbone_bn: false  # Keep backbone BatchNorm layers in eval mode during training.
   batches_per_epoch: null  # One shuffled identity pass; cap explicitly for a training pilot.
   triplet_margin: 0.2
   triplet_weight: 1.0

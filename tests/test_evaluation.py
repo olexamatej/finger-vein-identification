@@ -160,7 +160,7 @@ class EvaluationTests(unittest.TestCase):
         cfg = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
             "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8,
                       "kwargs": {"depth": 1}},
-            "training": {"max_epochs": 1, "warmup_epochs": 0},
+            "training": {"max_epochs": 1, "warmup_epochs": 0, "triplet_warmup_epochs": 0},
         })
         images = torch.randn(14, 3, 224, 224, generator=torch.Generator().manual_seed(42))
         val, test = protocol(), protocol("test")

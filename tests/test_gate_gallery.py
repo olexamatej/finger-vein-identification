@@ -48,7 +48,7 @@ class GateAndGalleryTests(unittest.TestCase):
     def test_wrong_database_calibration_is_rejected(self):
         config = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
             "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8, "kwargs": {"depth": 1}},
-            "training": {"max_epochs": 1, "warmup_epochs": 0},
+            "training": {"max_epochs": 1, "warmup_epochs": 0, "triplet_warmup_epochs": 0},
         })
         images = torch.randn(4,3,224,224)
         with tempfile.TemporaryDirectory() as temporary:

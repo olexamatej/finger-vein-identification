@@ -8,6 +8,7 @@ training:
   max_epochs: 40
   warmup_epochs: 0
   head_warmup_epochs: 2
+  triplet_warmup_epochs: 0
   backbone_lr: 0.0001
   head_lr: 0.003
   scratch_lr: 0.001

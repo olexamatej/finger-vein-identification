@@ -22,7 +22,7 @@ def config():
     return load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
         "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8,
                   "kwargs": {"depth": 1, "drop_rate": 0.1}},
-        "training": {"max_epochs": 3, "warmup_epochs": 1, "mixed_precision": False},
+        "training": {"max_epochs": 3, "warmup_epochs": 1, "triplet_warmup_epochs": 0, "mixed_precision": False},
     })
 
 
@@ -211,6 +211,90 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(results[0]["identity"], "finger-a")
             self.assertIsNone(results[1]["identity"])
             self.assertEqual(results[1]["nearest_identity"], "finger-a")
+
+    def test_training_fixes_no_decay_cosine_floor_plateau_resume_triplet_warmup_and_bn_freeze(self):
+        from src.data import PKBatchSampler
+        from src.models import build_model
+        from src.training import _build_optimizer_groups
+
+        # 1. no_weight_decay_1d puts 1D/bias/pos_embed/cls_token into 0.0 decay groups.
+        cfg = config()
+        model = build_model(cfg["model"], preprocessing=cfg["preprocessing"])
+        groups = _build_optimizer_groups(model, cfg["training"], transfer=False)
+        decay_groups = [g for g in groups if g["weight_decay"] > 0]
+        nodecay_groups = [g for g in groups if g["weight_decay"] == 0]
+        self.assertTrue(decay_groups and nodecay_groups)
+        nodecay_ids = {id(p) for g in nodecay_groups for p in g["params"]}
+        self.assertIn(id(model.backbone.pos_embed), nodecay_ids)
+        self.assertIn(id(model.backbone.cls_token), nodecay_ids)
+        for p in model.parameters():
+            if p.ndim <= 1:
+                self.assertIn(id(p), nodecay_ids)
+
+        # 2. Cosine floor keeps final LR >= min_lr_ratio * base_lr & triplet_warmup zeros epoch 0 triplet contribution.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cos_cfg = copy.deepcopy(cfg)
+            cos_cfg["training"].update(max_epochs=4, warmup_epochs=1, min_lr_ratio=0.1, triplet_warmup_epochs=2)
+            _, hist = train(cos_cfg, loader(), tmp / "cos", synthetic=True)
+            base_lr = cos_cfg["training"]["scratch_lr"]
+            expected_last = base_lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * 2 / 3)))
+            self.assertAlmostEqual(hist[-1]["learning_rates"][0], expected_last, places=7)
+            self.assertGreaterEqual(hist[-1]["learning_rates"][0], base_lr * 0.1)
+            # Epoch 0 has triplet weight 0 -> total loss equals cross_entropy.
+            self.assertAlmostEqual(hist[0]["loss"], hist[0]["cross_entropy"], places=5)
+            # Epoch 2 has full triplet weight -> total loss = CE + triplet.
+            self.assertAlmostEqual(hist[2]["loss"], hist[2]["cross_entropy"] + hist[2]["triplet"], places=5)
+
+        # 3. Plateau dynamic LR decays after patience on flat validation FNMR and reproduces on resume.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            plat_cfg = copy.deepcopy(cfg)
+            plat_cfg["training"].update(
+                max_epochs=5, warmup_epochs=1, lr_scheduler="plateau",
+                plateau_factor=0.5, plateau_patience=1, min_lr_ratio=0.01,
+            )
+            flat_val = lambda m: {"fnmr": 0.25, "rank1": 0.5}
+            full_m, full_h = train(plat_cfg, loader(), tmp / "full", validate=flat_val, synthetic=True)
+            # Should drop LR after plateau patience expires (ep1 sets best, ep2 bad=1, ep3 bad=2 -> decays for ep4).
+            self.assertLess(full_h[-1]["learning_rates"][0], full_h[1]["learning_rates"][0])
+            train(plat_cfg, loader(), tmp / "res", validate=flat_val, stop_after=3, synthetic=True)
+            res_m, res_h = train(plat_cfg, loader(), tmp / "res", validate=flat_val,
+                                 resume=tmp / "res/latest.pt", synthetic=True)
+            self.assertEqual([r["learning_rates"] for r in full_h], [r["learning_rates"] for r in res_h])
+            for k, v in full_m.state_dict().items():
+                torch.testing.assert_close(v, res_m.state_dict()[k], rtol=0, atol=0)
+
+        # 4. freeze_backbone_bn keeps SHViT BatchNorm2d running stats untouched during training.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shvit_cfg = load_config(PROJECT_ROOT / "configs/experiments/shvit_s1.yaml", {
+                "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8},
+                "training": {"max_epochs": 1, "warmup_epochs": 0, "triplet_warmup_epochs": 0, "mixed_precision": False, "freeze_backbone_bn": True},
+            })
+            trained_shvit, _ = train(shvit_cfg, loader(), tmp / "shvit_bn", synthetic=True)
+            bns = [m for m in trained_shvit.backbone.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+            self.assertTrue(bns)
+            self.assertTrue(all(int(m.num_batches_tracked) == 0 for m in bns))
+
+        # 5. Mixed-database PKBatchSampler mixes all databases in each batch and preserves resume contract.
+        fake_rows = []
+        for db in ("db_a", "db_b"):
+            for i in range(4):
+                for a in range(3):
+                    fake_rows.append({
+                        "split": "train", "database": db, "identity": f"{db}_{i}",
+                        "archive": db, "member": f"{i}_{a}", "path": f"{db}/{i}_{a}.png",
+                        "pixel_sha256": f"{db}_{i}_{a}",
+                    })
+        sampler = PKBatchSampler(fake_rows, p=4, k=2, seed=42, batch_mixing="mixed_databases")
+        batches = list(sampler)
+        self.assertEqual(sampler.metadata["policy"], "mixed_database_stratified")
+        self.assertEqual(len(batches), 2)
+        for batch in batches:
+            dbs = {fake_rows[idx]["database"] for idx in batch}
+            self.assertEqual(dbs, {"db_a", "db_b"})
+        self.assertEqual(sampler.last_usage["batches"], 2)
 
 
 if __name__ == "__main__":

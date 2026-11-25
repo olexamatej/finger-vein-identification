@@ -55,7 +55,7 @@ class ConfigContractTests(unittest.TestCase):
         self.assertTrue(set(result["0.2"]["fv_usm"]) < set(result["0.4"]["fv_usm"]) < set(result["0.6"]["fv_usm"]))
 
     def test_supported_presets_resolve_and_planning_notes_are_rejected(self):
-        for folder in ("data","tracking","preprocessing","pilots","ablations","runtime"):
+        for folder in ("data","tracking","preprocessing","training","pilots","ablations","runtime"):
             for path in (PROJECT_ROOT/"configs"/folder).glob("*.yaml"):
                 with self.subTest(path=path):
                     load_config(MODEL,overlays=[path])

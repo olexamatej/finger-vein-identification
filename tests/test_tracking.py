@@ -22,7 +22,7 @@ class TrackingTests(unittest.TestCase):
     def test_training_logs_metrics_reuses_run_id_and_closes_on_error(self):
         config = load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
             "model": {"initialization": "scratch", "num_classes": 2, "kwargs": {"depth": 1}},
-            "training": {"max_epochs": 2, "warmup_epochs": 0},
+            "training": {"max_epochs": 2, "warmup_epochs": 0, "triplet_warmup_epochs": 0},
             "tracking": {"enabled": True},
         })
         batches = [(torch.randn(4, 3, 224, 224), torch.tensor([0, 0, 1, 1]))]

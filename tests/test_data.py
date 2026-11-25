@@ -49,7 +49,7 @@ def fixture(root):
                  "artifact_dir": str(root / "artifacts"), "sources": ["fv_usm", "mmcbnu"]},
         "model": {"initialization": "scratch", "embedding_dim": 8, "kwargs": {"depth": 1, "drop_rate": .1}},
         "training": {"identities_per_batch": 2, "acquisitions_per_identity": 4,
-                     "batches_per_epoch": 2, "max_epochs": 2, "warmup_epochs": 0},
+                     "batches_per_epoch": 2, "max_epochs": 2, "warmup_epochs": 0, "triplet_warmup_epochs": 0},
     })
     return rows, cfg
 
@@ -181,7 +181,7 @@ class DataTests(unittest.TestCase):
                     self.assertIsNone(loader.runtime_observations["dataloader"]["prefetch_factor"])
                     self.assertIn("training_loader_setup", loader.runtime_observations["timings_seconds"])
                     usage = audit["sampler_epoch_zero"]["databases"]["fv_usm"]
-                    self.assertEqual(usage["batches"], 1)  # two total batches, one per database
+                    self.assertEqual(usage["batches"], 2)  # both mixed-database batches include fv_usm
                     self.assertEqual(usage["identities_sampled"], resolved["training"]["identities_per_batch"])
                     self.assertLessEqual(usage["identities_sampled"], usage["eligible_identities"])
                     people = {r["group"] for r in loader.dataset.rows}
@@ -261,7 +261,7 @@ class DataTests(unittest.TestCase):
             checkpoint = root / "partial/latest.pt"
             saved = torch.load(checkpoint, weights_only=True)
             self.assertEqual(saved["class_mapping"], partial_loader.dataset.class_mapping)
-            self.assertEqual(saved["sampler"]["settings"]["policy"], "sorted_database_round_robin")
+            self.assertEqual(saved["sampler"]["settings"]["policy"], "mixed_database_stratified")
             cfg, resumed_loader, _ = make_training_loader(raw)
             resumed, _ = train(cfg, resumed_loader, root / "partial", resume=checkpoint)
             for key, value in full.state_dict().items():

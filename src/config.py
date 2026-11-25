@@ -69,6 +69,15 @@ def validate_config(config):
     if isinstance(config.get("runtime"), dict):
         for key in ("num_workers", "persistent_workers", "prefetch_factor", "pin_memory"):
             config["runtime"].setdefault(key, defaults["runtime"][key])
+    if isinstance(config.get("training"), dict):
+        legacy_training_defaults = {
+            "lr_scheduler": "cosine", "min_lr_ratio": 0.0, "plateau_factor": 0.5,
+            "plateau_patience": 10, "no_weight_decay_1d": False,
+            "triplet_warmup_epochs": 0, "batch_mixing": "single_database",
+            "freeze_backbone_bn": False,
+        }
+        for key, fallback in legacy_training_defaults.items():
+            config["training"].setdefault(key, fallback)
     if isinstance(config.get("selector"), dict):
         config["selector"] = {**defaults["selector"], **config["selector"]}
     schema = deepcopy(defaults)
@@ -159,9 +168,21 @@ def validate_config(config):
         raise ValueError("data.subset_fractions must not contain duplicates")
     if t["optimizer"] != "adamw" or t["loss"] != "cross_entropy_batch_hard_triplet":
         raise ValueError("training supports adamw and cross_entropy_batch_hard_triplet")
+    if t["lr_scheduler"] not in ("cosine", "plateau"):
+        raise ValueError("training.lr_scheduler must be cosine or plateau")
+    _number("training.min_lr_ratio", t["min_lr_ratio"], 0, 1)
+    _number("training.plateau_factor", t["plateau_factor"], 0, 1, inclusive=False)
+    if t["plateau_factor"] >= 1:
+        raise ValueError("training.plateau_factor must be in (0, 1)")
+    _number("training.plateau_patience", t["plateau_patience"], 1, integer=True)
+    for key in ("no_weight_decay_1d", "freeze_backbone_bn"):
+        if type(t[key]) is not bool:
+            raise ValueError(f"training.{key} must be boolean")
+    if t["batch_mixing"] not in ("single_database", "mixed_databases"):
+        raise ValueError("training.batch_mixing must be single_database or mixed_databases")
     for key in ("max_epochs", "validation_interval"):
         _number(f"training.{key}", t[key], 1, integer=True)
-    for key in ("warmup_epochs", "head_warmup_epochs"):
+    for key in ("warmup_epochs", "head_warmup_epochs", "triplet_warmup_epochs"):
         _number(f"training.{key}", t[key], 0, t["max_epochs"], integer=True)
     for key in ("identities_per_batch", "acquisitions_per_identity"):
         _number(f"training.{key}", t[key], 2, integer=True)

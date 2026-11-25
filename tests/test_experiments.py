@@ -68,7 +68,7 @@ class StudyTests(unittest.TestCase):
                               "parameter_gate": {"enabled": False},
                               "data": {"root": str(root), "manifest": str(root / "manifest.csv"),
                                        "artifact_dir": str(root / "artifacts"), "sources": ["fv_usm"]},
-                              "training": {"max_epochs": 2, "warmup_epochs": 0,
+                              "training": {"max_epochs": 2, "warmup_epochs": 0, "triplet_warmup_epochs": 0,
                                            "identities_per_batch": 2, "acquisitions_per_identity": 2,
                                            "batches_per_epoch": 1},
                               "protocol": {"gallery_sessions": {"fv_usm": "1"},

@@ -48,6 +48,49 @@ def _step_optimizer(model, optimizer, scaler, max_grad_norm):
     return True
 
 
+def _split_decay_params(module, weight_decay, no_decay_1d):
+    if not no_decay_1d or weight_decay == 0:
+        return list(module.parameters()), []
+    skip = set(module.no_weight_decay()) if hasattr(module, "no_weight_decay") else set()
+    skip.update({"pos_embed", "cls_token", "dist_token", "mask_token"})
+    decay, no_decay = [], []
+    for name, param in module.named_parameters():
+        if param.ndim <= 1 or name.endswith(".bias") or name in skip or name.split(".")[-1] in skip:
+            no_decay.append(param)
+        else:
+            decay.append(param)
+    return decay, no_decay
+
+
+def _build_optimizer_groups(model, settings, *, transfer):
+    backbone_lr = settings["backbone_lr"] if transfer else settings["scratch_lr"]
+    head_lr = settings["head_lr"] if transfer else settings["scratch_lr"]
+    wd = settings["weight_decay"]
+    no_decay_1d = settings.get("no_weight_decay_1d", False)
+    groups = []
+    b_decay, b_nodecay = _split_decay_params(model.backbone, wd, no_decay_1d)
+    if b_decay:
+        groups.append({"params": b_decay, "lr": backbone_lr, "weight_decay": wd, "role": "backbone"})
+    if b_nodecay:
+        groups.append({"params": b_nodecay, "lr": backbone_lr, "weight_decay": 0.0, "role": "backbone"})
+    h_decay, h_nodecay = [], []
+    for module in (model.projection, model.classifier):
+        d, nd = _split_decay_params(module, wd, no_decay_1d)
+        h_decay.extend(d)
+        h_nodecay.extend(nd)
+    if h_decay:
+        groups.append({"params": h_decay, "lr": head_lr, "weight_decay": wd, "role": "head"})
+    if h_nodecay:
+        groups.append({"params": h_nodecay, "lr": head_lr, "weight_decay": 0.0, "role": "head"})
+    return groups
+
+
+def _role_learning_rates(optimizer):
+    backbone_lr = next(g["lr"] for g in optimizer.param_groups if g.get("role") == "backbone")
+    head_lr = next(g["lr"] for g in optimizer.param_groups if g.get("role") == "head")
+    return [backbone_lr, head_lr]
+
+
 def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume=None, stop_after=None,
           synthetic=False, wall_deadline=None):
     """Train; optionally select best by validation fnmr, then rank1.
@@ -153,20 +196,28 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
     gate = parameter_gate(config, model)
     atomic_write_text(output / "parameter-gate.json", json.dumps(gate, indent=2, allow_nan=False) + "\n")
     resolved["parameter_gate_result"] = gate
-    heads = list(model.projection.parameters()) + list(model.classifier.parameters())
     transfer = config["model"]["initialization"] == "imagenet"
-    optimizer = torch.optim.AdamW([
-        {"params": model.backbone.parameters(), "lr": settings["backbone_lr"] if transfer else settings["scratch_lr"]},
-        {"params": heads, "lr": settings["head_lr"] if transfer else settings["scratch_lr"]},
-    ], weight_decay=settings["weight_decay"])
+    optimizer = torch.optim.AdamW(_build_optimizer_groups(model, settings, transfer=transfer))
+    base_lrs = [group["lr"] for group in optimizer.param_groups]
+    scheduler_kind = settings.get("lr_scheduler", "cosine")
+    min_lr_ratio = settings.get("min_lr_ratio", 0.0)
+    if scheduler_kind == "plateau":
+        if validate is None:
+            raise ValueError("training.lr_scheduler='plateau' requires a validation protocol")
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=settings.get("plateau_factor", 0.5),
+            patience=settings.get("plateau_patience", 10),
+            min_lr=[lr * min_lr_ratio for lr in base_lrs],
+        )
+    else:
+        def lr_factor(epoch):
+            if warmup and epoch < warmup:
+                return (epoch + 1) / warmup
+            progress = min(1.0, (epoch - warmup) / max(1, epochs - warmup))
+            cosine = 0.5 * (1 + math.cos(math.pi * progress))
+            return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
 
-    def lr_factor(epoch):
-        if epoch < warmup:
-            return (epoch + 1) / warmup
-        progress = min(1.0, (epoch - warmup) / max(1, epochs - warmup))
-        return 0.5 * (1 + math.cos(math.pi * progress))
-
-    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     precision = _training_precision(settings, device)
     amp_dtype = {"float16": torch.float16, "bfloat16": torch.bfloat16}.get(precision)
     scaler = torch.amp.GradScaler("cuda", enabled=precision == "float16")
@@ -215,6 +266,19 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                 model.backbone.requires_grad_(not frozen)
                 if frozen:
                     model.backbone.eval()
+                elif settings.get("freeze_backbone_bn", False):
+                    for module in model.backbone.modules():
+                        if isinstance(module, torch.nn.modules.batchnorm._BatchNorm):
+                            module.eval()
+                if scheduler_kind == "plateau" and warmup and epoch < warmup:
+                    scale = (epoch + 1) / warmup
+                    for group, base_lr in zip(optimizer.param_groups, base_lrs):
+                        group["lr"] = base_lr * scale
+                triplet_warmup = settings.get("triplet_warmup_epochs", 0)
+                if triplet_warmup > 0 and epoch < triplet_warmup:
+                    epoch_settings = {**settings, "triplet_weight": settings["triplet_weight"] * (epoch / triplet_warmup)}
+                else:
+                    epoch_settings = settings
                 sampler = loader_sampler(loader)
                 if hasattr(sampler, "set_epoch"):
                     sampler.set_epoch(epoch)
@@ -229,7 +293,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                         model.backbone.set_selector_context(batch[3], batch[2].to(device), draw=0)
                     optimizer.zero_grad(set_to_none=True)
                     with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-                        losses = embedding_loss(model(images), labels, settings)
+                        losses = embedding_loss(model(images), labels, epoch_settings)
                     if not torch.isfinite(losses["loss"]):
                         raise RuntimeError("Nonfinite training loss")
                     scaler.scale(losses["loss"]).backward()
@@ -246,7 +310,7 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     raise RuntimeError(f"AMP skipped all {skipped} optimizer steps in epoch {epoch + 1}")
                 row = {"epoch": epoch, **{k: v / samples for k, v in totals.items()},
                        "updates": updates, "image_exposures": samples,
-                       "learning_rates": scheduler.get_last_lr(), "precision": precision,
+                       "learning_rates": _role_learning_rates(optimizer), "precision": precision,
                        "seconds": perf_counter() - began}
                 if amp_dtype is not None:
                     row["amp_skipped_updates"] = skipped
@@ -258,7 +322,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                     # Per-identity details are reproducible via planned_usage(epoch); checkpoints keep compact counts.
                     row["sampler_usage"] = {key: value for key, value in usage.items() if key != "identity_image_exposures"}
                 history.append(row)
-                scheduler.step()
+                if scheduler_kind != "plateau":
+                    scheduler.step()
                 # Recovery revalidates this exact epoch before advancing; no update is lost or repeated.
                 checkpoint_began = perf_counter()
                 save_checkpoint(output / "latest.pt", model, optimizer, scheduler, scaler, resolved,
@@ -289,6 +354,8 @@ def train(config: dict, loader, output_dir: str | Path, *, validate=None, resume
                 telemetry = getattr(validate, "last_telemetry", None)
                 if telemetry is not None:
                     row["validation_telemetry"] = telemetry
+                if scheduler_kind == "plateau" and epoch >= warmup:
+                    scheduler.step(metrics["fnmr"])
                 pending = None
             log_epoch(run, row)
             checkpoint_began = perf_counter()

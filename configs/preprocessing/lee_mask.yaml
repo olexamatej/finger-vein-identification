@@ -1,3 +1,4 @@
-# Automatic ROI using the Lee contour mask. Start with raw finger-vein images.
+# Automatic inscribed interior ROI crop using Lee edge localization.
+# Runs on raw captures only (skips already-cropped ROI views like MMCBNU/FV-USM/THU).
 preprocessing:
   roi: auto

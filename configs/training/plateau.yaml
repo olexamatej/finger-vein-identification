@@ -1,0 +1,6 @@
+# Dynamic validation-driven LR decay (ReduceLROnPlateau on validation FNMR).
+training:
+  lr_scheduler: plateau
+  min_lr_ratio: 0.01
+  plateau_factor: 0.5
+  plateau_patience: 12

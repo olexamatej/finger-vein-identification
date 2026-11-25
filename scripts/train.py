@@ -48,7 +48,7 @@ def main(argv=None):
     config = relocate_data(load_config(args.config, overlays=args.override), args.data_root, args.data_manifest)
     if args.dry_run:
         config["model"].update(initialization="scratch", num_classes=2)
-        config["training"].update(max_epochs=1, warmup_epochs=0, head_warmup_epochs=0)
+        config["training"].update(max_epochs=1, warmup_epochs=0, head_warmup_epochs=0, triplet_warmup_epochs=0)
         generator = torch.Generator().manual_seed(config["runtime"]["seed"])
         size = config["model"]["input_size"]
         batches = [(torch.randn(4, 3, size, size, generator=generator), torch.tensor([0, 0, 1, 1]))]

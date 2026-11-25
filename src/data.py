@@ -163,7 +163,7 @@ class ManifestDataset(Dataset):
         if cache is None or value is None:
             with Image.open(io.BytesIO(content)) as image:
                 tensor, mask, geometry = prepare_image(image, self.preprocessing, training=self.training,
-                                                       generator=generator)
+                                                       generator=generator, view=row.get("view"))
         if cache is not None and value is None:
             from src.caching import write
             stored = write(*cache, "preprocessed-v1", identity,
@@ -187,15 +187,19 @@ class ManifestDataset(Dataset):
 
 
 class PKBatchSampler(Sampler):
-    """Round-robin databases; unique fingers and decoded acquisitions per batch."""
-    def __init__(self, rows, p=16, k=4, seed=42, max_batches=None, *, augmentation_seed=None):
+    """P x K batch sampler with single-database round-robin or cross-database mixing."""
+    def __init__(self, rows, p=16, k=4, seed=42, max_batches=None, *, augmentation_seed=None,
+                 batch_mixing="single_database"):
         if type(p) is not int or type(k) is not int or min(p, k) < 2:
             raise ValueError("P and K must be integers >= 2")
         if max_batches is not None and (type(max_batches) is not int or max_batches < 1):
             raise ValueError("batches_per_epoch must be null or a positive integer")
         if type(seed) is not int or not 0 <= seed < 2**32:
             raise ValueError("sampler_seed must be an integer in [0,2**32)")
+        if batch_mixing not in ("single_database", "mixed_databases"):
+            raise ValueError("batch_mixing must be single_database or mixed_databases")
         self.p, self.k, self.seed, self.max_batches, self.epoch = p, k, seed, max_batches, 0
+        self.batch_mixing = batch_mixing
         self.rows = rows
         self.augmentation_seed = augmentation_seed
         self.last_usage = None
@@ -222,7 +226,8 @@ class PKBatchSampler(Sampler):
                 self.databases.setdefault(db, {})[identity] = unique
         if not self.databases or any(len(values) < 2 for values in self.databases.values()) or set(db for db, _ in by_identity) - self.databases.keys():
             raise ValueError("Each training database needs >=2 fingers with >=2 distinct acquisitions; choose a larger subset/source")
-        self.metadata = {"policy": "sorted_database_round_robin", "p": p, "k": k, "seed": seed,
+        policy = "sorted_database_round_robin" if batch_mixing == "single_database" else "mixed_database_stratified"
+        self.metadata = {"policy": policy, "p": p, "k": k, "seed": seed,
                          "max_batches": max_batches, "rows_id": fingerprint(rows),
                          "class_usage_policy": "Classifier retains all train identities; P x K excludes fingers with fewer than two unique acquisitions",
                          "train_identities": len(by_identity),
@@ -246,11 +251,51 @@ class PKBatchSampler(Sampler):
         self.epoch = state["epoch"]
 
     def __len__(self):
-        total = sum(math.ceil(len(values) / min(self.p, len(values))) for values in self.databases.values())
+        if self.batch_mixing == "mixed_databases":
+            total_identities = sum(len(values) for values in self.databases.values())
+            p = min(self.p, total_identities)
+            total = math.ceil(total_identities / p)
+        else:
+            total = sum(math.ceil(len(values) / min(self.p, len(values))) for values in self.databases.values())
         return min(total, self.max_batches) if self.max_batches else total
 
     def _batches(self, epoch):
         rng = random.Random(f"{self.seed}:{epoch}")
+        if self.batch_mixing == "mixed_databases":
+            # Interleave shuffled identities from every database so each batch sees a balanced
+            # multi-database mix (stabilizing BatchNorm while keeping hard same-DB negatives).
+            queues = {}
+            all_items = []
+            for db, fingers in self.databases.items():
+                identities = list(fingers)
+                rng.shuffle(identities)
+                queues[db] = [(db, identity) for identity in identities]
+                all_items.extend(queues[db])
+            interleaved = []
+            db_names = list(queues)
+            while any(queues.values()):
+                for db in db_names:
+                    if queues[db]:
+                        interleaved.append(queues[db].pop())
+            p = min(self.p, len(interleaved))
+            emitted = 0
+            for start in range(0, len(interleaved), p):
+                selected = interleaved[start:start + p]
+                if len(selected) < p:
+                    selected_set = set(selected)
+                    pool = [item for item in all_items if item not in selected_set]
+                    selected = selected + rng.sample(pool, p - len(selected))
+                batch = []
+                for db, identity in selected:
+                    acqs = self.databases[db][identity]
+                    k = min(self.k, len(acqs))
+                    batch.extend(rng.sample(acqs, k))
+                rng.shuffle(batch)
+                yield "mixed", batch
+                emitted += 1
+                if self.max_batches is not None and emitted >= self.max_batches:
+                    return
+            return
         schedules = {}
         for db, fingers in self.databases.items():
             identities = list(fingers)
@@ -281,15 +326,21 @@ class PKBatchSampler(Sampler):
     def _usage(self, batches):
         databases = {}
         identity_exposures = Counter()
-        for db, batch in batches:
-            row = databases.setdefault(db, {"batches": 0, "sampled_acquisitions": 0, "identities": set()})
-            row["batches"] += 1
-            row["sampled_acquisitions"] += len(batch)
+        total_batches = 0
+        for _tag, batch in batches:
+            total_batches += 1
+            dbs_in_batch = set()
             for index in batch:
+                db = self.rows[index]["database"]
+                dbs_in_batch.add(db)
+                row = databases.setdefault(db, {"batches": 0, "sampled_acquisitions": 0, "identities": set()})
+                row["sampled_acquisitions"] += 1
                 identity = self.rows[index]["identity"]
                 row["identities"].add(identity)
                 identity_exposures[identity] += 1
-        result = {"batches": sum(row["batches"] for row in databases.values()),
+            for db in dbs_in_batch:
+                databases[db]["batches"] += 1
+        result = {"batches": total_batches,
                   "sampled_acquisitions": sum(row["sampled_acquisitions"] for row in databases.values()),
                   "identity_image_exposures": dict(sorted(identity_exposures.items())), "databases": {}}
         for db, row in sorted(databases.items()):
@@ -344,7 +395,8 @@ def build_training_loader(config, train_rows, audit, subsets, *, pilot=False):
     settings = config["training"]
     sampler = PKBatchSampler(train_rows, settings["identities_per_batch"], settings["acquisitions_per_identity"],
                              config["data"]["sampler_seed"], settings.get("batches_per_epoch"),
-                             augmentation_seed=config["runtime"]["seed"] if preprocessing["augmentation"]["enabled"] else None)
+                             augmentation_seed=config["runtime"]["seed"] if preprocessing["augmentation"]["enabled"] else None,
+                             batch_mixing=settings.get("batch_mixing", "single_database"))
     import time
     planning_started = time.perf_counter()
     epoch_zero = sampler.planned_usage(0)

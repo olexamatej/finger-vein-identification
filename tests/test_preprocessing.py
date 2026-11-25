@@ -28,7 +28,7 @@ class PreprocessingTests(unittest.TestCase):
     def config(self):
         return load_config(PROJECT_ROOT / "configs/experiments/deit_tiny.yaml", {
             "model": {"initialization": "scratch", "num_classes": 2, "embedding_dim": 8, "kwargs": {"depth": 1}},
-            "training": {"max_epochs": 1, "warmup_epochs": 0},
+            "training": {"max_epochs": 1, "warmup_epochs": 0, "triplet_warmup_epochs": 0},
         })
 
     def test_grayscale_geometry_and_checkpoint_normalization_all_models(self):
