@@ -1,5 +1,30 @@
 # Running on MetaCentrum
 
+## Mandatory `$SCRATCHDIR` Compute Policy (DO NOT compute on `/path/to/storage`)
+
+**NEVER run training, evaluation, per-epoch checkpointing (`latest.pt`, `best.pt`, `history.json`), or continuous log streaming directly on `/path/to/storage` (or any shared `/storage/*` NFS array).**
+
+Staging only the input dataset into `$SCRATCHDIR` while leaving `--output` or worker log redirections on `/path/to/storage` still hammers the shared NFS storage every epoch and violates MetaCentrum storage rules.
+
+Every compute PBS script **MUST** follow this exact lifecycle:
+
+```bash
+# 1. Stage inputs (dataset + any resume checkpoint / study metadata) to node-local scratch
+cp -a "$PROJECT_DIR/datasets/prepared/." "$SCRATCHDIR/prepared/"
+# 2. Switch working directory into $SCRATCHDIR so ALL compute & intermediate writes stay local
+cd "$SCRATCHDIR"
+# 3. Run training/evaluation writing ALL checkpoints, history, and logs strictly inside $SCRATCHDIR
+"$job_python" -u "$PROJECT_DIR/scripts/..." --output "$SCRATCHDIR/work-output" ... > "$SCRATCHDIR/worker.log" 2>&1
+# 4. Copy final artifacts and logs back to /path/to/storage ONCE at job exit (inside an EXIT/TERM trap)
+rsync -a "$SCRATCHDIR/work-output/" "/path/to/storage"
+# 5. Clean node-local scratch on exit
+clean_scratch
+```
+
+- All bundled compute scripts (`jobs/experiments-pair.pbs`, `jobs/experiments.pbs`, `jobs/train.pbs`, `jobs/evaluate.pbs`, backed by `jobs/common.sh`) enforce this automatically: they hold only lightweight lock files on `/storage`, stage inputs and existing run directories into `$SCRATCHDIR`, `cd "$SCRATCHDIR"`, write every intermediate checkpoint and log inside `$SCRATCHDIR`, sync final outputs back to `/storage` once via `EXIT`/`TERM` trap, and call `clean_scratch`.
+- Request enough `scratch_local` (`scratch_local=10gb` for training / paired jobs, `6gb` for evaluation) to hold `datasets/prepared` (~1.2 GB) plus intermediate checkpoints and logs.
+- **Do NOT write ad-hoc `qsub` scripts or one-liners that pass `--output /path/to/storage` directly to `scripts/train.py` or `scripts/reproduce_results.py` without `$SCRATCHDIR` staging + `cd "$SCRATCHDIR"` + stage-out + `clean_scratch`.**
+
 ## Connect and choose the checkout
 
 ```bash

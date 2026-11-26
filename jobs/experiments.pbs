@@ -2,13 +2,13 @@
 #PBS -S /bin/bash
 #PBS -N vein-study
 #PBS -j oe
-#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb
 #PBS -l walltime=22:30:00
 
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
 source jobs/common.sh
-: "${JOB_MODE:?Set JOB_MODE to plan, train, evaluate, select, benchmark or report}"
+: "${JOB_MODE:?Set JOB_MODE to plan, train, evaluate, select, benchmark, report or plots}"
 : "${JOB_OUTPUT:?Set JOB_OUTPUT to the persistent study directory}"
 
 case "$JOB_MODE" in
@@ -16,41 +16,18 @@ case "$JOB_MODE" in
     plan|select|report|plots) JOB_DEVICE=${JOB_DEVICE:-cpu} ;;
     *) job_error "Unsupported study phase: $JOB_MODE" ;;
 esac
-args=(--mode "$JOB_MODE" --output "$JOB_OUTPUT")
-if [[ $JOB_MODE == plan ]]; then
-    args+=(--manifest "${JOB_MANIFEST:-configs/studies/finger_vein.yaml}")
-fi
-if [[ -n ${JOB_RUN_ID:-} ]]; then
-    args+=(--run-id "$JOB_RUN_ID")
-fi
-if [[ $JOB_MODE == train ]]; then
-    training_hours=$(job_training_hours)
-    args+=(--max-wall-hours "$training_hours")
-fi
-if [[ -n ${JOB_DATA_ROOT:-} ]]; then
-    args+=(--data-root "$JOB_DATA_ROOT")
-fi
-if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-    args+=(--data-manifest "$JOB_DATA_MANIFEST")
-fi
-if [[ $JOB_MODE == evaluate ]]; then
-    split=${JOB_SPLIT:-val}
-    args+=(--split "$split")
-    if [[ $split == test ]]; then
-        [[ ${JOB_FINAL_TEST:-0} == 1 && -z ${JOB_RUN_ID:-} ]] ||
-            job_error "Test scoring requires JOB_FINAL_TEST=1 and the full frozen run list"
-        args+=(--final-test)
-    fi
-fi
-if [[ $JOB_MODE == benchmark ]]; then
-    : "${JOB_IMAGE:?Set JOB_IMAGE to one benchmark image}"
-    args+=(--device "$JOB_DEVICE" --image "$JOB_IMAGE"
-           --warmup "${JOB_WARMUP:-30}" --iterations "${JOB_ITERATIONS:-200}")
-fi
+
 job_init
+persist_output=$(job_abs_path "$JOB_OUTPUT")
+if [[ $JOB_MODE == train || $JOB_MODE == evaluate ]]; then
+    job_stage_dataset
+else
+    job_data_root=${JOB_DATA_ROOT:+$(job_abs_path "$JOB_DATA_ROOT")}
+fi
+
 if [[ $JOB_MODE == train || $JOB_MODE == evaluate ]]; then
     # The Python runner uses the frozen device and thread count, not CLI overrides.
-    "$job_python" - "$JOB_OUTPUT" "$JOB_DEVICE" "$job_threads" "${JOB_RUN_ID:-}" <<'PY'
+    "$job_python" - "$persist_output" "$JOB_DEVICE" "$job_threads" "${JOB_RUN_ID:-}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -70,4 +47,57 @@ for run in all_runs(root, read_json(root / "study.json")):
                          "Match JOB_DEVICE and reserve enough CPUs, or plan a new study.")
 PY
 fi
-"$job_python" -u scripts/reproduce_results.py "${args[@]}"
+
+work_output="$persist_output"
+if [[ -n ${SCRATCHDIR:-} && -n ${JOB_RUN_ID:-} && ( $JOB_MODE == train || $JOB_MODE == evaluate ) ]]; then
+    mkdir -p "$persist_output/runs/$JOB_RUN_ID"
+    exec 7<>"$persist_output/.lock"
+    flock -s -n 7 || job_error "Another exclusive study phase holds $persist_output/.lock"
+    exec 8>"$persist_output/runs/$JOB_RUN_ID/.lock"
+    flock -n 8 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID/.lock"
+
+    work_output="$SCRATCHDIR/study"
+    echo "[$(date -Is)] Staging study run $JOB_RUN_ID into $work_output"
+    job_stage_study_in "$persist_output" "$work_output" "$JOB_RUN_ID"
+    stage_out_single() {
+        job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID"
+    }
+    job_stage_out_hook=stage_out_single
+    cd "$SCRATCHDIR"
+elif [[ -n ${SCRATCHDIR:-} ]]; then
+    cd "$SCRATCHDIR"
+fi
+
+args=(--mode "$JOB_MODE" --output "$work_output")
+if [[ $JOB_MODE == plan ]]; then
+    args+=(--manifest "$(job_abs_path "${JOB_MANIFEST:-configs/studies/finger_vein.yaml}")")
+fi
+if [[ -n ${JOB_RUN_ID:-} ]]; then
+    args+=(--run-id "$JOB_RUN_ID")
+fi
+if [[ $JOB_MODE == train ]]; then
+    training_hours=$(job_training_hours)
+    args+=(--max-wall-hours "$training_hours")
+fi
+if [[ -n ${job_data_root:-} ]]; then
+    args+=(--data-root "$job_data_root")
+fi
+if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+    args+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
+fi
+if [[ $JOB_MODE == evaluate ]]; then
+    split=${JOB_SPLIT:-val}
+    args+=(--split "$split")
+    if [[ $split == test ]]; then
+        [[ ${JOB_FINAL_TEST:-0} == 1 && -z ${JOB_RUN_ID:-} ]] ||
+            job_error "Test scoring requires JOB_FINAL_TEST=1 and the full frozen run list"
+        args+=(--final-test)
+    fi
+fi
+if [[ $JOB_MODE == benchmark ]]; then
+    : "${JOB_IMAGE:?Set JOB_IMAGE to one benchmark image}"
+    args+=(--device "$JOB_DEVICE" --image "$(job_abs_path "$JOB_IMAGE")"
+           --warmup "${JOB_WARMUP:-30}" --iterations "${JOB_ITERATIONS:-200}")
+fi
+
+"$job_python" -u "$PROJECT_DIR/scripts/reproduce_results.py" "${args[@]}"

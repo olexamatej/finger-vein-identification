@@ -2,7 +2,7 @@
 #PBS -S /bin/bash
 #PBS -N vein-eval
 #PBS -j oe
-#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=6gb
 #PBS -l walltime=05:00:00
 
 set -euo pipefail
@@ -19,25 +19,49 @@ split=${JOB_SPLIT:-val}
 if [[ $split == test && ( $mode != evaluate || ${JOB_FINAL_TEST:-0} != 1 ) ]]; then
     job_error "Test scoring requires JOB_MODE=evaluate and JOB_FINAL_TEST=1"
 fi
+
 JOB_DEVICE=${JOB_DEVICE:-cuda:0}
+job_init
+job_stage_dataset
+
+persist_output=$(job_abs_path "$JOB_OUTPUT")
+work_output="$persist_output"
+if [[ -n ${SCRATCHDIR:-} ]]; then
+    mkdir -p "$SCRATCHDIR/eval-out"
+    work_output="$SCRATCHDIR/eval-out/$(basename "$persist_output")"
+    stage_out_eval() {
+        mkdir -p "$(dirname "$persist_output")"
+        if [[ -f "$work_output" ]]; then
+            cp -a "$work_output" "$persist_output"
+        fi
+        if [[ -d "$SCRATCHDIR/eval-out/scores" ]]; then
+            job_sync_dir "$SCRATCHDIR/eval-out/scores" "$(dirname "$persist_output")/scores"
+        fi
+    }
+    job_stage_out_hook=stage_out_eval
+    cd "$SCRATCHDIR"
+fi
+
 args=(--mode "$mode" --split "$split" --device "$JOB_DEVICE"
-      --checkpoint "$JOB_CHECKPOINT" --input "$JOB_INPUT" --output "$JOB_OUTPUT")
+      --checkpoint "$(job_abs_path "$JOB_CHECKPOINT")"
+      --input "$(job_abs_path "$JOB_INPUT")"
+      --output "$work_output")
 if [[ $mode == evaluate ]]; then
     : "${JOB_CALIBRATION:?Set JOB_CALIBRATION to the saved validation calibration JSON}"
-    args+=(--calibration "$JOB_CALIBRATION")
+    args+=(--calibration "$(job_abs_path "$JOB_CALIBRATION")")
 fi
 if [[ $split == test ]]; then
     : "${JOB_FINAL_MANIFEST:?Set JOB_FINAL_MANIFEST to the frozen final-test.json}"
-    args+=(--final-test --final-manifest "$JOB_FINAL_MANIFEST")
+    args+=(--final-test --final-manifest "$(job_abs_path "$JOB_FINAL_MANIFEST")")
 fi
-if [[ -n ${JOB_DATA_ROOT:-} ]]; then
-    args+=(--data-root "$JOB_DATA_ROOT")
+if [[ -n ${job_data_root:-} ]]; then
+    args+=(--data-root "$job_data_root")
 fi
 if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-    args+=(--data-manifest "$JOB_DATA_MANIFEST")
+    args+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
 fi
 if [[ -n ${JOB_OVERRIDE:-} ]]; then
-    args+=(--override "$JOB_OVERRIDE")
+    args+=(--override "$(job_abs_path "$JOB_OVERRIDE")")
 fi
 if [[ -n ${JOB_OCCLUSION_PERCENT:-}${JOB_OCCLUSION_RECTANGLES:-} ]]; then
     : "${JOB_OCCLUSION_PERCENT:?Supply both rectangle occlusion settings}"
@@ -47,5 +71,5 @@ fi
 if [[ -n ${JOB_VERIFY_EXPLANATIONS:-} ]]; then
     args+=(--verify-explanations "$JOB_VERIFY_EXPLANATIONS")
 fi
-job_init
-"$job_python" -u scripts/evaluate.py "${args[@]}"
+
+"$job_python" -u "$PROJECT_DIR/scripts/evaluate.py" "${args[@]}"

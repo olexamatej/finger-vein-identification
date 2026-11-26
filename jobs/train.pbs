@@ -2,7 +2,7 @@
 #PBS -S /bin/bash
 #PBS -N vein-train
 #PBS -j oe
-#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=2gb
+#PBS -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb
 #PBS -l walltime=22:30:00
 
 set -euo pipefail
@@ -15,28 +15,50 @@ source jobs/common.sh
 JOB_DEVICE=${JOB_DEVICE:-cuda:0}
 training_hours=$(job_training_hours)
 job_init
+job_stage_dataset
+
+persist_output=$(job_abs_path "$JOB_OUTPUT")
+mkdir -p "$persist_output"
+# Hold this lock on persistent storage for the lifetime of the training process.
+exec 9>"$persist_output/.pbs-train.lock"
+flock -n 9 || job_error "Training is already running in $persist_output"
+
+work_output="$persist_output"
+if [[ -n ${SCRATCHDIR:-} ]]; then
+    work_output="$SCRATCHDIR/work-output"
+    mkdir -p "$work_output"
+    if [[ -f "$persist_output/latest.pt" ]]; then
+        echo "[$(date -Is)] Staging existing checkpoint directory into $work_output"
+        job_sync_dir "$persist_output" "$work_output"
+    fi
+    stage_out_train() {
+        echo "[$(date -Is)] Staging checkpoints from $work_output -> $persist_output"
+        job_sync_dir "$work_output" "$persist_output"
+    }
+    job_stage_out_hook=stage_out_train
+    cd "$SCRATCHDIR"
+fi
+
 printf 'runtime:\n  device: "%s"\n  num_threads: %s\n' "$JOB_DEVICE" "$job_threads" > "$job_tmp/runtime.yaml"
-args=(--config "$JOB_CONFIG" --validation "$JOB_VALIDATION" --output "$JOB_OUTPUT")
+args=(--config "$(job_abs_path "$JOB_CONFIG")"
+      --validation "$(job_abs_path "$JOB_VALIDATION")"
+      --output "$work_output")
 if [[ -n ${JOB_OVERRIDE:-} ]]; then
-    args+=(--override "$JOB_OVERRIDE")
+    args+=(--override "$(job_abs_path "$JOB_OVERRIDE")")
 fi
 args+=(--override "$job_tmp/runtime.yaml")
 if [[ -n ${JOB_CALIBRATION_PROTOCOL:-} ]]; then
-    args+=(--calibration-protocol "$JOB_CALIBRATION_PROTOCOL")
+    args+=(--calibration-protocol "$(job_abs_path "$JOB_CALIBRATION_PROTOCOL")")
 fi
 args+=(--max-wall-hours "$training_hours")
-if [[ -n ${JOB_DATA_ROOT:-} ]]; then
-    args+=(--data-root "$JOB_DATA_ROOT")
+if [[ -n ${job_data_root:-} ]]; then
+    args+=(--data-root "$job_data_root")
 fi
 if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-    args+=(--data-manifest "$JOB_DATA_MANIFEST")
+    args+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
+fi
+if [[ -f "$work_output/latest.pt" ]]; then
+    args+=(--resume "$work_output/latest.pt")
 fi
 
-mkdir -p "$JOB_OUTPUT"
-# Hold this lock for the lifetime of the training process.
-exec 9>"$JOB_OUTPUT/.pbs-train.lock"
-flock -n 9 || job_error "Training is already running in $JOB_OUTPUT"
-if [[ -f $JOB_OUTPUT/latest.pt ]]; then
-    args+=(--resume "$JOB_OUTPUT/latest.pt")
-fi
-"$job_python" -u scripts/train.py "${args[@]}"
+"$job_python" -u "$PROJECT_DIR/scripts/train.py" "${args[@]}"

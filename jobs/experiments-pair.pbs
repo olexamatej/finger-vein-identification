@@ -2,11 +2,12 @@
 #PBS -S /bin/bash
 #PBS -N vein-pair
 #PBS -j oe
-#PBS -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=4gb
+#PBS -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb
 #PBS -l walltime=08:00:00
 
-# Run up to two independent study run IDs concurrently on one GPU with shared
-# node-local dataset staging in $SCRATCHDIR.
+# Run up to two independent study run IDs concurrently on one GPU.
+# All dataset reads, intermediate checkpoints, and worker logs stay strictly in
+# node-local $SCRATCHDIR; final artifacts are staged back to /storage once on exit.
 set -euo pipefail
 cd "${PROJECT_DIR:-${PBS_O_WORKDIR:-$PWD}}"
 source jobs/common.sh
@@ -23,34 +24,11 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
 job_init
 
-# Stage datasets/prepared once into fast node-local $SCRATCHDIR unless caller overrides.
-data_root=${JOB_DATA_ROOT:-}
-if [[ -z $data_root && -n ${SCRATCHDIR:-} && -d datasets/prepared ]]; then
-    data_root="$SCRATCHDIR/prepared"
-    mkdir -p "$data_root"
-    echo "[$(date -Is)] Staging datasets/prepared -> $data_root"
-    cp -a datasets/prepared/. "$data_root/"
-fi
-
-build_args() {
-    local run_id=$1
-    local -n out_ref=$2
-    out_ref=(--mode "$JOB_MODE" --output "$JOB_OUTPUT" --run-id "$run_id")
-    if [[ $JOB_MODE == train ]]; then
-        out_ref+=(--max-wall-hours "$(job_training_hours)")
-    else
-        out_ref+=(--split "${JOB_SPLIT:-val}")
-    fi
-    if [[ -n $data_root ]]; then
-        out_ref+=(--data-root "$data_root")
-    fi
-    if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-        out_ref+=(--data-manifest "$JOB_DATA_MANIFEST")
-    fi
-}
+persist_output=$(job_abs_path "$JOB_OUTPUT")
+job_stage_dataset
 
 # Verify frozen device/thread compatibility for both runs before launching.
-"$job_python" - "$JOB_OUTPUT" "$JOB_DEVICE" "$job_threads" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}" <<'PY'
+"$job_python" - "$persist_output" "$JOB_DEVICE" "$job_threads" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}" <<'PY'
 import sys
 from pathlib import Path
 from src.experiments import all_runs, read_json
@@ -72,28 +50,77 @@ if total_threads > int(threads):
     raise SystemExit(f"Combined num_threads ({total_threads}) exceeds reserved CPUs ({threads})")
 PY
 
-log_dir="$JOB_OUTPUT/pbs-pair-logs"
-mkdir -p "$log_dir"
 job_tag=${PBS_JOBID:-local-$$}
+work_output="$persist_output"
+work_log_dir="$persist_output/pbs-pair-logs"
+persist_log_dir="$persist_output/pbs-pair-logs"
+
+if [[ -n ${SCRATCHDIR:-} ]]; then
+    # Hold shared study lock + per-run exclusive locks on persistent storage so concurrent
+    # nodes never collide while all heavy checkpoint/log I/O runs locally in $SCRATCHDIR.
+    mkdir -p "$persist_output/runs/$JOB_RUN_ID_1"
+    exec 7<>"$persist_output/.lock"
+    flock -s -n 7 || job_error "Another exclusive study phase holds $persist_output/.lock"
+    exec 8>"$persist_output/runs/$JOB_RUN_ID_1/.lock"
+    flock -n 8 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_1/.lock"
+    if [[ -n ${JOB_RUN_ID_2:-} ]]; then
+        mkdir -p "$persist_output/runs/$JOB_RUN_ID_2"
+        exec 9>"$persist_output/runs/$JOB_RUN_ID_2/.lock"
+        flock -n 9 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_2/.lock"
+    fi
+
+    work_output="$SCRATCHDIR/study"
+    work_log_dir="$SCRATCHDIR/pbs-pair-logs"
+    mkdir -p "$work_log_dir"
+    echo "[$(date -Is)] Staging study runs into $work_output"
+    job_stage_study_in "$persist_output" "$work_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}"
+
+    stage_out_pair() {
+        job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}"
+        mkdir -p "$persist_log_dir"
+        cp -a "$work_log_dir/." "$persist_log_dir/" 2>/dev/null || true
+    }
+    job_stage_out_hook=stage_out_pair
+    cd "$SCRATCHDIR"
+else
+    mkdir -p "$work_log_dir"
+fi
+
+build_args() {
+    local run_id=$1
+    local -n out_ref=$2
+    out_ref=(--mode "$JOB_MODE" --output "$work_output" --run-id "$run_id")
+    if [[ $JOB_MODE == train ]]; then
+        out_ref+=(--max-wall-hours "$(job_training_hours)")
+    else
+        out_ref+=(--split "${JOB_SPLIT:-val}")
+    fi
+    if [[ -n ${job_data_root:-} ]]; then
+        out_ref+=(--data-root "$job_data_root")
+    fi
+    if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+        out_ref+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
+    fi
+}
 
 build_args "$JOB_RUN_ID_1" args1
-echo "[$(date -Is)] Launching worker 1: $JOB_RUN_ID_1"
-"$job_python" -u scripts/reproduce_results.py "${args1[@]}" \
-    > "$log_dir/${job_tag}-${JOB_RUN_ID_1}.log" 2>&1 &
+echo "[$(date -Is)] Launching worker 1: $JOB_RUN_ID_1 (cwd=$PWD, output=$work_output)"
+"$job_python" -u "$PROJECT_DIR/scripts/reproduce_results.py" "${args1[@]}" \
+    > "$work_log_dir/${job_tag}-${JOB_RUN_ID_1}.log" 2>&1 &
 pid1=$!
 
 pid2=""
 if [[ -n ${JOB_RUN_ID_2:-} ]]; then
     build_args "$JOB_RUN_ID_2" args2
-    echo "[$(date -Is)] Launching worker 2: $JOB_RUN_ID_2"
-    "$job_python" -u scripts/reproduce_results.py "${args2[@]}" \
-        > "$log_dir/${job_tag}-${JOB_RUN_ID_2}.log" 2>&1 &
+    echo "[$(date -Is)] Launching worker 2: $JOB_RUN_ID_2 (cwd=$PWD, output=$work_output)"
+    "$job_python" -u "$PROJECT_DIR/scripts/reproduce_results.py" "${args2[@]}" \
+        > "$work_log_dir/${job_tag}-${JOB_RUN_ID_2}.log" 2>&1 &
     pid2=$!
 fi
 
 status=0
 if ! wait "$pid1"; then
-    echo "[$(date -Is)] Worker 1 FAILED: $JOB_RUN_ID_1 (see $log_dir/${job_tag}-${JOB_RUN_ID_1}.log)" >&2
+    echo "[$(date -Is)] Worker 1 FAILED: $JOB_RUN_ID_1 (see $persist_log_dir/${job_tag}-${JOB_RUN_ID_1}.log)" >&2
     status=1
 else
     echo "[$(date -Is)] Worker 1 DONE: $JOB_RUN_ID_1"
@@ -101,7 +128,7 @@ fi
 
 if [[ -n $pid2 ]]; then
     if ! wait "$pid2"; then
-        echo "[$(date -Is)] Worker 2 FAILED: $JOB_RUN_ID_2 (see $log_dir/${job_tag}-${JOB_RUN_ID_2}.log)" >&2
+        echo "[$(date -Is)] Worker 2 FAILED: $JOB_RUN_ID_2 (see $persist_log_dir/${job_tag}-${JOB_RUN_ID_2}.log)" >&2
         status=1
     else
         echo "[$(date -Is)] Worker 2 DONE: $JOB_RUN_ID_2"
