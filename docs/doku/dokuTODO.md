@@ -1,0 +1,22 @@
+# TODO
+
+- [ ] Abstract
+- [x] Keywords
+- [x] 1. Introduction
+- [x] 2. System design
+  - [x] 2.1. Processing a biometric sample
+  - [?] 2.2. Model architectures
+  - [x] 2.3. Model training
+- [ ] 3. Experimental methodology
+  - [x] 3.1. Dataset
+  - [ ] 3.2. Experimental setup
+  - [ ] 3.3. Evaluation protocol and metrics
+- [ ] 4. Results and discussion
+  - [ ] 4.1. Architecture comparison
+  - [ ] 4.2. Effect of tokenization
+  - [ ] 4.3. Effect of pretraining and training set size
+  - [ ] 4.4. Robustness to occlusion
+  - [ ] 4.5. Interpretation of attention maps
+- [ ] 5. Conclusion
+- [?] Use of LLMs
+- [x] References
