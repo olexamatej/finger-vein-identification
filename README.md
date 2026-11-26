@@ -209,7 +209,11 @@ same device, image, input size, precision and thread count when comparing checkp
 ### Experiment studies
 
 To run training, evaluation or study phases on MetaCentrum, use the
-[PBS jobs and cluster setup guide](jobs/README.md).
+[PBS jobs and cluster setup guide](jobs/README.md) (mandatory `$SCRATCHDIR`
+compute and stage-out policy) and the
+[81-run MetaCentrum execution plan](jobs/METACENTRUM_RUN_PLAN.md). For the
+statistical justification of the `1%` vs. `0.1%` vs. `0.01%` FMR operating
+points, see [docs/fmr.md](docs/fmr.md).
 
 Copy `configs/studies/finger_vein.yaml` to set up a study. Use project-relative
 or absolute model config paths. `overrides` uses the same sections as ordinary
@@ -311,7 +315,7 @@ preprocessing:
 | Key under `preprocessing` | Default | Accepted values and effect |
 | --- | --- | --- |
 | `orientation` | `horizontal` | `horizontal` rotates portrait images (`height > width`) 90° CCW so all databases share horizontal finger orientation; `none` keeps original orientation. Overlays rotate heatmaps back to original dimensions. |
-| `roi` | `null` | `null` keeps the whole image. `auto` crops an inscribed interior finger ROI using Lee edge localization on raw captures (`only_views: [raw]`, leaving pre-cropped ROI views untouched). A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
+| `roi` | `null` | `null` keeps the whole image. `auto` crops an inscribed interior finger ROI using Lee edge localization on raw captures (`only_views: [raw]`, leaving pre-cropped ROI views untouched); set `deskew: true` (`configs/preprocessing/lee_mask_deskewed.yaml`) to align tilted fingers along their centerline first. `mode: table` (`configs/preprocessing/roi_table.yaml`) applies a SHA-256-verified offline segmentation ROI table built via `scripts/build_roi_table.py` (`--backend sam` or `morph`, with `fallback: deskewed_lee`). A fixed box `[left, top, right, bottom]` uses fractions from 0 to 1 and requires `left < right` and `top < bottom`. |
 | `intensity.mode` | `none` | `none` leaves intensity unchanged. `fixed` applies the same factors to every image, brightness first and then contrast. `autocontrast` stretches each image's grayscale histogram toward the full 0–255 range. `local_norm` (`configs/preprocessing/local_norm.yaml`) applies local zero-mean/unit-std contrast normalization (`window`, `eps`, `clip`) to remove uneven NIR shading and cross-session brightness shifts. |
 | `intensity.brightness` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 darkens, 1 has no effect, and above 1 brightens. |
 | `intensity.contrast` | `1` | Only for `fixed`. A factor greater than 0 and at most 4. Below 1 reduces contrast, 1 has no effect, and above 1 increases contrast. |
@@ -355,22 +359,42 @@ Legacy background-zeroing masking remains available via `output: mask` or
 | `only_views` | `["raw"]` | List of manifest views where LeeMask runs (`null` applies to all views). Skips pre-cropped ROI views by default. |
 | `polarity` | `bright_foreground` | `bright_foreground` requires a bright finger on dark background (rejects inverted dark veins); `both` checks both polarities. |
 | `horizontal_trim` | `0.08` | Fraction in [0, 0.4) trimmed from left/right edges to exclude sensor rails. |
-| `edge_percentile` | `85.0` | Percentile in [50, 100] of interior edge curves used for inscribed top/bottom crop bounds. |
-| `vertical_inset` | `0.04` | Extra inward margin fraction in [0, 0.4) inside the detected finger height. |
+| `edge_percentile` | `85.0` (`70.0` if `deskew: true`) | Percentile in [50, 100] of interior edge curves used for inscribed top/bottom crop bounds. |
+| `vertical_inset` | `0.04` (`0.01` if `deskew: true`) | Extra inward margin fraction in [0, 0.4) inside the detected finger height. |
+| `deskew` | `false` | Boolean (`output: crop` only). Estimates finger centerline tilt and rotates the frame before inscribed ROI cropping (`configs/preprocessing/lee_mask_deskewed.yaml`). |
+| `max_deskew_degrees` | `25.0` (`deskew: true`) | Value in (0, 45]. Maximum allowed centerline deskew angle in degrees. |
+| `target_aspect` | `null` | Optional target width/height ratio in [0.5, 10.0] applied inside the detected finger interior. |
 | `filter_height` | `4` | Even integer ≥ 2. Height of the signed edge filter in source pixels. |
 | `filter_width` | `40` | Positive integer. Smoothing width along the assumed finger axis, capped at the source length. |
 | `min_edge_strength` | `0.015` | Fraction in (0, 1]. Minimum local intensity difference at each edge (`0.02` in legacy `mask` mode). |
 | `min_valid_fraction` | `0.75` | Fraction in (0, 1]. Minimum proportion of interior columns with two reliable edges (`0.8` in legacy `mask` mode). |
 | `background_gain` | `0` (`mask` mode) | Fraction in [0, 1]. Zero suppresses normalized background values and one disables the transform. |
 
+For offline segmentation-based ROI standardization (`Fix 2`), build a
+SHA-256-verified lookup table keyed by grayscale pixel hash and enable it via
+`--override configs/preprocessing/roi_table.yaml`:
+
+```bash
+uv run python scripts/build_roi_table.py --backend sam \
+  --output configs/preprocessing/finger_vein_roi_table.json
+# Fast zero-dependency Otsu + morphology backend: --backend morph
+```
+
+`roi: {mode: table, path: ..., only_views: [raw], fallback: deskewed_lee}` looks
+up each raw image offline (`src/roi_table.py`), checks the table SHA-256 at load
+time, and falls back to deskewed Lee ROI cropping for unseen inference samples.
+
 If the detector finds too few reliable edge pairs or the input is too small,
-the image passes through without masking. Image geometry reports
-`lee_mask.applied` and the retained `foreground_fraction` before resize.
-This estimate is separate from the letterbox content mask used by occlusion.
-The transform keeps the input dimensions and attention-overlay coordinates.
-It assumes the finger crosses the frame along its long axis and can miss
-irregular, off-centre or rotated fingers. Inspect mask coverage per source
-before enabling it on mixed datasets or already cropped ROI images.
+the image passes through without cropping/masking. Image geometry reports
+`lee_mask.applied` (or `roi_table.applied` and `source`) and the retained
+`foreground_fraction` before resize. This estimate is separate from the
+letterbox content mask used by occlusion. In `crop` / `deskew` / `table` modes,
+geometry records `crop_ltrb` and `deskew_degrees` so `save_overlay()` rotates
+and projects explanation heatmaps back onto the original image coordinates
+(legacy `output: mask` keeps full-frame dimensions directly). It assumes the
+finger crosses the frame along its long axis and can miss irregular, off-centre
+or heavily rotated fingers. Inspect coverage per source before enabling it on
+mixed datasets or already cropped ROI images.
 
 LeeMask has no trainable weights. The segmentation policy is stored in new
 checkpoints under its existing `lee_mask` field, so older resolved settings and

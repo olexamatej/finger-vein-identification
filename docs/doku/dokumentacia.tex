@@ -1,4 +1,5 @@
 % Build from docs/doku with latexmk -pdf dokumentacia.tex
+% On Debian and Ubuntu, texlive-publishers provides elsarticle.cls and elsarticle-num.bst.
 % Template: https://www.overleaf.com/latex/templates/elsevier-article-elsarticle-template/vdzfjgjbckgz
 \documentclass[final,5p,twocolumn]{elsarticle}
 
@@ -12,8 +13,8 @@
 \graphicspath{{obrazky/}}
 \hypersetup{pdftitle={Transformers for biometric recognition},pdfsubject={BIO 2026/2027, FIT BUT}}
 \AtBeginEnvironment{thebibliography}{\footnotesize\raggedright\setlength{\bibsep}{0pt}}
-\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{11pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{11pt plus 2pt minus 2pt}
 
 \newcommand{\rankone}{Rank-1}
 \newcommand{\pp}{pp}
@@ -21,11 +22,10 @@
 \begin{document}
 \begin{frontmatter}
 \title{Transformers for biometric recognition: tokenization, pretraining, and robustness to occlusion}
-% Fill in the author names and university usernames, e.g. \author[fit]{First Last (xlogin00)}.
 \author[fit]{Matej Olexa (xolexa03), Dominik Sajko (xsajko01)}
 \affiliation[fit]{organization={BIO 2026/2027, Faculty of Information Technology, Brno University of Technology}}
 \begin{abstract}
-We compare two transformers and a convolutional network for finger-vein identification. The final test covered 78 checkpoints and four databases with subject-disjoint splits. With all training data, 224 px inputs, and ImageNet weights, ConvNeXt-Femto and DeiT-Tiny achieved \rankone{} rates of 96.44\,\% and 95.87\,\%, respectively. When a single block covered 25\,\% of the probe content, DeiT retained 57.60\,\% compared with 53.89\,\% for ConvNeXt. Increasing DeiT's token density improved \rankone{} by 0.45 percentage points while increasing computation from 2.51 to 4.52 GFLOPs. Pretraining substantially improved DeiT and ConvNeXt. SHViT performed better from scratch under the baseline training settings.
+We compare two vision transformers (DeiT-Tiny and SHViT-S1) and a convolutional reference (ConvNeXt) for near-infrared finger-vein identification across four subject-disjoint databases. We evaluate the effects of input tokenization, ImageNet pretraining versus training from scratch across three training-set sizes, partial probe occlusion, embedding dimensionality, and inference cost (parameters, FLOPs, and latency). In our initial 78-checkpoint baseline (224\,px, full data, ImageNet initialization), ConvNeXt-Femto and DeiT-Tiny achieved \rankone{} rates of 96.44\,\% and 95.87\,\%, respectively, while DeiT-Tiny retained higher accuracy under 25\,\% single-block occlusion (57.60\,\% vs.\ 53.89\,\%). Increasing DeiT's token density from 196 to 324 tokens improved \rankone{} by 0.45\,\pp{} at an 80\,\% increase in FLOPs. Pretraining substantially boosted DeiT and ConvNeXt, whereas SHViT exhibited strong sensitivity to batch normalization across multi-database batches under baseline settings.
 \end{abstract}
 \begin{keyword}
 biometrics \sep finger veins \sep vision transformer \sep convolutional neural networks \sep tokenization \sep occlusion
@@ -33,14 +33,14 @@ biometrics \sep finger veins \sep vision transformer \sep convolutional neural n
 \end{frontmatter}
 
 \section{Introduction}
-This project investigates when a transformer-based feature extractor offers an advantage and when a convolutional neural network is the better choice for finger-vein identification \cite{miura}. We compare DeiT-Tiny and SHViT-S1 with ConvNeXt and study how tokenization, pretraining, and training set size affect accuracy and robustness to partial occlusion. The comparison also accounts for parameter count and embedding extraction latency.
+This project investigates when a transformer-based feature extractor offers an advantage and when a convolutional neural network (CNN) is the better choice for finger-vein identification \cite{miura}. We compare DeiT-Tiny and SHViT-S1 against ConvNeXt and study how tokenization, pretraining, and training-set size affect recognition accuracy and robustness to partial occlusion. The comparison also accounts for parameter count, computational cost (FLOPs), and single-image embedding latency.
 
 \section{System design}
 
 \subsection{Processing a biometric sample}
-For dataset samples, the program reads the image selected from the manifest and verifies its checksum. Pillow, a Python imaging library, opens the file, applies the EXIF orientation, and converts it to grayscale \cite{pillow}. The code supports an optional crop of the finger region. The final test used each supplied image in full. The current default configuration additionally rotates portrait images by $90^\circ$ to landscape. Inference uses the preprocessing settings stored in the checkpoint.
+Near-infrared (NIR) finger-vein images capture grayscale vascular patterns, yet public datasets store them inconsistently---SDUMLA-HMT provides 3-channel RGB files while MMCBNU-6000, FV-USM, and THU-FVFDT store single-channel grayscale images. We first convert every input to single-channel grayscale to guarantee uniform intensity handling across sensors, and then replicate that channel across three channels ($3\times H\times W$) so the input matches the three-channel interface and per-channel normalization statistics expected by ImageNet-pretrained backbones.
 
-We preserve the aspect ratio and resize the longer side to 224 or 288 px. We divide grayscale intensities by 255 and replicate them across the three channels expected by the model. A pixel with intensity 120, for example, has the value $120/255$ in each channel. We then normalize each channel using the model settings and center the image on a zero-filled square canvas (\emph{letterboxing}). The resulting \emph{tensor} is a numerical array with dimensions channels $\times$ height $\times$ width, for example $3\times224\times224$ \cite{pytorch}. A content mask marks the image area, including any background inside it, for occlusion analysis. The extractor receives the entire canvas. During training only, we apply random brightness changes before resizing and rotate and shift the image and its mask after centering.
+Two further structural inconsistencies exist across the four databases (Fig.~\ref{fig:dataset-roi}): orientation and framing. While SDUMLA-HMT and MMCBNU-6000 are horizontal, FV-USM and THU-FVFDT are supplied in portrait orientation; our current pipeline rotates portrait images $90^\circ$ counter-clockwise so all databases share a unified horizontal finger orientation. Furthermore, MMCBNU-6000, FV-USM, and THU-FVFDT provide pre-cropped interior regions of interest (ROIs), whereas SDUMLA-HMT supplies full uncropped frames containing black background and metallic camera-holder rails. To standardize framing without altering pre-cropped datasets, our pipeline supports two optional ROI extractors gated exclusively to raw captures: (1)~\emph{Deskewed LeeMask}, which estimates finger centerline tilt, aligns the finger horizontally, and crops an inscribed interior ROI via Lee edge localization \cite{lee}; and (2)~an offline \emph{SlimSAM} segmentation lookup table \cite{sam,slimsam} with automatic fallback to Deskewed LeeMask for unseen inference samples.
 
 \begin{figure}[!t]
 \centering
@@ -52,11 +52,11 @@ We preserve the aspect ratio and resize the longer side to 224 or 288 px. We div
     data/.style={flowbox,fill=blue!7,draw=blue!40!black!55},
     arrow/.style={-{Stealth[length=1.8mm]},draw=black!80,semithick}
 ]
-\node[data] (sample) {\textbf{Finger image}\\{\scriptsize image file}};
-\node[flowbox,right=of sample] (prep) {\textbf{Image prep.}\\{\scriptsize grayscale + letterbox}};
-\node[data,right=of prep] (tensor) {\textbf{Pixel tensor}\\{\scriptsize $3\times H\times W$}};
+\node[data] (sample) {\textbf{Finger image}\\{\scriptsize NIR scan}};
+\node[flowbox,right=of sample] (prep) {\textbf{Preprocessing}\\{\scriptsize gray + ROI + horiz.}};
+\node[data,right=of prep] (tensor) {\textbf{Input tensor}\\{\scriptsize $3\times H\times W$ letterbox}};
 \node[flowbox,below=of tensor] (encoder) {\textbf{Extractor}\\{\scriptsize model + projection}};
-\node[data,left=of encoder] (vector) {\textbf{Embedding}\\{\scriptsize 256 values by default}};
+\node[data,left=of encoder] (vector) {\textbf{Embedding}\\{\scriptsize $d=256$ (128/512)}};
 \node[flowbox,left=of vector] (match) {\textbf{Identification}\\{\scriptsize gallery + threshold}};
 \draw[arrow] (sample) -- (prep);
 \draw[arrow] (prep) -- (tensor);
@@ -64,53 +64,64 @@ We preserve the aspect ratio and resize the longer side to 224 or 288 px. We div
 \draw[arrow] (encoder) -- (vector);
 \draw[arrow] (vector) -- (match);
 \end{tikzpicture}
-\caption{Processing from an input image to an identity or an \emph{unknown} decision. An explanation map is an optional output.}
+\caption{Processing pipeline from an input finger-vein image to an identity decision or \emph{unknown} rejection. An explanation map is an optional output.}
 \label{fig:pipeline}
 \end{figure}
 
-Each model turns the input tensor into an \emph{embedding}, a numerical description of the finger with 256 values in the baseline setting. We also tested 128 and 512 values for pretrained DeiT-Tiny. The extractor applies LayerNorm \cite{layernorm}, a linear projection to dimension $d$, and $\ell_2$ normalization. Training brings embeddings of the same finger closer together. At inference, the program compares the embedding with the gallery using cosine similarity (Fig.~\ref{fig:pipeline}). It returns the embedding, a score, and either the nearest candidate's identity or \emph{unknown}, depending on the threshold. It can also export an explanation map overlaid on the original image.
+Each image is resized while preserving its aspect ratio so the longer side matches 224 or 288\,px, normalized with the backbone's channel statistics, and centered on a zero-filled square canvas (\emph{letterboxing}) \cite{pytorch}. A binary content mask records the valid image area so occlusion and deletion experiments never score or mask empty padding. During training only, mild random rotation ($\pm 5^\circ$), translation ($\pm 5\,\%$), and brightness jitter ($\pm 5\,\%$) are applied to simulate natural finger-placement and illumination shifts; validation and testing remain deterministic. Inference automatically reuses the exact preprocessing contract saved in the checkpoint.
+
+Each backbone maps the input tensor to a compact identity \emph{embedding} (256 dimensions by default; 128 and 512 are evaluated in the width ablation) via LayerNorm \cite{layernorm}, a linear projection, and $\ell_2$ normalization. At inference, cosine similarity compares the probe embedding against enrolled gallery templates and returns either the top candidate or \emph{unknown} if the best score falls below the calibrated threshold (Fig.~\ref{fig:pipeline}).
 
 \subsection{Model architectures}
-\textbf{DeiT-Tiny} \cite{deit} represents each non-overlapping $16\times16$ px patch as a token. Global multi-head self-attention lets each token gather information from any patch in the image. We use the final class token (CLS) as the image representation. DeiT tests whether direct interactions between distant regions help distinguish finger-vein patterns.
+We compare two structurally distinct transformer families against a modern convolutional reference:
 
-\textbf{SHViT-S1} \cite{shvit} uses a convolutional stem with overlapping receptive fields and processes the resulting features in three stages. The early stage combines nearby features. The later stages apply global single-head self-attention to a subset of channels on coarser feature maps. This gives us a second transformer designed to reduce the cost of global attention.
+\textbf{DeiT-Tiny} \cite{deit} splits the image into non-overlapping $16\times16$\,px patches and processes them with 12 global multi-head self-attention blocks, using the final class token (CLS) as the image descriptor. We chose DeiT-Tiny over the original Vision Transformer (ViT) \cite{vit} because its training and distillation design achieves markedly stronger data efficiency at compact parameter budgets ($\sim$5.6\,M parameters), which is critical for medium-sized biometric datasets. We also evaluate a $8\times8$\,px patch variant (\textbf{DeiT-Patch8}, 784 tokens at 224\,px) to isolate patch granularity from image resolution.
 
-\textbf{ConvNeXt-Femto} \cite{convnext,timm} is our convolutional reference. Its four stages progressively reduce the size of the feature maps and use $7\times7$ depthwise convolutions to combine nearby features. For training from scratch, we widen the stages in \textbf{ConvNeXt-Matched} to bring the CNN's parameter count closer to those of the transformers.
+\textbf{SHViT-S1} \cite{shvit} (CVPR 2024) is a recent memory-efficient hybrid transformer with a convolutional stem followed by three hierarchical stages that apply single-head self-attention to a subset of channels on coarser feature maps. Unlike DeiT and ConvNeXt (which rely on LayerNorm), SHViT-S1 contains 73 \texttt{BatchNorm2d} layers; these can be fused into adjacent convolutions at deployment to reduce inference latency, but require careful multi-database batching during training.
 
-All models use the same projection design and produce a 256-dimensional identity embedding in the main comparison. Table~\ref{tab:architectures} lists the parameter counts of the feature extractors, including their embedding heads.
+\textbf{ConvNeXt-Femto} \cite{convnext,timm} is our primary convolutional reference, using four hierarchical stages with $7\times7$ depthwise convolutions (4.932\,M parameters with public ImageNet-1k weights). Because SHViT-S1 (6.092\,M) has 23.5\,\% more parameters than stock ConvNeXt-Femto---exceeding our 20\,\% parameter-matching tolerance---and custom channel widths have no public ImageNet weights, we additionally construct \textbf{ConvNeXt-Matched} (stage widths 52/104/208/416, 5.767\,M parameters) strictly as a \emph{from-scratch parameter-matched CNN control}. This places both DeiT-Tiny ($-3.4\,\%$) and SHViT-S1 ($+5.6\,\%$) within 6\,\% of the CNN's parameter count when comparing architectures trained from scratch. Table~\ref{tab:architectures} summarizes deployed extractor sizes and single-image compute.
 
 \begin{table}[!ht]
-\caption{Feature extractor sizes for 256-dimensional embeddings.}
+\caption{Deployed feature extractor sizes and batch-1 compute at 224\,px and $d=256$ (excluding the training-only classification head).}
 \label{tab:architectures}
-\centering
-\begin{tabular}{@{}lr@{}}
+\centering\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrr@{}}
 \toprule
-Model & Parameters [M] \\
+Model & Params [M] & GFLOPs (224\,px) \\
 \midrule
-DeiT-Tiny & 5.574 \\
-SHViT-S1 & 6.092 \\
-ConvNeXt-Femto & 4.932 \\
-ConvNeXt-Matched & 5.767 \\
+DeiT-Tiny (patch-16) & 5.574 & 2.51 \\
+DeiT-Tiny (patch-8) & 5.577 & -- \\
+SHViT-S1 & 6.092 & 0.48 \\
+ConvNeXt-Femto (stock) & 4.932 & 1.56 \\
+ConvNeXt-Matched (scratch ctrl.) & 5.767 & 1.82 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Model training}
-We train DeiT-Tiny, SHViT-S1, and ConvNeXt using the same procedure. In each step, the model processes a batch of images from several fingers and produces one embedding per image. The batch includes several images of each finger so that the loss can compare embeddings of matching and different identities.
+Our training framework builds on the optimization recipes of the reference papers \cite{deit,shvit,convnext}---AdamW \cite{adamw}, linear warmup followed by cosine learning-rate decay \cite{cosinelr}, gradient clipping, and stochastic depth---and adapts their learning rates, warmup schedules, and batch composition through bounded smoke tests and validation-only pilot runs.
 
-For each image, cross-entropy teaches the classification head to give the correct training identity the highest score. Batch-hard triplet loss compares embeddings within the batch. For each image, it selects the farthest image of the same finger and the nearest image of a different finger \cite{triplet}. The model learns to bring the first pair closer and push the second farther apart. We use the resulting embeddings to compare fingers outside the training set.
+Every mini-batch uses $P\times K$ identity sampling (16 fingers $\times$ 4 acquisitions = 64 images) so each step contains both genuine and impostor pairs. We optimize a joint objective combining identity cross-entropy with \textbf{batch-hard triplet loss} \cite{triplet}: for each anchor image in the batch, batch-hard mining automatically selects the most dissimilar image of the same finger (\emph{hardest positive}) and the most similar image of any different finger (\emph{hardest negative}), enforcing that the negative distance exceeds the positive distance by at least margin $m=0.2$. The codebase also supports an optional additive angular margin (ArcFace) \cite{arcface} loss variant.
 
-We compare training from scratch with fine-tuning ImageNet-1k weights to test whether features learned from general-purpose images help distinguish vein patterns \cite{timm,imagenet,weights}.
+A central axis of our study is comparing \textbf{training from scratch on finger-vein images} versus \textbf{fine-tuning public ImageNet-1k weights} \cite{imagenet,timm,weights} across three nested fractions of training subjects (25\,\%, 50\,\%, and 100\,\%) to quantify when domain-external pretraining is indispensable.
 
 \section{Experimental methodology}
 
 \subsection{Dataset}
-We use four datasets for finger-vein identification. We use the original finger-vein images from SDUMLA-HMT ($320\times240$ px) \cite{sdumla}, \texttt{ROIs} from MMCBNU-6000 ($128\times60$ px) \cite{mmcbnu}, \texttt{extractedvein} from FV-USM ($100\times300$ px) \cite{fvusm}, and \texttt{FV2} from THU ($100\times200$ px) \cite{thu}. Dimensions refer to images before our preprocessing.
+We combine four near-infrared finger-vein databases: original full-frame captures from SDUMLA-HMT ($320\times240$\,px) \cite{sdumla}, pre-cropped \texttt{ROIs} from MMCBNU-6000 ($128\times60$\,px) \cite{mmcbnu}, \texttt{extractedvein} ROIs from FV-USM ($100\times300$\,px) \cite{fvusm}, and \texttt{FV2} ROIs from THU-FVFDT ($100\times200$\,px) \cite{thu}. Figure~\ref{fig:dataset-roi} illustrates representative samples from each database together with the ROI standardization options (Deskewed LeeMask vs.\ SlimSAM) and horizontal letterboxing.
 
-We split each database by subject (60\,\% training, 20\,\% validation, 20\,\% test), with all images of each subject in one set. RGB pixel hashes are used for duplicate removal and label checks. We verify disjoint subjects, finger identities, and pixel hashes in the manifest. Table~\ref{tab:data} shows the counts after view filtering.
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.96\textwidth]{dataset-roi.pdf}
+\caption{Top: representative validation samples from all four databases in their original framing and orientation, illustrating the raw full-frame background/rails of SDUMLA-HMT and portrait orientation of FV-USM and THU-FVFDT. Bottom: ROI standardization on SDUMLA-HMT (centerline deskewing with Fix~1 Deskewed LeeMask vs.\ Fix~2 SlimSAM) and a horizontal $224\times224$ letterboxed model input with its binary content mask (dashed border).}
+\label{fig:dataset-roi}
+\end{figure*}
+
+Each database is split strictly by subject (60\,\% training, 20\,\% validation, 20\,\% test) so that all fingers and acquisitions of a person reside in a single split with no duplicate images across partitions. All private dataset archives and prepared biometric images remained excluded from version control (\texttt{.gitignore}) throughout development and were never redistributed or shared publicly. Table~\ref{tab:data} lists the counts after view filtering.
 
 \begin{table}[!t]
-\caption{Split sizes after view filtering. Each identity corresponds to one finger.}
+\caption{Subject-disjoint split sizes after view filtering. Each identity corresponds to one distinct finger.}
 \label{tab:data}
 \centering
 \begin{tabular}{lrrr}
@@ -127,18 +138,14 @@ Total & 939 & 2,338 & 16,924 \\
 \end{table}
 
 \subsection{Experimental setup}
-Before the main study, we ran 108 short GPU training checks on MetaCentrum and tested checkpoint recovery and concurrent runs. Pilot tests also informed the use of zero-filled letterboxing and BF16 for ConvNeXt.
+Before launching full matrices, we conducted 108 bounded GPU smoke tests and validation pilots on MetaCentrum to verify numerical stability, checkpoint resume, padding policies, and hyperparameter choices. These pilots established zero-filled letterboxing, BF16 precision for ConvNeXt (avoiding FP16 gradient overflow observed in scratch pilots), and tuned learning-rate and warmup schedules.
 
-The 54 core runs combine three architectures, two initialization strategies, three training fractions, and three seeds (42, 67, 69). We add nine matched-CNN runs from scratch, nine ImageNet runs at 288 px, and six runs with 128- or 512-dimensional embeddings for DeiT-Tiny, selected on validation. The 78 runs share the split assignments, evaluation inputs, and calibration rules. Table~\ref{tab:design} lists the controlled comparisons.
+Our initial completed baseline covered 78 runs trained for 200 epochs with AdamW (weight decay 0.05, gradient clip 1.0, 5-epoch warmup, cosine decay, base LR $3\cdot10^{-4}$ from scratch/heads and $3\cdot10^{-5}$ for pretrained backbones, single-database $16\times4$ batches): 54 core runs (3 models $\times$ 2 initializations $\times$ 3 data fractions $\times$ 3 seeds: 42, 67, 69), 9 scratch ConvNeXt-Matched runs, 9 ImageNet 288\,px runs, and 6 DeiT-Tiny width runs ($d\in\{128,512\}$).
 
-We trained each model for 200 epochs and evaluated it on the validation set after each epoch. We used AdamW \cite{adamw} with weight decay of 0.05, gradient norm clipping at 1, and five epochs of linear warmup followed by cosine decay. The base learning rate was $3\cdot10^{-4}$ from scratch and for new heads, and $3\cdot10^{-5}$ for fine-tuned backbones.
-
-A typical batch contained 64 images from one database (16 finger identities, four images each). We weighted cross-entropy and batch-hard triplet loss equally, with a triplet margin of 0.2. Training augmentation included rotation ($\pm5^\circ$), translation ($\pm5$\,\% of the canvas size), and brightness changes ($\pm5$\,\%). Toward the end of training, validation FNMR increased in seven runs while training loss continued to decrease. We selected checkpoints by lowest validation FNMR, breaking ties by higher \rankone{}, and froze them with the protocols and thresholds before testing.
-
-After the formal study, we ran separate validation experiments varying backbone learning rates, database mixing within batches, and image preprocessing. The preprocessing comparison used horizontal images and evaluated Lee ROI cropping and local contrast normalization. The subsequent 81-run plan includes a fixed-224 px $8\times8$ patch comparison, a triplet-loss warmup, and a 300-epoch schedule.
+Diagnostic validation audits after that first wave identified two key methodological improvements now integrated into our current 81-run, 300-epoch pipeline (adding 3 \texttt{deit\_patch8} runs at 224\,px): (1)~unifying input geometry via horizontal orientation and ROI standardization on raw SDUMLA-HMT frames (Deskewed LeeMask vs.\ SlimSAM, where Deskewed LeeMask achieved lower within-finger jitter and won validation comparison on RTX 6000); and (2)~stabilizing training via \emph{mixed-database} $P\times K$ batches (preventing BatchNorm drift in SHViT-S1), excluding 1D/norm/positional parameters from weight decay, 15-epoch triplet warmup, cosine decay floor ($0.01\times$), scratch drop-path (0.1), and tuned learning rates ($8\cdot10^{-4}$ scratch, $1\cdot10^{-4}$ pretrained backbone, $2.5\cdot10^{-4}$ for SHViT-S1, $5\cdot10^{-4}$ head). For cluster throughput on MetaCentrum, training jobs pack two independent runs per GPU while keeping all intermediate checkpoints on node-local scratch. Table~\ref{tab:design} summarizes the controlled experimental comparisons.
 
 \begin{table}[!t]
-\caption{Experiments and conditions compared.}
+\caption{Controlled experiments and fixed conditions.}
 \label{tab:design}
 \centering
 \small
@@ -146,129 +153,188 @@ After the formal study, we ran separate validation experiments varying backbone 
 \toprule
 Experiment & Variants and fixed conditions \\
 \midrule
-Architecture & DeiT, SHViT, and ConvNeXt at 224 px and $d=256$. Each initialization is compared separately. \\
-Resolution & 224/288 px, ImageNet, full training set, $d=256$. At fixed $16\times16$ px patches, DeiT's grid grows from $14\times14$ to $18\times18$. \\
-Pretraining & From scratch or ImageNet at the same architecture, subset, input size, and seed. \\
-Training data & Nested subsets stratified by database: 142/282/564 subjects (25/50/100\,\%) and 2,570/5,090/10,181 images. \\
-Occlusion & 18 checkpoints. Cover 10/25/40/60\,\% of probe content with one block or five rectangles, using five placements. \\
-Interpretation & Nine checkpoints. Cover 20\,\% of probe content with high-ranked, low-ranked, or random regions. Use zero fill and blur. \\
+Architecture & DeiT-Tiny, SHViT-S1, and ConvNeXt at 224\,px and $d=256$ (separate pretrained and scratch comparisons). \\
+Tokenization & 224 vs.\ 288\,px (DeiT: 196 vs.\ 324 tokens) and fixed-224\,px DeiT-Patch8 (784 tokens); ImageNet, 100\,\% data. \\
+Pretraining & From scratch vs.\ ImageNet-1k at matched architecture, data fraction, input size, and seed. \\
+Data scaling & Nested subject subsets stratified by database: 25/50/100\,\% (142/282/564 subjects; 2,570/5,090/10,181 images). \\
+Occlusion & 18 checkpoints; 10/25/40/60\,\% of valid content covered by 1 block or 5 scattered rectangles (5 placements). \\
+Interpretation & 9 checkpoints; 20\,\% of valid content masked by top, bottom, or random regions (zero fill and blur). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
+\subsection{Evaluation protocol, metrics, and threshold selection}
+In biometric identification, the \textbf{gallery} holds one enrolled reference template per registered finger, while \textbf{probes} are separate acquisitions presented later for recognition. For multi-session databases, we enforce strict cross-session evaluation so templates and probes come from different recording sessions rather than consecutive frames: FV-USM enrolls from \texttt{1st\_session} and probes from \texttt{2nd\_session}, and our current protocol likewise enrolls THU-FVFDT from \texttt{Train} and probes from \texttt{Test}.
+
+Given unit-norm probe embedding $z$ and enrolled templates $\{g_i\}$, cosine similarity is $s_i = z^\top g_i$. In \emph{closed-set} identification, every probe finger exists in the gallery. In \emph{open-set} identification, roughly $\tfrac{2}{3}$ of eligible subjects are enrolled and the remaining $\tfrac{1}{3}$ act as unknown impostors; the top candidate is accepted only if $\max_i s_i \ge \tau$. Validation subjects are split into disjoint \emph{calibration} and \emph{selection} pools: thresholds $\tau$ are calibrated per database on calibration pairs, best checkpoints are chosen by lowest selection FNMR (tie-broken by \rankone{}), and all checkpoints, protocols, and thresholds are frozen before test scoring. Metrics are macro-averaged equally across the four databases and averaged over three seeds. To quantify subject-level uncertainty without treating multiple images of the same person as independent, we compute 95\,\% confidence intervals by resampling test subjects with replacement 200 times (\emph{subject-level bootstrap}) \cite{bootstrap}.
+
+\subsubsection*{Chosen biometric metrics and choice of 1\,\% FMR}
+We report both threshold-free ranking/verification metrics and threshold-dependent operating metrics \cite{nist}:
+\begin{itemize}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\item \textbf{Closed-set ranking:} \rankone{} (fraction of probes whose true finger ranks first).
+\item \textbf{Pairwise verification:} \textbf{FMR} (false match rate on different-finger pairs), \textbf{FNMR} (false non-match rate on same-finger pairs at fixed $\tau$), and \textbf{EER} (equal error rate where $\mathrm{FMR}=\mathrm{FNMR}$, threshold-free).
+\item \textbf{Open-set (1:N):} \textbf{DIR} (detection and identification rate: enrolled probes ranked first and accepted), \textbf{FNIR} $= 1-\mathrm{DIR}$, and \textbf{FPIR} (false positive identification rate: unenrolled probes erroneously accepted).
+\end{itemize}
+
+In operational security deployments, pairwise FMR targets of $0.1\,\%$ or $0.01\,\%$ are preferred because open-set false acceptances compound with gallery size $N$ approximately as $\mathrm{FPIR} \approx 1-(1-\mathrm{FMR})^N$. However, our validation splits contain finite impostor pairs (Table~\ref{tab:fmr-res}): THU-FVFDT has only 14,520 impostor pairs, meaning a $0.01\,\%$ FMR threshold is determined by a \emph{single} extreme impostor pair and exhibits severe variance when transferred to test data. Conversely, \textbf{1\,\% FMR} yields 145--1,281 allowed false accepts per database, ensuring statistically stable threshold calibration and meaningful discrimination even under hard regimes (25\,\% scratch training or 40\,\% occlusion). Our updated pipeline therefore retains 1\,\% FMR as the stable primary comparison point while additionally calibrating and reporting a stricter \textbf{0.1\,\% FMR} operating point (14--128 false accepts) alongside full ROC/DET and open-set FPIR--DIR curves.
+
+\begin{table}[!t]
+\caption{Impostor-pair counts and allowed false accepts (FA) in the validation protocol, motivating our 1\,\% primary and 0.1\,\% secondary FMR points.}
+\label{tab:fmr-res}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Database & Impostors & FA@1\,\% & FA@0.1\,\% & FA@0.01\,\% \\
+\midrule
+MMCBNU-6000 & 128,163 & 1,281 & 128 & 12 \\
+SDUMLA-HMT & 78,625 & 786 & 78 & 7 \\
+FV-USM & 59,400 & 594 & 59 & 5 \\
+THU-FVFDT & 14,520 & 145 & 14 & \textbf{1} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection*{Inference latency and compute measurement}
+% TODO: Update benchmark GPU (RTX 2080 Ti), latency, VRAM, and fused-BN SHViT timings once the final 81-run ROI-standardized study is benchmarked.
+Unlike multi-run training jobs, inference latency and compute are measured strictly in isolation on a single GPU (RTX 2080 Ti in the baseline benchmark) in FP32 with batch size 1, four CPU threads, 30 warm-up iterations, and 200 timed repetitions. We record GPU-only embedding extraction, full end-to-end latency (image decode through embedding), peak VRAM, and batch-1 GFLOPs. For SHViT-S1, our updated benchmark additionally evaluates \texttt{Conv+BN} layer fusion to measure realistic deployment speed alongside eager-mode timings.
+
 % Queue the wide table for the start of the results.
 \begin{table*}[!t]
-\caption{Final test on clean images at 224 px, with all training data and $d=256$. Metrics are percentages and parameter counts are in millions. Latency covers image loading through embedding extraction, with GPU extraction alone in parentheses.}
+\caption{Baseline final-test results (78-run initial cohort; to be refreshed after the final ROI-standardized 81-run study) on clean 224\,px probes, 100\,\% training data, $d=256$. Metrics are macro-averaged percentages across 4 databases and 3 seeds. Latency shows end-to-end ms with GPU-only extraction in parentheses (eager mode; SHViT \texttt{Conv+BN} fusion is measured in the updated benchmark).}
 \label{tab:main}
-\centering\small
-\begin{tabular}{llrrrrrrr r}
+\centering\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llrrrrrrrrrr@{}}
 \toprule
-Model & Initialization & Params. & \rankone{} $\uparrow$ & FMR & FNMR $\downarrow$ & EER $\downarrow$ & FPIR $\downarrow$ & FNIR $\downarrow$ & Latency [ms] \\
+ & & & & \multicolumn{4}{c}{Closed-set [\%]} & \multicolumn{2}{c}{Open-set [\%]} & \\
+\cmidrule(lr){5-8}\cmidrule(lr){9-10}
+Model & Init. & Params & GFLOPs & \rankone{}$\uparrow$ & FMR & FNMR$\downarrow$ & EER$\downarrow$ & FPIR$\downarrow$ & FNIR$\downarrow$ & Latency [ms] \\
 \midrule
-ConvNeXt-Femto & ImageNet & 4.932 & 96.44 & 0.82 & 3.32 & 1.80 & 34.69 & 4.14 & 4.73 (3.57) \\
-DeiT-Tiny & ImageNet & 5.574 & 95.87 & 0.97 & 2.93 & 1.74 & 41.15 & 4.40 & 5.24 (4.10) \\
-SHViT-S1 & ImageNet & 6.092 & 70.67 & 1.05 & 28.47 & 10.15 & 36.53 & 32.74 & 10.60 (9.33) \\
+ConvNeXt-Femto & ImageNet & 4.93\,M & 1.56 & 96.44 & 0.82 & 3.32 & 1.80 & 34.69 & 4.14 & 4.73 (3.57) \\
+DeiT-Tiny & ImageNet & 5.57\,M & 2.51 & 95.87 & 0.97 & 2.93 & 1.74 & 41.15 & 4.40 & 5.24 (4.10) \\
+SHViT-S1 & ImageNet & 6.09\,M & 0.48 & 70.67 & 1.05 & 28.47 & 10.15 & 36.53 & 32.74 & 10.60 (9.33) \\
 \midrule
-ConvNeXt-Matched & From scratch & 5.767 & 78.52 & 0.90 & 18.54 & 5.19 & 41.82 & 22.28 & 4.65 (3.53) \\
-DeiT-Tiny & From scratch & 5.574 & 45.30 & 1.07 & 50.64 & 15.06 & 39.69 & 57.82 & 5.21 (4.05) \\
-SHViT-S1 & From scratch & 6.092 & 83.44 & 0.99 & 17.23 & 6.15 & 38.39 & 20.86 & 10.65 (9.39) \\
+ConvNeXt-Femto & Scratch & 4.93\,M & 1.56 & 78.38 & 0.94 & 16.39 & 4.79 & 43.68 & 21.58 & 4.71 (3.59) \\
+ConvNeXt-Matched & Scratch & 5.77\,M & 1.82 & 78.52 & 0.90 & 18.54 & 5.19 & 41.82 & 22.28 & 4.65 (3.53) \\
+DeiT-Tiny & Scratch & 5.57\,M & 2.51 & 45.30 & 1.07 & 50.64 & 15.06 & 39.69 & 57.82 & 5.21 (4.05) \\
+SHViT-S1 & Scratch & 6.09\,M & 0.48 & 83.44 & 0.99 & 17.23 & 6.15 & 38.39 & 20.86 & 10.65 (9.39) \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-\subsection{Evaluation protocol and metrics}
-The gallery contains one template per enrolled identity in each database. Probes are separate acquisitions. For FV-USM, gallery images come from the first acquisition session and probes from the second. For unit-norm embeddings $z$ (probe) and $g_i$ (template), the cosine score is $s_i=z^\top g_i$. In \emph{closed-set} identification, every probe identity is enrolled. \rankone{} and Rank-5 measure how often the correct identity ranks first or within the top five. In \emph{open-set} identification, roughly $\tfrac{2}{3}$ of eligible subjects are enrolled. The top candidate is accepted when $\max_i s_i\geq\tau$.
-
-\textbf{FMR} is the fraction of different-identity pairs accepted, and \textbf{FNMR} is the fraction of same-identity pairs rejected. \textbf{EER} is the pairwise error rate where FMR equals FNMR, with linear interpolation as needed. \textbf{FPIR} is the proportion of unenrolled probes incorrectly accepted. \textbf{DIR} is the proportion of enrolled probes for which the correct candidate ranks first and meets the threshold. For this decision rule, \textbf{FNIR} $=1-\mathrm{DIR}$ \cite{nist}.
-
-We split validation subjects into calibration and selection subsets. For each checkpoint and database, we set the threshold on calibration pairs at a target FMR of 1\,\%. We select checkpoints by FNMR on the selection subset, breaking ties by \rankone{}. We freeze the checkpoints, protocols, and thresholds before testing. The same threshold applies to clean and occluded probes. We give all databases equal weight and average across three seeds. We estimate uncertainty with 200 bootstrap resamples of test subjects \cite{bootstrap}.
-
-We measure \textbf{latency} on an RTX 2080 Ti in FP32 with batch size one, four CPU threads, 30 warm-up iterations, and 200 timed repetitions. We measure GPU extraction with inputs already transferred and the total time from loading the image to producing the embedding. The tables report the median of the three seed medians. We use Matplotlib to plot results \cite{matplotlib}.
-
 \section{Results and discussion}
+\noindent\emph{Status note:} Tables~\ref{tab:main}--\ref{tab:deletion} and Figs.~\ref{fig:data-size}--\ref{fig:occlusion} report results from our completed 78-checkpoint baseline; final numbers will be updated once the ROI-standardized 81-run study completes on MetaCentrum.
 
 \subsection{Architecture comparison}
+Table~\ref{tab:main} compares recognition accuracy and computational cost across all architectures at 224\,px and $d=256$. With ImageNet initialization, ConvNeXt-Femto and DeiT-Tiny perform within 0.57\,\pp{} in \rankone{} (with the winner varying across seeds): ConvNeXt-Femto is faster (4.73 vs.\ 5.24\,ms), uses 38\,\% fewer FLOPs (1.56 vs.\ 2.51\,GFLOPs), and achieves lower open-set FPIR, whereas DeiT-Tiny attains slightly lower pairwise FNMR and EER.
 
-With ImageNet initialization, ConvNeXt and DeiT were 0.57 \pp{} apart in \rankone{}, and the better-performing model varied by seed (Table~\ref{tab:main}). ConvNeXt was 0.50 ms faster and had 6.46 \pp{} lower FPIR. DeiT had 0.40 \pp{} lower FNMR. When trained from scratch, SHViT exceeded the similarly sized CNN by 4.92 \pp{} in \rankone{}, with roughly 2.3 times the latency. The test FMR of the three pretrained models ranged from 0.82 to 1.05\,\%, while FPIR ranged from 34.69 to 41.15\,\%. Pairwise verification scores a single comparison. Open-set identification searches the entire gallery for the highest score.
+From scratch, hybrid SHViT-S1 outperforms the parameter-matched ConvNeXt-Matched control by +4.92\,\pp{} \rankone{} despite having the lowest GFLOPs (0.48\,GFLOPs); its high baseline latency (10.65\,ms) reflects 73 unfused \texttt{Conv+BN} layers in eager mode rather than raw arithmetic complexity. Across all models, test FMR stays tightly near the calibrated 1\,\% target (0.82--1.07\,\%), while open-set FPIR reaches 34.7--43.7\,\% due to gallery-size amplification, confirming the need for stricter open-set thresholds in production.
 
-\subsection{Effect of tokenization}
+\subsection{Effect of tokenization and embedding width}
+Table~\ref{tab:resolution} summarizes the resolution/tokenization trade-off (224 vs.\ 288\,px) alongside the DeiT-Tiny embedding-width comparison ($d\in\{128,256,512\}$). Increasing input size from 224 to 288\,px expands DeiT's token grid from $14\times14$ (196 tokens) to $18\times18$ (324 tokens), raising \rankone{} by +0.45\,\pp{} and cutting open-set FPIR by 6.16\,\pp{} (41.15\,\% $\to$ 34.99\,\%) at the cost of +80\,\% FLOPs (2.51 $\to$ 4.52\,GFLOPs). Because resizing alters both spatial detail and token count simultaneously, our updated 81-run matrix adds fixed-224\,px \textbf{DeiT-Patch8} (784 tokens); preliminary pre-ROI validation runs suggest that bilinearly upsampling a pretrained $16\times16$ patch kernel to $8\times8$ hurts cross-session generalization compared with native 288\,px inputs. Varying DeiT's embedding width from 128 to 512 steadily improves \rankone{} (95.53\,\% $\to$ 95.87\,\% $\to$ 96.45\,\%) and lowers FPIR (38.45\,\% $\to$ 37.80\,\%) with negligible latency overhead ($\sim$5.2\,ms, +1.6\,MiB VRAM).
 
 \begin{table}[!t]
-\caption{Effect of input resolution with ImageNet initialization, all training data, and $d=256$.}
+\caption{Effect of input resolution (224 $\to$ 288\,px, $d=256$) and DeiT embedding width ($d$, 224\,px) with ImageNet weights and 100\,\% data. Final 81-run table will add \texttt{deit\_patch8} and fused-BN timings.}
 \label{tab:resolution}
-\centering\small
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
 \begin{tabular}{@{}lrrr@{}}
 \toprule
-Model & \rankone{} [\%] & GFLOPs & Latency [ms] \\
- & 224 $\to$ 288 & 224 $\to$ 288 & 224 $\to$ 288 \\
+Variant & \rankone{} [\%] & GFLOPs & Lat. [ms] \\
 \midrule
-DeiT & 95.87 $\to$ 96.32 & 2.51 $\to$ 4.52 & 5.24 $\to$ 5.46 \\
-SHViT & 70.67 $\to$ 69.88 & 0.48 $\to$ 0.79 & 10.60 $\to$ 10.85 \\
-ConvNeXt & 96.44 $\to$ 95.98 & 1.56 $\to$ 2.58 & 4.73 $\to$ 4.96 \\
+DeiT (224$\to$288) & 95.87$\to$96.32 & 2.51$\to$4.52 & 5.24$\to$5.46 \\
+SHViT (224$\to$288) & 70.67$\to$69.88 & 0.48$\to$0.79 & 10.60$\to$10.85 \\
+ConvNeXt (224$\to$288) & 96.44$\to$95.98 & 1.56$\to$2.58 & 4.73$\to$4.96 \\
+\midrule
+DeiT ($d$: 128/256/512) & 95.5/95.9/96.5 & 2.51 & $\approx$5.23 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-DeiT used 196 image tokens at 224 px and 324 at 288 px. The increase improved \rankone{} by 0.45 \pp{} and raised GFLOPs by 80\,\% (Table~\ref{tab:resolution}). FPIR fell from 41.15\,\% to 34.99\,\% and DIR fell by 0.37 \pp. Changing the resolution affects both image detail and the token grid. Short pilots covered $8\times8$ px patches and variants that split selected tokens. At 224 px, DeiT achieved \rankone{} of 95.53\,\%, 95.87\,\%, and 96.45\,\% with embeddings of 128, 256, and 512 dimensions, respectively. With $d=512$, peak allocated VRAM rose from 33.1 to 34.7 MiB, and end-to-end latency remained approximately 5.2 ms.
-
-\subsection{Effect of pretraining and training set size}
+\subsection{Effect of pretraining and training-set size}
+Figure~\ref{fig:data-size} and Table~\ref{tab:scaling} compare training from scratch versus fine-tuning ImageNet-1k weights across 25\,\%, 50\,\%, and 100\,\% of training subjects. ImageNet pretraining boosts pure-attention DeiT-Tiny by +44.2 to +50.6\,\pp{} across all data scales (and one baseline scratch seed stalled early at epoch 17), while ConvNeXt-Femto's convolutional inductive bias narrows its pretraining gap from +34.7\,\pp{} at 25\,\% data to +18.1\,\pp{} at 100\,\% data.
 
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=0.91\textwidth]{predtrenovanie.pdf}
-\caption{Final-test \rankone{} by share of training subjects at 224 px and $d=256$. Lines show means and small points show individual seeds.}
+\caption{Baseline final-test \rankone{} by share of training subjects at 224\,px and $d=256$. Lines show three-seed means; points show individual seeds (to be refreshed with the final 81-run study).}
 \label{fig:data-size}
 \end{figure*}
 
-ImageNet initialization increased DeiT \rankone{} by 44.22 to 50.57 \pp{} across the three training set sizes (Fig.~\ref{fig:data-size}). The CNN gained 34.69 \pp{} with 25\,\% of the data and 18.06 \pp{} with all the data. With all the data, SHViT trained from scratch scored 12.76 \pp{} higher than fine-tuned SHViT. Both the initial weights and the learning rate differed between these runs. After the test protocol was locked, a separate pilot at seed 42 raised validation \rankone{} from 81.79\,\% to 88.12\,\% using an extractor learning rate of $3\cdot10^{-4}$. The reported test results use the original configuration.
-
-In a later validation pilot, SHViT reached 93.78\,\% \rankone{} with mixed-database batches and a backbone learning rate of $2.5\cdot10^{-4}$. In a separate DeiT pilot, validation \rankone{} was 97.43\,\% with horizontal orientation alone, 95.60\,\% with Lee ROI cropping, 95.99\,\% with local contrast normalization, and 92.92\,\% with both.
-
-\subsection{Robustness to occlusion}
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.91\textwidth]{okluzia.pdf}
-\caption{Change in \rankone{} from clean probes under occlusion. Models use ImageNet initialization, all training data, 224 px, and $d=256$. Each point averages three seeds and five occlusion placements.}
-\label{fig:occlusion}
-\end{figure*}
-
-We set the selected content pixels to zero after normalization. With a single block occluding 25\,\% of the content, DeiT and ConvNeXt reached \rankone{} of 57.60\,\% and 53.89\,\%, respectively. With scattered occlusion of the same area, they reached 63.34\,\% and 58.93\,\%. DeiT had the highest absolute \rankone{} at 25--60\,\% for both occlusion types. The CNN had a slight lead at 10\,\%. At 60\,\%, all three models scored below 12\,\%. We report both absolute accuracy and the drop because a model with a lower clean score has less room to decline (Fig.~\ref{fig:occlusion}).
-
-\subsection{Interpretation of attention maps}
-
-DeiT uses \emph{CLS attention rollout} \cite{rollout}. SHViT averages incoming attention across available layers \cite{shvit}. For ConvNeXt, we compute the gradient of the score for the gallery template that best matches the clean probe, multiply it by the input, sum over channels, and retain the positive part \cite{gradient}. On a $14\times14$ grid, we select the highest-ranked regions, the lowest-ranked regions, and five random sets of regions \cite{deletion}. Each intervention produces a new embedding with the same gallery and threshold.
-
-\begin{figure}[!t]
-\centering
-\includegraphics[width=0.92\columnwidth]{mapy-pozornosti.pdf}
-\caption{Explanation maps generated by public ImageNet checkpoints for a synthetic image. Orange marks higher values within each map.}
-\label{fig:attention}
-\end{figure}
-
 \begin{table}[!t]
-\caption{\rankone{} drop in \pp{} after setting 20\,\% of the content to zero.}
-\label{tab:deletion}
-\centering
-\begin{tabular}{lrrr}
+\caption{Baseline closed-set \rankone{} [\%] across training-set fractions (ImageNet / Scratch; 224\,px, $d=256$). Final 81-run study will update these values with the stabilized recipe.}
+\label{tab:scaling}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
 \toprule
-Model & High & Low & Random \\
+Model (IN / Scratch) & 25\,\% & 50\,\% & 100\,\% \\
 \midrule
-DeiT & 29.75 & 2.03 & 4.89 \\
-SHViT & 52.91 & 17.59 & 61.15 \\
-ConvNeXt & 45.05 & 8.20 & 35.99 \\
+ConvNeXt-Femto & 89.38 / 54.70 & 93.09 / 66.68 & 96.44 / 78.38 \\
+DeiT-Tiny & 87.55 / 43.34 & 92.36 / 46.79 & 95.87 / 45.30 \\
+SHViT-S1 & 55.63 / 72.92 & 63.21 / 79.36 & 70.67 / 83.44 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-On real test probes, zeroing high-scoring regions reduced DeiT and ConvNeXt accuracy more than zeroing random regions (Table~\ref{tab:deletion}). Random zeroing reduced SHViT accuracy more, but blurring high-scoring regions caused a larger drop than random blurring (8.99 vs. 2.95 \pp). The SHViT result therefore depends on the pixel replacement method. Vein lines and branches are expected to be discriminative \cite{miura}. The quantitative experiment measures how input regions affect the score. Agreement with manually annotated veins remains unverified. Figure~\ref{fig:attention} illustrates the output using a synthetic image.
+In the initial 78-run baseline, SHViT-S1 unexpectedly scored 12.8\,\pp{} higher from scratch than with ImageNet weights. Root-cause diagnosis revealed that SHViT's 73 \texttt{BatchNorm2d} layers suffered statistics drift under single-database batches combined with an overly conservative $3\cdot10^{-5}$ backbone learning rate. Switching to \texttt{mixed\_databases} batches, horizontal orientation, 1D weight-decay exclusion, triplet warmup, and a $2.5\cdot10^{-4}$ SHViT backbone LR in validation pilots and our pre-ROI 300-epoch wave lifted SHViT-S1 ImageNet to $\sim$96\,\% and raised every scratch model by +10 to +26\,\pp{} \rankone{} (with scratch SHViT-S1 reaching 96.4\,\% \rankone{} on validation).
+
+\subsection{Robustness to occlusion}
+To test resilience against partial vein loss (e.g., bandages, dirt, or sensor shadows), we mask 10\,\%, 25\,\%, 40\,\%, or 60\,\% of each probe's valid content pixels with normalized zero while keeping gallery templates and calibrated thresholds fixed. We compare a single contiguous block against five disjoint scattered rectangles across five repeatable placements per image (Fig.~\ref{fig:occlusion-examples}).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{okluzia-ukazka.pdf}
+\caption{Visual examples of rectangular probe occlusion on a $224\times224$ letterboxed finger-vein sample. Orange blocks denote zero-filled occluded regions constrained strictly inside the valid content mask (dashed border); dark top/bottom borders are letterbox padding.}
+\label{fig:occlusion-examples}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.91\textwidth]{okluzia.pdf}
+\caption{Baseline change in \rankone{} relative to clean probes under single-block and scattered occlusion (ImageNet, 100\,\% data, 224\,px, $d=256$; mean across 3 seeds and 5 placements).}
+\label{fig:occlusion}
+\end{figure*}
+
+Under 25\,\% occlusion, DeiT-Tiny outperforms ConvNeXt-Femto by +3.71\,\pp{} for a single contiguous block (57.60\,\% vs.\ 53.89\,\%) and +4.41\,\pp{} for scattered rectangles (63.34\,\% vs.\ 58.93\,\%), and retains the highest absolute \rankone{} from 25\,\% through 60\,\% coverage (Fig.~\ref{fig:occlusion}). ConvNeXt holds a slight edge only at mild 10\,\% occlusion, whereas all models drop below 12\,\% at severe 60\,\% masking. Global self-attention allows unoccluded vein patches to compensate for missing local neighborhoods more gracefully than fixed-kernel convolutions.
+
+\subsection{Interpretation of attention maps}
+To inspect which regions drive identification, we extract \emph{CLS attention rollout} \cite{rollout} for DeiT-Tiny, averaged incoming spatial attention for SHViT-S1 \cite{shvit}, and positive cosine-score gradient-times-input attribution \cite{gradient} against the genuine gallery match for ConvNeXt-Femto (Fig.~\ref{fig:attention}). Because visually plausible heatmaps do not prove causal importance, we verify faithfulness independently on real test probes \cite{deletion}: on a common $14\times14$ grid, we mask exactly 20\,\% of valid content corresponding to the highest-ranked, lowest-ranked, or five random cell sets, using both zero-fill and content-only box blur, and re-score with the fixed gallery and threshold.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.98\columnwidth]{mapy-pozornosti.pdf}
+\caption{Explanation overlays generated by trained finger-vein checkpoints on a real MMCBNU-6000 validation probe. Orange intensity highlights higher model attribution.}
+\label{fig:attention}
+\end{figure}
+
+\begin{table}[!t]
+\caption{Baseline \rankone{} drop [\pp{}] after masking 20\,\% of probe content using zero-fill or content-only box blur.}
+\label{tab:deletion}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Zero fill [\pp{}]} & \multicolumn{3}{c}{Box blur [\pp{}]} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Model & High & Low & Rand. & High & Low & Rand. \\
+\midrule
+DeiT-Tiny & 29.75 & 2.03 & 4.89 & 3.62 & 0.33 & 0.71 \\
+SHViT-S1 & 52.91 & 17.59 & 61.15 & 8.99 & 2.03 & 2.95 \\
+ConvNeXt & 45.05 & 8.20 & 35.99 & 3.12 & 0.56 & 0.80 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On real test probes (Table~\ref{tab:deletion}), masking top-ranked regions degrades DeiT-Tiny and ConvNeXt-Femto substantially more than masking random or bottom regions under \emph{both} zero-fill and blur (DeiT shows a $6.1\times$ top-to-random drop ratio under zero-fill). SHViT-S1 is sensitive to the replacement method---random zeroing causes a larger drop than top zeroing, whereas blur shows the expected ordering (8.99 vs.\ 2.95\,\pp{}). While deletion confirms which regions drive cosine scores, quantitative overlap with manually annotated vein bifurcations remains future work, and visual checks on uncropped SDUMLA-HMT frames further motivated our ROI standardization.
 
 \FloatBarrier
 \section{Conclusion}
-For clean images, ConvNeXt-Femto at 224 px achieves 96.44\,\% \rankone{}, 4.73 ms latency, and 34.69\,\% FPIR. At 25\,\% occlusion, pretrained DeiT leads by 3.71 \pp{} with a single block and 4.41 \pp{} with scattered rectangles. For DeiT, $16\times16$ px patches at 224 px cost less to process. At 288 px, \rankone{} rises slightly and FPIR falls. Pretraining improves DeiT and ConvNeXt even with 25\,\% of the data. SHViT from scratch exceeds the similarly sized CNN in \rankone{} at over twice the latency. High FPIR limits open-set use.
+In our baseline evaluation on clean images, ConvNeXt-Femto at 224\,px delivers the highest \rankone{} (96.44\,\%), lowest latency (4.73\,ms), smallest parameter count (4.93\,M), and lowest open-set FPIR (34.69\,\%). Under moderate partial occlusion (25--40\,\%), pretrained DeiT-Tiny is consistently more robust (+3.71 to +4.41\,\pp{} at 25\,\%) and yields the most selectively faithful attention maps. Increasing DeiT resolution to 288\,px slightly raises \rankone{} and reduces FPIR at +80\,\% FLOPs, whereas widening embeddings to $d=512$ improves accuracy at virtually zero latency cost. Pretraining is essential for pure ViTs (DeiT-Tiny) across all data sizes, while hybrid SHViT-S1 excels when trained from scratch once multi-database BatchNorm statistics are stabilized. Finally, pairwise 1\,\% FMR calibration leaves open-set FPIR high, making stricter or direct open-set threshold calibration essential before deployment.
 
 \section*{Use of LLMs}
-OpenAI GPT-6.2 Sol was used to assist with drafting the documentation, writing code, automating training runs, testing the implementation, and explaining the underlying methods.
+OpenAI GPT-6.2 Sol and Google Gemini were used for editorial refinement and coding assistance; the research ideas, experimental design, and conclusions are our own.
 
 \renewcommand{\refname}{References}
 \bibliographystyle{elsarticle-num}

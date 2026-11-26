@@ -12,11 +12,11 @@ flowchart TD
     D["TRÉNING · približne 60 % osôb<br/>Vnorené podmnožiny 25 %, 50 % a 100 %"]
     E["VALIDÁCIA · približne 20 % osôb<br/>Samostatná časť na kalibráciu a na výber"]
     F["TEST · približne 20 % osôb<br/>Odložené osoby pre záverečné hodnotenie"]
-    G["Učenie modelov · 200 epoch<br/>Od nuly alebo z ImageNetu"]
-    H["Kalibrácia<br/>Prahy podľa databázy a checkpointu<br/>Cieľ 1 % falošne prijatých párov"]
+    G["Učenie modelov · 300 epoch (200 v archíve)<br/>Od nuly alebo z ImageNetu · mixed_databases"]
+    H["Kalibrácia<br/>Prahy podľa databázy a checkpointu<br/>Primárny bod 1 % FMR (+ doplnkový 0,1 % FMR)"]
     I["Výber best.pt<br/>Najnižšie validačné FNMR,<br/>pri zhode vyšší rank‑1"]
     J["Uzamknuté checkpointy,<br/>prahy, protokoly a porovnania"]
-    K["Finálny test · 78 checkpointov<br/>Closed-set aj open-set"]
+    K["Finálny test · 78 archívnych / 81 nových behov<br/>Closed-set aj open-set"]
     A --> B --> C
     C --> D --> G
     C --> E --> H
@@ -32,7 +32,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["Nová snímka prsta alebo referenčná snímka"]
-    B["Oprava orientácie a prevod na sivú<br/>Sivá sa zopakuje v troch kanáloch"]
+    B["EXIF + sivá + voliteľné ROI (Fix 1/2) + horizontálne otočenie<br/>Portrétne ROI (FV-USM, THU) sa otočia o 90° CCW;<br/>sivá sa zopakuje v troch kanáloch"]
     C["Letterbox · 224 × 224 alebo 288 × 288<br/>Zachovať pomer strán, vystrediť obraz,<br/>normalizovať a zvyšok vyplniť nulou"]
     M["Maska obsahu<br/>Označí, kde končí snímka a začína padding"]
     D["Jeden z modelov<br/>DeiT-Tiny · SHViT-S1 · ConvNeXt"]
@@ -53,7 +53,7 @@ flowchart TD
     G -->|nie| N
 ```
 
-- **Padding** doplní pásy okolo snímky, aby sa obraz prsta pri zmene veľkosti nedeformoval. Model dostáva celé plátno. Maska obsahu pomáha pri analýzach počítať plochu zakrytia iba zo snímky. Pri tréningu sa pridáva mierna rotácia, posun a zmena jasu. Kód podporuje aj voliteľný výrez a potlačenie pozadia pomocou Lee masky.
+- **Padding** doplní pásy okolo snímky, aby sa obraz prsta pri zmene veľkosti nedeformoval. Model dostáva celé plátno. Maska obsahu pomáha pri analýzach počítať plochu zakrytia iba zo snímky. Predvolené predspracovanie zjednocuje orientáciu všetkých databáz na horizontálnu (`orientation: horizontal`) a pri tréningu pridáva miernu rotáciu (±5°), posun (±5 %) a zmenu jasu (±5 %). Kód podporuje aj voliteľný vpísaný Lee ROI orez (`lee_mask.yaml`), vyrovnaný Fix 1 `Deskewed LeeMask` (`lee_mask_deskewed.yaml`) a SHA-256 overenú offline Fix 2 ROI tabuľku (`roi_table.yaml`) na surových snímkach. [Voľba prahu FMR](fmr.md)
 - **DeiT-Tiny** vidí obraz ako mriežku malých štvorcov a pozornosťou prepája ich informácie. **SHViT-S1** najprv obraz spracuje konvolúciami a potom v menších priestorových mriežkach kombinuje lokálne spracovanie s pozornosťou. **ConvNeXt** používa konvolúcie. Jeho širšia verzia slúži ako kontrola s podobným počtom parametrov.
 - **Tréningová klasifikačná hlava** sa učí predpovedať známu triedu prsta. Súbežne *triplet loss* učí embeddingy tej istej identity približovať a rôzne identity oddeľovať. Pri predikcii identitu určuje porovnanie s galériou. Program ukladá `embeddings.pt`, `predictions.json` a voliteľne mapu. [Modely](modely.md) · [Predspracovanie](../src/preprocessing.py) · [Predikcia](reprodukovatelnost.md#ukážka-programu)
 

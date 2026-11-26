@@ -1,11 +1,15 @@
 # MetaCentrum Execution Plan — Full 81-Run Finger-Vein Study (2 Models / GPU Job)
 
-This runbook is for executing the complete, locked 81-run study on MetaCentrum from `origin/master` (commit `701d366` or later).
+This runbook is for executing the complete, locked 81-run study on MetaCentrum from `origin/master` (commit `a2efe85` or later, which enforces full node-local `$SCRATCHDIR` compute + stage-out in all PBS scripts).
+
+> **Mandatory `$SCRATCHDIR` Policy:** Read [`jobs/README.md`](README.md#mandatory-scratchdir-compute-policy-do-not-compute-on-storagebrno2) and [`AGENTS.md`](../AGENTS.md) before submitting any job. Never compute, write per-epoch checkpoints, or stream logs directly on `/path/to/storage`. All bundled PBS scripts (`jobs/experiments-pair.pbs`, `jobs/experiments.pbs`, `jobs/train.pbs`, `jobs/evaluate.pbs`) stage inputs and checkpoints into `$SCRATCHDIR`, `cd "$SCRATCHDIR"`, sync finished artifacts back to `/storage` once on exit via trap, and call `clean_scratch`. Always request `scratch_local=10gb` for training/paired GPU jobs (`6gb` for single-run evaluation).
+>
+> **Study history note:** The pre-ROI MetaCentrum wave in `runs/studies/finger-vein-2026-final` (54/75 runs trained, 17/75 validated; see `runs/final-2026-control/`) was cancelled before completion to adopt the full `$SCRATCHDIR` PBS policy and ROI standardization on raw `finger_vein_database` captures. Preserve `runs/studies/finger-vein-2026-final` as a pre-ROI baseline and launch the next full wave in a fresh study directory (e.g., `runs/studies/finger-vein-2026-roi`).
 
 ## Locked Scientific & Training Configuration (Already on `master`)
 
-- **Preprocessing (`configs/base.yaml`):** `orientation: horizontal` (all 4 DBs horizontal), `roi: null` (`LeeMask` off, validated by A/B), `intensity: none` (`local_norm` off, validated by A/B), mild augmentation (`rotation_degrees: 5.0`, `translation_fraction: 0.05`, `brightness: 0.05`, `contrast: 0.0`).
-- **Protocols (`configs/base.yaml`):** Person-disjoint splits (`datasets/prepared/manifest.csv` unchanged), `fv_usm` (`1st_session -> 2nd_session`), `thu` (`Train -> Test`), primary `target_fmr: 0.01` + secondary `extra_target_fmrs: [0.001]`, disjoint validation selection/calibration (`validation_calibration_fraction: 0.5`).
+- **Preprocessing (`configs/base.yaml` + ROI presets):** `orientation: horizontal` (all 4 DBs horizontal), `intensity: none` (`local_norm` off, validated by A/B), mild augmentation (`rotation_degrees: 5.0`, `translation_fraction: 0.05`, `brightness: 0.05`, `contrast: 0.0`). Default `roi` is `null`; for an ROI-standardized study on raw `finger_vein_database` captures (`only_views: [raw]`), add **Fix 1** (`configs/preprocessing/lee_mask_deskewed.yaml` — deskewed inscribed Lee ROI, winner of `runs/rtx6000-scratch-roi` wave 1) or **Fix 2** (`configs/preprocessing/roi_table.yaml` — SHA-256-verified offline SAM/morph ROI table) under `overrides.preprocessing` in the study YAML before `--mode plan`.
+- **Protocols (`configs/base.yaml`):** Person-disjoint splits (`datasets/prepared/manifest.csv` unchanged), `fv_usm` (`1st_session -> 2nd_session`), `thu` (`Train -> Test`), primary `target_fmr: 0.01` + secondary `extra_target_fmrs: [0.001]` (see [`docs/fmr.md`](../docs/fmr.md)), disjoint validation selection/calibration (`validation_calibration_fraction: 0.5`).
 - **Training (`configs/base.yaml` + `configs/experiments/shvit_s1.yaml`):**
   - `max_epochs: 300`, `warmup_epochs: 10`, `triplet_warmup_epochs: 15`, `lr_scheduler: cosine`, `min_lr_ratio: 0.01`
   - `no_weight_decay_1d: true`, `batch_mixing: mixed_databases`, `scratch_drop_path_rate: 0.1`
@@ -120,11 +124,11 @@ Group the 75 runs from `$STUDY/study.json` by cost so paired workers finish toge
 
 | Bucket | Runs | Packing | PBS select | Walltime (`JOB_MAX_WALL_HOURS`) |
 | --- | ---: | --- | --- | --- |
-| `25% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=4gb` | `03:30:00` (`2.8`) |
-| `50% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=4gb` | `05:00:00` (`4.0`) |
-| `100% / 224 px` (core + matched) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=4gb` | `07:30:00` (`6.0`) |
-| `100% / 288 px` (resolution) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=4gb` | `12:00:00` (`9.6`) |
-| `deit_patch8` (`100% / 224 px`, 784 tokens) | 3 | **1 / GPU** (3 jobs) | `ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=4gb` | `09:00:00` (`7.2`) |
+| `25% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `03:30:00` (`2.8`) |
+| `50% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `05:00:00` (`4.0`) |
+| `100% / 224 px` (core + matched) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `07:30:00` (`6.0`) |
+| `100% / 288 px` (resolution) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `12:00:00` (`9.6`) |
+| `deit_patch8` (`100% / 224 px`, 784 tokens) | 3 | **1 / GPU** (3 jobs) | `ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `09:00:00` (`7.2`) |
 
 > **Why `deit_patch8` is 1 per GPU:** 784-token self-attention uses roughly 4× the attention activation memory of 196-token models; running each seed solo on a `>=24 GB` GPU avoids OOM completely. All other 72 runs safely run **2 per GPU** with `gpu_mem=16gb` (224 px) or `24gb` (288 px).
 
@@ -139,7 +143,7 @@ To avoid idle gaps between phases, chain dependent PBS jobs automatically with `
 
 ### Submission Pattern (per pair)
 ```bash
-qsub -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=4gb \
+qsub -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb \
      -l walltime=07:30:00 -N tr-pair-01 \
      -v "JOB_MODE=train,JOB_MAX_WALL_HOURS=6.0,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,JOB_RUN_ID_1=$ID1,JOB_RUN_ID_2=$ID2" \
      jobs/experiments-pair.pbs
@@ -211,7 +215,7 @@ qsub -l select=1:ncpus=4:mem=12gb:scratch_local=2gb \
 ## Step 8: Single Final Held-Out Test (GPU — Run ONCE)
 
 ```bash
-qsub -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=4gb \
+qsub -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb \
      -l walltime=08:00:00 -N vein-final-test \
      -v "JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
      jobs/experiments.pbs

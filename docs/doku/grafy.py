@@ -1,14 +1,19 @@
-"""Regenerate paper figures from the aggregate report and an artificial image."""
+"""Regenerate paper figures from the aggregate report and validation samples."""
 import argparse
 import csv
+import json
+import os
 from pathlib import Path
 from statistics import mean
 import sys
+from tempfile import TemporaryDirectory
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -19,6 +24,22 @@ MODELS = {
     "shvit_s1": ("SHViT-S1", "#55458b", "^"),
 }
 SEEDS = {"42", "67", "69"}
+
+SAMPLE_PATHS = {
+    "finger_vein_database": "val/finger_vein_database__4__left_index/raw__unspecified__dbe4199ad7e3b92bcf33.bmp",
+    "mmcbnu": "val/mmcbnu__4__L_Middle/ROIs__unspecified__cf99897b1a9697a6e3f5.bmp",
+    "fv_usm": "val/fv_usm__23__1/extractedvein__1st_session__93cb8db22418c7f3baa0.jpg",
+    "thu": "val/thu__178__unspecified/FV2__Test__f266368f2b19fe8a7377.bmp",
+}
+
+DEFAULT_STUDY_CKPTS = (
+    ROOT / "runs/metacentrum-2026-11-24/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein/runs"
+)
+TRAINED_CKPTS = {
+    "deit_tiny": DEFAULT_STUDY_CKPTS / "deit_tiny-d7c6e6a08c811cd8/best.pt",
+    "shvit_s1": DEFAULT_STUDY_CKPTS / "shvit_s1-d5739b25323b4bdc/best.pt",
+    "convnext_femto": DEFAULT_STUDY_CKPTS / "convnext_femto-1b641f8c2a657ae1/best.pt",
+}
 
 
 def read_report(path):
@@ -64,7 +85,7 @@ def plot_data(metrics):
                              values, s=7, color=color, alpha=0.38, zorder=4)
         prettify(axis)
         axis.set(title=name, xticks=fractions, ylim=(35, 102), xlim=(17, 108))
-    axes[0].set_ylabel("Rank‑1 [%]")
+    axes[0].set_ylabel("Rank-1 [%]")
     figure.supxlabel("Share of training subjects [%]", y=0.145, fontsize=9)
     figure.legend(
         [Line2D([], [], color=".25"), Line2D([], [], color=".25", linestyle="--")],
@@ -100,84 +121,231 @@ def plot_occlusion(rows):
     plt.close(figure)
 
 
-def synthetic_sample():
-    import numpy as np
-    from PIL import Image, ImageDraw, ImageFilter
-
-    width, height = 320, 128
-    y, x = np.mgrid[:height, :width]
-    center = 65 + 4 * np.sin(x / 62)
-    body = np.exp(-(((y - center) / (39 - 6 * x / width)) ** 4 + ((x - 151) / 156) ** 8))
-    veins = Image.new("L", (width, height))
-    draw = ImageDraw.Draw(veins)
-    for points, thickness in [
-        ([(10, 67), (49, 58), (88, 68), (124, 60), (163, 66), (213, 55), (245, 59), (277, 52), (307, 56)], 4),
-        ([(48, 58), (73, 44), (108, 36), (137, 40), (162, 33)], 2),
-        ([(88, 68), (115, 83), (151, 85), (176, 94), (213, 89), (238, 78), (273, 75)], 3),
-        ([(163, 66), (184, 50), (221, 39), (259, 42), (293, 38)], 2),
-        ([(213, 55), (230, 68), (249, 71), (276, 85), (300, 79)], 2),
-    ]:
-        draw.line(points, fill=150, width=thickness, joint="curve")
-    dark = np.asarray(veins.filter(ImageFilter.GaussianBlur(1.15)), dtype=float)
-    rng = np.random.default_rng(42)
-    pixels = 40 + (149 + 16 * np.cos(x / 53) - dark) * body + rng.normal(0, 2.3, (height, width))
-    return Image.fromarray(np.clip(pixels, 0, 255).astype("uint8"))
+def _tensor_to_display(tensor, preprocessing):
+    mean_v = np.asarray(preprocessing["mean"], dtype=np.float32)[:, None, None]
+    std_v = np.asarray(preprocessing["std"], dtype=np.float32)[:, None, None]
+    img = tensor.detach().cpu().numpy() * std_v + mean_v
+    return np.clip(img.mean(axis=0), 0.0, 1.0)
 
 
-def plot_maps():
-    import os
-    from tempfile import TemporaryDirectory
+def plot_dataset_roi(data_root: Path):
+    """Illustrate all four raw datasets, ROI extraction (Fix 1 vs Fix 2), and horizontal letterboxing."""
+    from PIL import Image
 
-    import numpy as np
+    sys.path.insert(0, str(ROOT))
+    from src.config import load_config
+    from src.lee_mask import lee_deskewed_roi
+    from src.preprocessing import prepare_image, resolve_preprocessing
+    from src.roi_table import image_roi_key
+
+    figure, axes = plt.subplots(2, 4, figsize=(7.2, 3.1))
+
+    # Row 1: Original samples across all 4 databases
+    row1_specs = [
+        ("finger_vein_database", "SDUMLA-HMT\n(raw, 320x240)"),
+        ("mmcbnu", "MMCBNU-6000\n(ROIs, 128x60)"),
+        ("fv_usm", "FV-USM\n(extractedvein, 100x300)"),
+        ("thu", "THU-FVFDT\n(FV2, 100x200)"),
+    ]
+    for axis, (db, title) in zip(axes[0], row1_specs):
+        with Image.open(data_root / SAMPLE_PATHS[db]) as img:
+            gray = img.convert("L")
+            axis.imshow(np.asarray(gray), cmap="gray", vmin=0, vmax=255)
+        axis.set_title(title, fontsize=7.6, pad=3)
+        axis.set_xticks([])
+        axis.set_yticks([])
+
+    # Row 2: Standardization steps on SDUMLA-HMT raw + final letterboxed input
+    raw_path = data_root / SAMPLE_PATHS["finger_vein_database"]
+    with Image.open(raw_path) as img:
+        raw_gray = img.convert("L")
+
+    # Panel (1, 0): Raw SDUMLA-HMT with Fix 1 deskewed LeeMask crop outline
+    crop_f1, angle_f1, _ = lee_deskewed_roi(np.asarray(raw_gray))
+    deskewed_f1 = raw_gray.rotate(angle_f1, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=0)
+    axes[1, 0].imshow(np.asarray(deskewed_f1), cmap="gray", vmin=0, vmax=255)
+    x0, y0, x1, y1 = crop_f1
+    axes[1, 0].add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, edgecolor="#e05a2b", linewidth=1.3))
+    axes[1, 0].set_title(f"SDUMLA-HMT deskewed\n({angle_f1:+.1f} deg) + ROI box", fontsize=7.5, pad=3)
+
+    # Panel (1, 1): Fix 1 Deskewed LeeMask crop
+    roi_f1 = deskewed_f1.crop(crop_f1)
+    axes[1, 1].imshow(np.asarray(roi_f1), cmap="gray", vmin=0, vmax=255)
+    axes[1, 1].set_title(f"Fix 1: Deskewed LeeMask\n({roi_f1.width}x{roi_f1.height} px)", fontsize=7.5, pad=3)
+
+    # Panel (1, 2): Fix 2 SlimSAM crop (fallback to repo ROI table if needed)
+    sam_table_path = ROOT / "runs/rtx6000-scratch-roi/finger_vein_roi_table.json"
+    if not sam_table_path.is_file():
+        sam_table_path = ROOT / "configs/preprocessing/finger_vein_roi_table.json"
+    sam_entries = json.loads(sam_table_path.read_text(encoding="utf-8"))["entries"]
+    ent = sam_entries[image_roi_key(raw_gray)]
+    deskewed_f2 = raw_gray.rotate(float(ent["angle_degrees"]), resample=Image.Resampling.BICUBIC, expand=False, fillcolor=0)
+    roi_f2 = deskewed_f2.crop(ent["crop_ltrb"])
+    axes[1, 2].imshow(np.asarray(roi_f2), cmap="gray", vmin=0, vmax=255)
+    axes[1, 2].set_title(f"Fix 2: SlimSAM ROI\n({roi_f2.width}x{roi_f2.height} px)", fontsize=7.5, pad=3)
+
+    # Panel (1, 3): Final 224x224 horizontal letterboxed tensor (FV-USM rotated 90 deg CCW)
+    cfg = load_config(ROOT / "configs/experiments/deit_tiny.yaml")
+    prep = resolve_preprocessing(cfg["model"], cfg["preprocessing"])
+    with Image.open(data_root / SAMPLE_PATHS["fv_usm"]) as fv_img:
+        tensor, mask, geom = prepare_image(fv_img, prep, view="extractedvein")
+    disp = _tensor_to_display(tensor, prep)
+    # Show letterbox padding distinctly as dark slate vs content
+    canvas = np.where(mask[0].numpy(), disp, 0.14)
+    axes[1, 3].imshow(canvas, cmap="gray", vmin=0, vmax=1)
+    left, top, _, _ = geom["padding_ltrb"]
+    rw, rh = geom["resized_size"]
+    axes[1, 3].add_patch(Rectangle((left, top), rw, rh, fill=False, edgecolor="#256b70", linestyle="--", linewidth=1.1))
+    axes[1, 3].set_title("FV-USM horizontal\n224x224 letterbox + mask", fontsize=7.5, pad=3)
+
+    for axis in axes[1]:
+        axis.set_xticks([])
+        axis.set_yticks([])
+
+    figure.subplots_adjust(left=0.015, right=0.985, top=0.88, bottom=0.02, wspace=0.14, hspace=0.38)
+    figure.savefig(OUTPUT / "dataset-roi.pdf", dpi=240)
+    plt.close(figure)
+
+
+def plot_occlusion_examples(data_root: Path):
+    """Show clean vs block and scattered occlusion applied strictly inside the content mask."""
+    from PIL import Image
+
+    sys.path.insert(0, str(ROOT))
+    from src.config import load_config
+    from src.occlusion import RectangleOcclusion
+    from src.preprocessing import prepare_image, resolve_preprocessing
+
+    cfg = load_config(ROOT / "configs/experiments/deit_tiny.yaml")
+    prep = resolve_preprocessing(cfg["model"], cfg["preprocessing"])
+    sample_path = data_root / SAMPLE_PATHS["mmcbnu"]
+    with Image.open(sample_path) as img:
+        clean_tensor, mask, geom = prepare_image(img, prep, view="ROIs")
+
+    left, top, _, _ = geom["padding_ltrb"]
+    rw, rh = geom["resized_size"]
+
+    specs = [
+        ("Clean probe\n(0% occluded)", None),
+        ("Single block\n(25% of content)", RectangleOcclusion(25.0, 1, seed=42)),
+        ("Five scattered\n(25% of content)", RectangleOcclusion(25.0, 5, seed=42)),
+        ("Single block\n(40% of content)", RectangleOcclusion(40.0, 1, seed=42)),
+    ]
+
+    figure, axes = plt.subplots(1, 4, figsize=(7.2, 1.95))
+    for axis, (title, occ) in zip(axes, specs):
+        t = clean_tensor.clone()
+        if occ is not None:
+            occ.apply(t, mask, geom, "paper-occlusion-demo", placement=0)
+            occluded = (t.abs().sum(dim=0) == 0) & mask[0]
+        else:
+            occluded = np.zeros(mask[0].shape, dtype=bool)
+        disp = _tensor_to_display(t, prep)
+        rgb = np.stack([disp, disp, disp], axis=-1)
+        # Distinguish letterbox padding (dark slate) from zeroed occlusion (warm muted tint)
+        pad = ~mask[0].numpy()
+        rgb[pad] = np.array([0.13, 0.16, 0.20])
+        occ_np = occluded.numpy() if hasattr(occluded, "numpy") else occluded
+        rgb[occ_np] = np.array([0.82, 0.36, 0.20])
+        axis.imshow(rgb)
+        axis.add_patch(Rectangle((left, top), rw, rh, fill=False, edgecolor="#4ba3a8", linestyle="--", linewidth=0.9))
+        axis.set_title(title, fontsize=7.8, pad=3)
+        axis.set_xticks([])
+        axis.set_yticks([])
+
+    figure.subplots_adjust(left=0.015, right=0.985, top=0.81, bottom=0.03, wspace=0.10)
+    figure.savefig(OUTPUT / "okluzia-ukazka.pdf", dpi=240)
+    plt.close(figure)
+
+
+def plot_maps(data_root: Path):
+    """Generate explanation overlays on a real finger-vein sample using trained checkpoints."""
+    from PIL import Image
     import torch
 
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     sys.path.insert(0, str(ROOT))
+    from src.checkpoints import load_model
     from src.config import load_config
-    from src.explain import attention_maps, save_overlay
+    from src.explain import attention_maps, save_overlay, score_maps
     from src.models import build_model
     from src.preprocessing import prepare_image
-    from PIL import Image
 
     torch.manual_seed(42)
     torch.set_num_threads(2)
-    image = synthetic_sample()
-    figure, axes = plt.subplots(3, 1, figsize=(3.48, 3.0))
-    axes[0].imshow(image, cmap="gray", vmin=0, vmax=255)
-    axes[0].set_title("Synthetic image", loc="left", fontsize=8.5)
+
+    # Use a crisp MMCBNU validation finger + a second acquisition of the same finger as gallery target
+    probe_path = data_root / SAMPLE_PATHS["mmcbnu"]
+    same_finger_dir = probe_path.parent
+    gallery_candidates = sorted(p for p in same_finger_dir.glob("*.bmp") if p.name != probe_path.name)
+    gallery_path = gallery_candidates[0] if gallery_candidates else probe_path
+
+    with Image.open(probe_path) as probe_img:
+        probe_gray = probe_img.convert("L")
+    with Image.open(gallery_path) as gal_img:
+        gal_gray = gal_img.convert("L")
+
+    figure, axes = plt.subplots(2, 2, figsize=(3.48, 2.25))
+    axes[0, 0].imshow(np.asarray(probe_gray), cmap="gray", vmin=0, vmax=255)
+    axes[0, 0].set_title("MMCBNU validation probe", loc="left", fontsize=7.8, pad=2.5)
+
+    panel_specs = [
+        (axes[0, 1], "deit_tiny", "DeiT-Tiny: CLS rollout", "attention"),
+        (axes[1, 0], "shvit_s1", "SHViT-S1: incoming attn.", "attention"),
+        (axes[1, 1], "convnext_femto", "ConvNeXt: Grad x Input", "score"),
+    ]
+
     with TemporaryDirectory() as temporary:
-        sample = Path(temporary) / "synthetic.png"
-        image.save(sample)
-        for axis, name, title in zip(axes[1:], ("deit_tiny", "shvit_s1"), ("DeiT: CLS rollout", "SHViT: incoming attention")):
-            config = load_config(ROOT / "configs/experiments" / f"{name}.yaml")
-            model = build_model(config["model"], preprocessing=config["preprocessing"]).eval()
-            tensor, mask, geometry = prepare_image(image, model.preprocessing)
-            _, maps, _ = attention_maps(model, tensor[None], content_masks=mask[None])
+        for axis, name, title, mode in panel_specs:
+            ckpt = TRAINED_CKPTS[name]
+            if ckpt.is_file():
+                model, _ = load_model(ckpt, device="cpu")
+            else:
+                cfg = load_config(ROOT / "configs/experiments" / f"{name}.yaml")
+                model = build_model(cfg["model"], preprocessing=cfg["preprocessing"]).eval()
+            tensor, mask, geom = prepare_image(probe_gray, model.preprocessing, view="ROIs")
+            if mode == "attention":
+                _, maps, _ = attention_maps(model, tensor[None], content_masks=mask[None])
+            else:
+                gal_tensor, _, _ = prepare_image(gal_gray, model.preprocessing, view="ROIs")
+                with torch.inference_mode():
+                    target = model.encode(gal_tensor[None])
+                maps = score_maps(model, tensor[None], target, content_masks=mask[None])
+                # Gently clip extreme single-pixel gradient spikes at p98 for print readability.
+                p98 = torch.quantile(maps.flatten(), 0.98).clamp_min(1e-8)
+                maps = maps.clamp(max=p98)
             if not torch.isfinite(maps).all() or maps.amax() <= maps.amin():
-                raise ValueError(f"Invalid attention map for {name}")
-            output = Path(temporary) / f"{name}.png"
-            save_overlay(sample, maps[0], mask, geometry, output)
-            with Image.open(output) as overlay:
+                raise ValueError(f"Invalid explanation map for {name}")
+            out_png = Path(temporary) / f"{name}.png"
+            save_overlay(probe_path, maps[0], mask, geom, out_png)
+            with Image.open(out_png) as overlay:
                 axis.imshow(np.asarray(overlay))
-            axis.set_title(title, loc="left", fontsize=8.5)
-    for axis in axes:
+            axis.set_title(title, loc="left", fontsize=7.8, pad=2.5)
+
+    for axis in axes.ravel():
         axis.set_axis_off()
-    figure.subplots_adjust(left=0.01, right=0.99, top=0.92, bottom=0.01, hspace=0.44)
+    figure.subplots_adjust(left=0.01, right=0.99, top=0.91, bottom=0.01, wspace=0.06, hspace=0.28)
     figure.savefig(OUTPUT / "mapy-pozornosti.pdf", dpi=240)
     plt.close(figure)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, default=ROOT / "runs/final-2026-11-25/report")
-    parser.add_argument("--maps", action="store_true", help="also run the two pinned ImageNet models from the local HF cache")
+    parser.add_argument("--report", type=Path, default=ROOT / "runs/finalne-vysledky/report")
+    parser.add_argument("--data-root", type=Path, default=ROOT / "datasets/prepared")
+    parser.add_argument("--maps", action="store_true", help="regenerate attention/attribution maps")
+    parser.add_argument("--examples", action="store_true", help="regenerate dataset/ROI and occlusion example figures")
+    parser.add_argument("--all", action="store_true", help="regenerate all figures")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     plt.rcParams.update({"font.size": 9, "pdf.fonttype": 42})
     plot_data(read_report(args.report / "metrics.csv"))
     plot_occlusion(read_report(args.report / "occlusion.csv"))
-    if args.maps:
-        plot_maps()
+    if args.examples or args.all:
+        plot_dataset_roi(args.data_root)
+        plot_occlusion_examples(args.data_root)
+    if args.maps or args.all:
+        plot_maps(args.data_root)
 
 
 if __name__ == "__main__":
