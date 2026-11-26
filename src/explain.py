@@ -148,12 +148,17 @@ def save_overlay(image_path, ranking, content, geometry, output):
     with Image.open(image_path) as original:
         original = ImageOps.exif_transpose(original).convert("RGB")
     crop = geometry.get("crop_ltrb")
+    deskew = float(geometry.get("deskew_degrees", 0.0))
     if crop is None:
         heat = heat.resize(original.size, Image.Resampling.BILINEAR)
+        if deskew != 0.0:
+            heat = heat.rotate(-deskew, resample=Image.Resampling.BILINEAR, expand=False, fillcolor=0)
     else:
         x0, y0, x1, y1 = crop
         overlay_mask = Image.new("L", original.size)
         overlay_mask.paste(heat.resize((x1 - x0, y1 - y0), Image.Resampling.BILINEAR), (x0, y0))
+        if deskew != 0.0:
+            overlay_mask = overlay_mask.rotate(-deskew, resample=Image.Resampling.BILINEAR, expand=False, fillcolor=0)
         heat = overlay_mask
     tint = Image.new("RGB", original.size, (255, 88, 16))
     Image.composite(tint, original, heat.point(lambda value: value * 0.65)).save(Path(output))

@@ -65,13 +65,18 @@ def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_outp
     allowed_keys = {
         "output", "filter_height", "filter_width", "min_edge_strength", "min_valid_fraction",
         "background_gain", "polarity", "horizontal_trim", "edge_percentile", "vertical_inset",
-        "only_views",
+        "only_views", "deskew", "max_deskew_degrees", "target_aspect",
     }
     if not isinstance(value, dict) or value.keys() - allowed_keys:
         raise ValueError(f"{key_path} must contain known LeeMask options")
     output = value.get("output", default_output)
     if output not in ("crop", "mask"):
         raise ValueError(f"{key_path}.output must be 'crop' or 'mask'")
+    deskew = value.get("deskew", False)
+    if type(deskew) is not bool:
+        raise ValueError(f"{key_path}.deskew must be true or false")
+    if deskew and output != "crop":
+        raise ValueError(f"{key_path}.deskew requires output='crop'")
     if output == "mask":
         defaults = {"filter_height": 4, "filter_width": 40, "min_edge_strength": .02,
                     "min_valid_fraction": .8, "background_gain": 0.0}
@@ -82,9 +87,15 @@ def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_outp
         defaults = {"output": "crop", "filter_height": 4, "filter_width": 40,
                     "min_edge_strength": .015, "min_valid_fraction": .75,
                     "polarity": "bright_foreground", "horizontal_trim": 0.08,
-                    "edge_percentile": 85.0, "vertical_inset": 0.04,
+                    "edge_percentile": 70.0 if deskew else 85.0,
+                    "vertical_inset": 0.01 if deskew else 0.04,
                     "only_views": ["raw"]}
+        if deskew:
+            defaults["deskew"] = True
+            defaults["max_deskew_degrees"] = 25.0
         settings = {**defaults, **value}
+        if not deskew:
+            settings.pop("deskew", None)
     height, width = settings["filter_height"], settings["filter_width"]
     if type(height) is not int or height < 2 or height % 2:
         raise ValueError(f"{key_path}.filter_height must be a positive even integer")
@@ -116,6 +127,19 @@ def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_outp
         if type(number) not in (int, float) or not math.isfinite(number) or not 50 <= number <= 100:
             raise ValueError(f"Invalid {key_path}.edge_percentile; expected a value in [50, 100]")
         settings["edge_percentile"] = float(number)
+    if "max_deskew_degrees" in settings:
+        number = settings["max_deskew_degrees"]
+        if type(number) not in (int, float) or not math.isfinite(number) or not 0 < number <= 45:
+            raise ValueError(f"Invalid {key_path}.max_deskew_degrees; expected a value in (0, 45]")
+        settings["max_deskew_degrees"] = float(number)
+    if "target_aspect" in settings:
+        aspect = settings["target_aspect"]
+        if aspect is None:
+            settings.pop("target_aspect")
+        else:
+            if type(aspect) not in (int, float) or not math.isfinite(aspect) or not 0.5 <= aspect <= 10.0:
+                raise ValueError(f"Invalid {key_path}.target_aspect; expected a value in [0.5, 10.0]")
+            settings["target_aspect"] = float(aspect)
     if "only_views" in settings:
         views = settings["only_views"]
         if views is not None:
@@ -126,13 +150,46 @@ def _lee_mask_settings(value, *, key_path="preprocessing.lee_mask", default_outp
     return settings
 
 
+def _roi_table_settings(value, *, key_path="preprocessing.roi_table"):
+    if value is None:
+        return None
+    allowed_keys = {"path", "sha256", "only_views", "fallback"}
+    if not isinstance(value, dict) or value.keys() - allowed_keys:
+        raise ValueError(f"{key_path} must contain known ROI table options")
+    path = value.get("path")
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"{key_path}.path must be a nonempty string")
+    from src.roi_table import load_roi_table_metadata
+
+    portable_path, file_sha256, _ = load_roi_table_metadata(path)
+    if "sha256" in value and value["sha256"] != file_sha256:
+        raise ValueError(
+            f"{key_path}.sha256 mismatch for {portable_path}: expected {value['sha256']}, got {file_sha256}"
+        )
+    fallback = value.get("fallback", "deskewed_lee")
+    if fallback not in ("deskewed_lee", "none"):
+        raise ValueError(f"{key_path}.fallback must be 'deskewed_lee' or 'none'")
+    only_views = value.get("only_views", ["raw"])
+    if only_views is not None:
+        if (not isinstance(only_views, (list, tuple)) or not only_views
+                or any(not isinstance(v, str) or not v for v in only_views)):
+            raise ValueError(f"{key_path}.only_views must be null or a nonempty list of view names")
+        only_views = list(only_views)
+    return {
+        "path": portable_path,
+        "sha256": file_sha256,
+        "only_views": only_views,
+        "fallback": fallback,
+    }
+
+
 def resolve_preprocessing(model_config: dict, options: dict | None = None) -> dict:
     weights = timm.get_pretrained_cfg(model_config["timm_name"])
     settings = {"version": 1, "mean": list(weights.mean), "std": list(weights.std),
                 "interpolation": weights.interpolation, "input_size": model_config["input_size"],
                 "grayscale": "repeat_three_channels", "resize": "aspect_ratio_letterbox", "padding_value": 0.0}
     options = options or {}
-    unknown = options.keys() - (settings.keys() | {"augmentation", "orientation", "roi", "intensity", "lee_mask"})
+    unknown = options.keys() - (settings.keys() | {"augmentation", "orientation", "roi", "intensity", "lee_mask", "roi_table"})
     if unknown:
         raise ValueError(f"Unsupported preprocessing options: {sorted(unknown)}")
     for key, expected in settings.items():
@@ -148,23 +205,37 @@ def resolve_preprocessing(model_config: dict, options: dict | None = None) -> di
     # Preserve legacy mask semantics when loading older checkpoints that stored lee_mask without output.
     legacy_output = "mask" if isinstance(raw_lee, dict) and "output" not in raw_lee else "crop"
     masking = _lee_mask_settings(raw_lee, default_output=legacy_output)
+    roi_table = _roi_table_settings(options.get("roi_table"))
     if roi == "auto":
         masking = _lee_mask_settings({}, key_path="preprocessing.roi", default_output="crop")
+        roi_table = None
     elif isinstance(roi, dict):
-        if roi.get("mode") != "auto":
-            raise ValueError("preprocessing.roi mapping requires mode: auto")
-        sub = {key: value for key, value in roi.items() if key != "mode"}
-        default_out = "mask" if ("background_gain" in sub and "output" not in sub) else "crop"
-        masking = _lee_mask_settings(sub, key_path="preprocessing.roi", default_output=default_out)
+        mode = roi.get("mode")
+        if mode == "auto":
+            sub = {key: value for key, value in roi.items() if key != "mode"}
+            default_out = "mask" if ("background_gain" in sub and "output" not in sub) else "crop"
+            masking = _lee_mask_settings(sub, key_path="preprocessing.roi", default_output=default_out)
+            roi_table = None
+        elif mode == "table":
+            sub = {key: value for key, value in roi.items() if key != "mode"}
+            roi_table = _roi_table_settings(sub, key_path="preprocessing.roi")
+            masking = None
+        else:
+            raise ValueError("preprocessing.roi mapping requires mode: auto or table")
     elif "roi" in options and roi is None:
         masking = None
+        roi_table = None
     else:
         fixed = _roi_box(roi)
         if fixed is not None:
             settings["roi"] = fixed
+            masking = None
+            roi_table = None
     # Keep the recorded form of the transform and its fingerprint stable.
     if masking is not None:
         settings["lee_mask"] = masking
+    if roi_table is not None:
+        settings["roi_table"] = roi_table
     intensity = _intensity_settings(options.get("intensity"))
     if intensity is not None:
         settings["intensity"] = intensity
@@ -217,14 +288,84 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
                 math.ceil(right * original_width), math.ceil(bottom * original_height)]
         image = image.crop(crop)
     masking = preprocessing.get("lee_mask")
+    roi_table_cfg = preprocessing.get("roi_table")
     finger = None
     lee_applied = False
     lee_fg_fraction = None
     lee_skipped_view = False
-    if masking is not None:
+    deskew_degrees = 0.0
+    roi_table_info = None
+    if roi_table_cfg is not None:
+        only_views = roi_table_cfg.get("only_views")
+        if view is not None and only_views is not None and view not in only_views:
+            roi_table_info = {"applied": False, "foreground_fraction": None, "skipped_view": view}
+        else:
+            from src.roi_table import image_roi_key, load_roi_table
+
+            table = load_roi_table(roi_table_cfg["path"], roi_table_cfg.get("sha256"))
+            entry = table.get(image_roi_key(image))
+            if entry is not None:
+                angle = float(entry["angle_degrees"])
+                if angle != 0.0:
+                    image = image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=0)
+                    deskew_degrees = angle
+                x0, y0, x1, y1 = entry["crop_ltrb"]
+                if x1 > image.width or y1 > image.height:
+                    raise ValueError(f"ROI table crop {entry['crop_ltrb']} exceeds image size {image.size}")
+                crop = [x0, y0, x1, y1]
+                image = image.crop(crop)
+                roi_table_info = {
+                    "applied": True,
+                    "foreground_fraction": entry["foreground_fraction"],
+                    "source": "table",
+                }
+            elif roi_table_cfg.get("fallback") == "deskewed_lee":
+                from src.lee_mask import lee_deskewed_roi
+
+                auto_crop, angle, fg = lee_deskewed_roi(np.asarray(image))
+                if auto_crop is not None:
+                    if angle != 0.0:
+                        image = image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=0)
+                        deskew_degrees = angle
+                    crop = list(auto_crop)
+                    image = image.crop(crop)
+                    roi_table_info = {
+                        "applied": True,
+                        "foreground_fraction": fg,
+                        "source": "fallback_lee_deskewed",
+                    }
+                else:
+                    roi_table_info = {"applied": False, "foreground_fraction": None, "source": "fallback_miss"}
+            else:
+                roi_table_info = {"applied": False, "foreground_fraction": None, "source": "miss"}
+    elif masking is not None:
         only_views = masking.get("only_views")
         if view is not None and only_views is not None and view not in only_views:
             lee_skipped_view = True
+        elif masking.get("output", "mask") == "crop" and masking.get("deskew"):
+            from src.lee_mask import lee_deskewed_roi
+
+            auto_crop, angle, lee_fg_fraction = lee_deskewed_roi(
+                np.asarray(image),
+                filter_height=masking["filter_height"],
+                filter_width=masking["filter_width"],
+                min_edge_strength=masking["min_edge_strength"],
+                min_valid_fraction=masking["min_valid_fraction"],
+                polarity=masking.get("polarity", "bright_foreground"),
+                horizontal_trim=masking.get("horizontal_trim", 0.08),
+                edge_percentile=masking.get("edge_percentile", 70.0),
+                vertical_inset=masking.get("vertical_inset", 0.01),
+                max_deskew_degrees=masking.get("max_deskew_degrees", 25.0),
+                target_aspect=masking.get("target_aspect"),
+            )
+            if auto_crop is not None:
+                lee_applied = True
+                if angle != 0.0:
+                    image = image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=0)
+                    deskew_degrees = angle
+                ox, oy = (crop[0], crop[1]) if crop is not None else (0, 0)
+                crop = [ox + auto_crop[0], oy + auto_crop[1], ox + auto_crop[2], oy + auto_crop[3]]
+                image = image.crop(auto_crop)
         elif masking.get("output", "mask") == "crop":
             from src.lee_mask import lee_inscribed_roi
 
@@ -238,6 +379,7 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
                 horizontal_trim=masking.get("horizontal_trim", 0.08),
                 edge_percentile=masking.get("edge_percentile", 85.0),
                 vertical_inset=masking.get("vertical_inset", 0.04),
+                target_aspect=masking.get("target_aspect"),
             )
             if auto_crop is not None:
                 lee_applied = True
@@ -316,6 +458,8 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
                 "photometric": {"brightness": brightness, "contrast": contrast}}
     if crop is not None:
         geometry["crop_ltrb"] = crop
+    if deskew_degrees != 0.0:
+        geometry["deskew_degrees"] = deskew_degrees
     if rotated_horizontal:
         geometry["rotated_horizontal"] = True
     if masking is not None:
@@ -323,6 +467,8 @@ def prepare_image(image: Image.Image, preprocessing: dict, *, training=False, ge
         if lee_skipped_view:
             lee_info["skipped_view"] = view
         geometry["lee_mask"] = lee_info
+    if roi_table_info is not None:
+        geometry["roi_table"] = roi_table_info
     return tensor, mask, geometry
 
 

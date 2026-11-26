@@ -1,0 +1,9 @@
+# Fix 2: Offline segmentation deskewed inscribed ROI lookup table.
+# Generated once via scripts/build_roi_table.py (SAM zero-shot or morphological backend)
+# and verified via SHA-256 at load time so training/eval remain 100% deterministic & offline.
+preprocessing:
+  roi:
+    mode: table
+    path: configs/preprocessing/finger_vein_roi_table.json
+    only_views: [raw]
+    fallback: deskewed_lee

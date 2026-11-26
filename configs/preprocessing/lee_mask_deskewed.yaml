@@ -1,0 +1,11 @@
+# Fix 1: Deskewed LeeMask inscribed interior ROI crop.
+# Aligns tilted fingers along their centerline before cropping strictly inside finger edges.
+# Runs on raw captures only (skips already-cropped ROI views like MMCBNU/FV-USM/THU).
+preprocessing:
+  roi:
+    mode: auto
+    deskew: true
+    edge_percentile: 70.0
+    vertical_inset: 0.01
+    horizontal_trim: 0.08
+    max_deskew_degrees: 25.0

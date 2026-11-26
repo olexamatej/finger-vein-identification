@@ -12,9 +12,10 @@ from src.checkpoints import load_model
 from src.config import PROJECT_ROOT, load_config
 from src.explain import save_overlay
 from src.extraction import encode_images
-from src.lee_mask import lee_inscribed_roi, lee_mask
+from src.lee_mask import lee_deskewed_roi, lee_inscribed_roi, lee_mask, mask_to_deskewed_roi
 from src.models import build_model
 from src.preprocessing import prepare_image, preprocessing_id
+from src.roi_table import image_roi_key
 
 
 class LeeMaskTests(unittest.TestCase):
@@ -192,6 +193,118 @@ class LeeMaskTests(unittest.TestCase):
             save_overlay(src_path, torch.ones(4, 4), mask_h, geom_h, out_path)
             with Image.open(out_path) as ov:
                 self.assertEqual(ov.size, portrait.size)
+
+    def test_fix1_deskewed_lee_recovers_tilt_and_increases_interior_height(self):
+        # Construct a synthetic bright finger tilted downward (+10 deg) inside a dark frame.
+        base = np.full((160, 260), 15, dtype=np.uint8)
+        base[52:108, :] = 180
+        tilted = np.asarray(
+            Image.fromarray(base, mode="L").rotate(-10.0, resample=Image.Resampling.BILINEAR, fillcolor=15)
+        )
+        axis_crop, _ = lee_inscribed_roi(tilted, edge_percentile=85.0, vertical_inset=0.04)
+        deskew_crop, angle, frac = lee_deskewed_roi(tilted, edge_percentile=70.0, vertical_inset=0.01)
+        self.assertIsNotNone(axis_crop)
+        self.assertIsNotNone(deskew_crop)
+        # Finger tilted downward left-to-right requires positive CCW deskew angle near +10 deg.
+        self.assertAlmostEqual(angle, 10.0, delta=2.0)
+        axis_h = axis_crop[3] - axis_crop[1]
+        deskew_h = deskew_crop[3] - deskew_crop[1]
+        self.assertGreater(deskew_h, axis_h + 15)
+        self.assertGreater(frac, 0.25)
+        # Preset config loads cleanly, changes preprocessing_id, records deskew_degrees, and renders overlay.
+        model_cfg = PROJECT_ROOT / "configs/experiments/deit_tiny.yaml"
+        preset = PROJECT_ROOT / "configs/preprocessing/lee_mask_deskewed.yaml"
+        prep = load_config(model_cfg, overlays=[preset])["preprocessing"]
+        self.assertTrue(prep["lee_mask"]["deskew"])
+        self.assertEqual(prep["lee_mask"]["edge_percentile"], 70.0)
+        self.assertNotEqual(preprocessing_id(prep), preprocessing_id(load_config(model_cfg)["preprocessing"]))
+        img = Image.fromarray(tilted, mode="L")
+        tensor, content, geom = prepare_image(img, prep, view="raw")
+        self.assertTrue(geom["lee_mask"]["applied"])
+        self.assertAlmostEqual(geom["deskew_degrees"], angle, places=2)
+        self.assertGreater(int(content.sum()), 0)
+        # Aspect ratio clamp trims width without expanding outside finger.
+        clamped_crop, _, _ = lee_deskewed_roi(tilted, target_aspect=2.0)
+        self.assertLessEqual((clamped_crop[2] - clamped_crop[0]) / (clamped_crop[3] - clamped_crop[1]), 2.05)
+        with TemporaryDirectory() as tmp:
+            src_path, out_path = Path(tmp) / "tilted.png", Path(tmp) / "ov.png"
+            img.save(src_path)
+            save_overlay(src_path, torch.ones(4, 4), content, geom, out_path)
+            with Image.open(out_path) as ov:
+                self.assertEqual(ov.size, img.size)
+
+    def test_fix2_mask_geometry_and_roi_table_lookup_sha_and_fallback(self):
+        import json
+
+        base = np.full((160, 260), 15, dtype=np.uint8)
+        base[50:110, :] = 180
+        tilted = np.asarray(
+            Image.fromarray(base, mode="L").rotate(-8.0, resample=Image.Resampling.BILINEAR, fillcolor=15)
+        )
+        # Build a noisy mask with a background blob and an internal hole.
+        mask = tilted > 100
+        mask[5:15, 5:20] = True
+        mask[76:84, 120:140] = False
+        rec = mask_to_deskewed_roi(mask)
+        self.assertIsNotNone(rec)
+        self.assertAlmostEqual(rec["angle_degrees"], 8.0, delta=2.0)
+        self.assertGreaterEqual(rec["mask_purity"], 0.98)
+
+        img = Image.fromarray(tilted, mode="L")
+        unseen = Image.fromarray(base, mode="L")
+        with TemporaryDirectory() as tmp:
+            table_path = Path(tmp) / "roi_table.json"
+            payload = {"version": 1, "entries": {image_roi_key(img): rec}}
+            table_path.write_text(json.dumps(payload), encoding="utf-8")
+
+            model_cfg = PROJECT_ROOT / "configs/experiments/deit_tiny.yaml"
+            cfg = load_config(model_cfg, {
+                "model": {"initialization": "scratch", "embedding_dim": 8},
+                "preprocessing": {
+                    "roi": {"mode": "table", "path": str(table_path), "only_views": ["raw"], "fallback": "deskewed_lee"},
+                    "augmentation": {"enabled": False},
+                },
+            })
+            prep = cfg["preprocessing"]
+            self.assertIn("roi_table", prep)
+            self.assertNotIn("lee_mask", prep)
+            self.assertNotEqual(preprocessing_id(prep), preprocessing_id(load_config(model_cfg)["preprocessing"]))
+
+            # Hit on raw view applies deskew + crop from table.
+            t_hit, m_hit, g_hit = prepare_image(img, prep, view="raw")
+            self.assertEqual(g_hit["roi_table"]["source"], "table")
+            self.assertTrue(g_hit["roi_table"]["applied"])
+            self.assertEqual(g_hit["crop_ltrb"], rec["crop_ltrb"])
+            self.assertAlmostEqual(g_hit["deskew_degrees"], rec["angle_degrees"], places=3)
+
+            # Non-raw view is skipped untouched.
+            t_skip, _, g_skip = prepare_image(img, prep, view="ROIs")
+            self.assertFalse(g_skip["roi_table"]["applied"])
+            self.assertEqual(g_skip["roi_table"]["skipped_view"], "ROIs")
+            self.assertNotIn("crop_ltrb", g_skip)
+
+            # Unseen raw image triggers deskewed_lee fallback.
+            _, _, g_fb = prepare_image(unseen, prep, view="raw")
+            self.assertEqual(g_fb["roi_table"]["source"], "fallback_lee_deskewed")
+            self.assertTrue(g_fb["roi_table"]["applied"])
+
+            # Checkpoint save/load round-trips roi_table and matches direct encode_images.
+            ckpt_path = Path(tmp) / "ckpt.pt"
+            img_path = Path(tmp) / "probe.png"
+            img.save(img_path)
+            model = build_model(cfg["model"], preprocessing=prep)
+            torch.save({"config": cfg, "model": model.state_dict()}, ckpt_path)
+            loaded, _ = load_model(ckpt_path)
+            encoded = encode_images(loaded, [img_path])
+            self.assertEqual(encoded["geometry"][0], g_hit)
+            with torch.inference_mode():
+                torch.testing.assert_close(encoded["embeddings"], loaded.encode(t_hit[None]))
+
+            # Modifying the table invalidates the recorded SHA-256.
+            table_path.write_text(json.dumps({"version": 1, "entries": {image_roi_key(img): {**rec, "angle_degrees": 0.0}}}),
+                                  encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sha256"):
+                load_config(model_cfg, {"preprocessing": {"roi_table": prep["roi_table"]}})
 
 
 if __name__ == "__main__":
