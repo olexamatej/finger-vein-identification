@@ -1,53 +1,53 @@
-# MetaCentrum Execution Plan — Full 81-Run Finger-Vein Study (2 Models / GPU Job)
+# MetaCentrum Execution Plan — Full 81-Run ROI-Standardized Finger-Vein Study
 
-This runbook is for executing the complete, locked 81-run study on MetaCentrum from `origin/master` (commit `a2efe85` or later, which enforces full node-local `$SCRATCHDIR` compute + stage-out in all PBS scripts).
+This runbook executes the complete, locked **81-run study** on MetaCentrum from `origin/master` with **Fix 1 (`Deskewed LeeMask`) enabled by default** in `configs/base.yaml` and **strict node-local `$SCRATCHDIR` compute + stage-out** enforced across all PBS scripts.
 
 > **Mandatory `$SCRATCHDIR` Policy:** Read [`jobs/README.md`](README.md#mandatory-scratchdir-compute-policy-do-not-compute-on-storagebrno2) and [`AGENTS.md`](../AGENTS.md) before submitting any job. Never compute, write per-epoch checkpoints, or stream logs directly on `/path/to/storage`. All bundled PBS scripts (`jobs/experiments-pair.pbs`, `jobs/experiments.pbs`, `jobs/train.pbs`, `jobs/evaluate.pbs`) stage inputs and checkpoints into `$SCRATCHDIR`, `cd "$SCRATCHDIR"`, sync finished artifacts back to `/storage` once on exit via trap, and call `clean_scratch`. Always request `scratch_local=10gb` for training/paired GPU jobs (`6gb` for single-run evaluation).
 >
-> **Study history note:** The pre-ROI MetaCentrum wave in `runs/studies/finger-vein-2026-final` (54/75 runs trained, 17/75 validated; see `runs/final-2026-control/`) was cancelled before completion to adopt the full `$SCRATCHDIR` PBS policy and ROI standardization on raw `finger_vein_database` captures. Preserve `runs/studies/finger-vein-2026-final` as a pre-ROI baseline and launch the next full wave in a fresh study directory (e.g., `runs/studies/finger-vein-2026-roi`).
+> **Preserved baselines (DO NOT overwrite):**
+> - `runs/finalne-vysledky/` — original 78-run archived study.
+> - `runs/studies/finger-vein-2026-final/` — pre-ROI MetaCentrum wave (54/75 trained, 17/75 validated).
+> - Launch the new ROI-standardized study in **`STUDY=runs/studies/finger-vein-2026-roi`**.
 
-## Locked Scientific & Training Configuration (Already on `master`)
+---
 
-- **Preprocessing (`configs/base.yaml` + ROI presets):** `orientation: horizontal` (all 4 DBs horizontal), `intensity: none` (`local_norm` off, validated by A/B), mild augmentation (`rotation_degrees: 5.0`, `translation_fraction: 0.05`, `brightness: 0.05`, `contrast: 0.0`). Default `roi` is `null`; for an ROI-standardized study on raw `finger_vein_database` captures (`only_views: [raw]`), add **Fix 1** (`configs/preprocessing/lee_mask_deskewed.yaml` — deskewed inscribed Lee ROI, winner of `runs/rtx6000-scratch-roi` wave 1) or **Fix 2** (`configs/preprocessing/roi_table.yaml` — SHA-256-verified offline SAM/morph ROI table) under `overrides.preprocessing` in the study YAML before `--mode plan`.
-- **Protocols (`configs/base.yaml`):** Person-disjoint splits (`datasets/prepared/manifest.csv` unchanged), `fv_usm` (`1st_session -> 2nd_session`), `thu` (`Train -> Test`), primary `target_fmr: 0.01` + secondary `extra_target_fmrs: [0.001]` (see [`docs/fmr.md`](../docs/fmr.md)), disjoint validation selection/calibration (`validation_calibration_fraction: 0.5`).
-- **Training (`configs/base.yaml` + `configs/experiments/shvit_s1.yaml`):**
+## Locked Scientific & Training Configuration (Already Default on `master`)
+
+- **Preprocessing (`configs/base.yaml`):**
+  - `orientation: horizontal` (rotates portrait `fv_usm` and `thu` 90° CCW to match landscape DBs).
+  - **`roi` (Fix 1 — Deskewed LeeMask, active by default):** `mode: auto`, `deskew: true`, `edge_percentile: 70.0`, `vertical_inset: 0.01`, `horizontal_trim: 0.08`, `max_deskew_degrees: 25.0`, `only_views: [raw]` (standardizes raw `finger_vein_database` captures; skips already-cropped `mmcbnu`, `fv_usm`, `thu`).
+  - `intensity: none`, mild training-only augmentation (`rotation_degrees: 5.0`, `translation_fraction: 0.05`, `brightness: 0.05`, `contrast: 0.0`).
+- **Protocols (`configs/base.yaml`):** Person-disjoint splits (`datasets/prepared/manifest.csv`), `fv_usm` (`1st_session -> 2nd_session`), `thu` (`Train -> Test`), primary `target_fmr: 0.01` + secondary `extra_target_fmrs: [0.001]` (see [`docs/fmr.md`](../docs/fmr.md)), disjoint validation selection/calibration (`validation_calibration_fraction: 0.5`).
+- **Training (`configs/base.yaml` + model YAMLs):**
   - `max_epochs: 300`, `warmup_epochs: 10`, `triplet_warmup_epochs: 15`, `lr_scheduler: cosine`, `min_lr_ratio: 0.01`
   - `no_weight_decay_1d: true`, `batch_mixing: mixed_databases`, `scratch_drop_path_rate: 0.1`
   - `backbone_lr: 0.0001` (`0.00025` for `shvit_s1`), `head_lr: 0.0005`, `scratch_lr: 0.0008`
-  - Per-epoch validation logs `fnmr`, `fmr`, `eer`, and `rank1`.
+  - **Precision guardrail:** `deit_tiny` and `shvit_s1` use `amp_dtype: float16`; **`convnext_femto` and `convnext_matched` use `amp_dtype: bfloat16`** (NEVER override ConvNeXt to `float16` — it overflows on epoch 1!).
 - **Study Matrix (`configs/studies/finger_vein.yaml`):**
-  - **75 ready runs:** 54 core + 9 resolution (`288 px`) + 9 `convnext_matched` (scratch) + 3 `deit_patch8` (`224 px`, 784 tokens).
+  - **75 ready runs:** 54 core (`3 models × 2 inits × 3 fractions × 3 seeds`) + 9 resolution (`288 px`, ImageNet, 100%) + 9 `convnext_matched` (scratch, 25/50/100%) + 3 `deit_patch8` (`224 px`, ImageNet, 100%).
   - **6 pending width runs (`d=128, 512`):** added by `--mode select` after validation finishes on the initial 75 runs (**81 runs total**).
   - **18 occlusion analyses** + **9 explanation-deletion analyses** (both `closed` and `open`).
 
 ---
 
-## Step 0: Sync Checkout & Verify Environment on MetaCentrum
+## Step 0: Sync Checkout & Offline-Verify HF Cache on Login Node
 
 ```bash
 ssh xsajko01@skirit.metacentrum.cz
-cd /path/to/storage   # or create a fresh checkout on /storage
+cd /path/to/storage
 git fetch origin && git checkout master && git pull --ff-only origin master
-git log -n 3 --oneline   # verify >= 701d366 and jobs/experiments-pair.pbs exists
+git log -n 3 --oneline   # verify Deskewed LeeMask default + $SCRATCHDIR PBS commits
 klist                    # refresh Kerberos ticket with kinit if needed
-```
 
-Verify `.venv-cuda` (PyTorch CUDA + `timm` + `scipy` + `matplotlib` + `yaml`), cached Hugging Face weights (`.cache/huggingface`), and `datasets/prepared/manifest.csv` are present. Do **not** overwrite the archived old study directory; use a brand-new study directory:
-
-```bash
-STUDY=runs/studies/finger-vein-2026-final
+STUDY=runs/studies/finger-vein-2026-roi
 JOB_PYTHON=$PWD/.venv-cuda/bin/python
+export HF_HOME="$PWD/.cache/huggingface"
+mkdir -p "$HF_HOME" runs
 ```
 
 ### Step 0b: Pre-Cache & Offline-Verify All 3 ImageNet Checkpoints (MANDATORY!)
 
-To prevent Hugging Face HTTP 429 rate limits, missing compute-node internet, or parallel cache-write races when 2 models start on 1 GPU, **pre-download and verify all 3 pinned ImageNet models on the login node BEFORE submitting any PBS job**:
-
 ```bash
-export HF_HOME="$PWD/.cache/huggingface"
-mkdir -p "$HF_HOME"
-
-# 1. Download all 3 pinned ImageNet models + patch-8 adaptation inputs into shared HF_HOME
 "$JOB_PYTHON" - <<'PY'
 from src.config import load_config
 from src.models import build_model
@@ -59,10 +59,9 @@ for path in (
 ):
     cfg = load_config(path)
     m = build_model(cfg["model"], preprocessing=cfg["preprocessing"])
-    print("CACHED:", cfg["model"]["name"], "rev=", m.checkpoint_revision)
+    print("CACHED:", cfg["model"]["name"], "roi_deskew=", cfg["preprocessing"]["lee_mask"]["deskew"], "rev=", m.checkpoint_revision)
 PY
 
-# 2. Verify 100% offline loading (including deit_patch8 bilinear transfer)
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$JOB_PYTHON" - <<'PY'
 from src.config import load_config
 from src.models import build_model
@@ -75,20 +74,18 @@ for path, overlays in (
 ):
     cfg = load_config(path, {"model": {"initialization": "imagenet"}}, overlays=overlays)
     m = build_model(cfg["model"], preprocessing=cfg["preprocessing"])
-    print("OFFLINE OK:", cfg["model"]["name"], "patch=", cfg["model"]["kwargs"].get("patch_size"), "rev=", m.checkpoint_revision)
+    print("OFFLINE OK:", cfg["model"]["name"], "patch=", cfg["model"]["kwargs"].get("patch_size"), "amp=", cfg["training"]["amp_dtype"])
 PY
 ```
 
-`jobs/experiments-pair.pbs` defaults to `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` so compute nodes never touch the network for weights. Also pass `HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface` to `jobs/experiments.pbs` submissions!
-
 ---
 
-## Step 1: Create CUDA Study Manifest & Run `plan` (CPU)
+## Step 1: Generate CUDA Study Manifest & Run `plan`
 
-Generate `runs/meta-study-final.yaml` from `configs/studies/finger_vein.yaml` adding CUDA runtime settings sized for **2 concurrent runs per 8-CPU / 1-GPU job** (`num_threads: 2`, `num_workers: 2`, `persistent_workers: true`, `pin_memory: true`):
+Create `runs/meta-study-roi.yaml` from `configs/studies/finger_vein.yaml` (it inherits Fix 1 `Deskewed LeeMask` automatically from `configs/base.yaml`):
 
 ```bash
-python3 - <<'PY'
+"$JOB_PYTHON" - <<'PY'
 import yaml
 from pathlib import Path
 
@@ -100,143 +97,142 @@ spec.setdefault("overrides", {}).setdefault("runtime", {}).update({
     "persistent_workers": True,
     "pin_memory": True,
 })
-Path("runs/meta-study-final.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
-print("Wrote runs/meta-study-final.yaml")
+Path("runs/meta-study-roi.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+print("Wrote runs/meta-study-roi.yaml")
 PY
 
-qsub -l select=1:ncpus=4:mem=8gb:scratch_local=2gb \
-     -l walltime="$(bash jobs/walltime.sh 00:20:00)" \
-     -N vein-plan \
-     -v "JOB_MODE=plan,JOB_MANIFEST=runs/meta-study-final.yaml,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
+# Give plan 01:00:00 walltime (hashing 16,924 manifest files on NFS can exceed 20 min)
+qsub -l select=1:ncpus=4:mem=8gb:scratch_local=4gb \
+     -l walltime=01:00:00 \
+     -N vein-roi-plan \
+     -v "JOB_MODE=plan,JOB_MANIFEST=runs/meta-study-roi.yaml,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
      jobs/experiments.pbs
 ```
 
-Verify `$STUDY/study.json` exists and reports **75 ready runs + 6 pending embedding runs**.
+Wait for `vein-roi-plan` (`Exit_status = 0`) and verify `$STUDY/study.json` reports **75 ready runs + 6 pending embedding runs** and `preprocessing.lee_mask.deskew == true`.
 
 ---
 
-## Step 2: Train Initial 75 Runs (2 Models per GPU Job via `jobs/experiments-pair.pbs`)
+## Step 2 & Step 3: Train Initial 75 Runs (2 Models / GPU) + Auto-Chained Validation
 
-Observed pilot speeds at `100% / 224 px` are `6–12 s/epoch` (~30–60 min for 300 epochs single-run; ~45–95 min when 2 models share 1 GPU).
+### Resource & Walltime Buckets (Sized from Observed MetaCentrum Speeds to Finish in 1 Shot!)
 
-### Smart Pairing & Resource Buckets
-Group the 75 runs from `$STUDY/study.json` by cost so paired workers finish together without OOM:
+> **Lesson from previous MetaCentrum wave:** Earlier `03:30 / 05:00 / 07:30` walltimes cut off slow Turing nodes mid-training (especially `ConvNeXt`, which falls back to FP32 on `compute_75` Turing GPUs). Use the generous walltimes below (all strictly `< 24:00:00`) and request **`gpu_cap=compute_80`** for **ConvNeXt** buckets so ConvNeXt runs in native **BF16** (2.5–3× faster on A4000/A40/A100/L40/H100).
 
-| Bucket | Runs | Packing | PBS select | Walltime (`JOB_MAX_WALL_HOURS`) |
-| --- | ---: | --- | --- | --- |
-| `25% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `03:30:00` (`2.8`) |
-| `50% / 224 px` (all models) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `05:00:00` (`4.0`) |
-| `100% / 224 px` (core + matched) | 21 | **2 / GPU** (11 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `07:30:00` (`6.0`) |
-| `100% / 288 px` (resolution) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `12:00:00` (`9.6`) |
-| `deit_patch8` (`100% / 224 px`, 784 tokens) | 3 | **1 / GPU** (3 jobs) | `ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `09:00:00` (`7.2`) |
+| Bucket | Runs | Packing | PBS `select` | Train Walltime (`JOB_MAX_WALL_HOURS`) | Chained Val Walltime |
+| --- | ---: | --- | --- | --- | --- |
+| `25% / 224 px` (DeiT + SHViT) | 12 | **2 / GPU** (6 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `06:00:00` (`4.8`) | `02:30:00` |
+| `25% / 224 px` (ConvNeXt Femto + Matched) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_80:scratch_local=10gb` | `06:00:00` (`4.8`) | `02:30:00` |
+| `50% / 224 px` (DeiT + SHViT) | 12 | **2 / GPU** (6 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `10:00:00` (`8.0`) | `02:30:00` |
+| `50% / 224 px` (ConvNeXt Femto + Matched) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_80:scratch_local=10gb` | `10:00:00` (`8.0`) | `02:30:00` |
+| `100% / 224 px` (DeiT + SHViT) | 12 | **2 / GPU** (6 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb` | `15:00:00` (`12.0`) | `06:00:00` *(incl. occlusion/explain)* |
+| `100% / 224 px` (ConvNeXt Femto + Matched) | 9 | **2 / GPU** (5 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_80:scratch_local=10gb` | `15:00:00` (`12.0`) | `06:00:00` *(incl. occlusion/explain)* |
+| `100% / 288 px` (DeiT + SHViT) | 6 | **2 / GPU** (3 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `18:00:00` (`14.4`) | `03:00:00` |
+| `100% / 288 px` (ConvNeXt Femto) | 3 | **2 / GPU** (2 jobs) | `ncpus=8:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_80:scratch_local=10gb` | `18:00:00` (`14.4`) | `03:00:00` |
+| `deit_patch8` (`100% / 224 px`, 784 tokens) | 3 | **1 / GPU** (3 jobs) | `ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb` | `12:00:00` (`9.6`) | `03:00:00` |
 
-> **Why `deit_patch8` is 1 per GPU:** 784-token self-attention uses roughly 4× the attention activation memory of 196-token models; running each seed solo on a `>=24 GB` GPU avoids OOM completely. All other 72 runs safely run **2 per GPU** with `gpu_mem=16gb` (224 px) or `24gb` (288 px).
+**Total Wave 1 submission:** **41 GPU train jobs + 41 `afterok`-chained GPU validation jobs** (75 runs total).
 
-### Chaining Subsequent Phases Automatically (`-W depend=afterok:...`)
+### Submission Pattern (Every Pair Auto-Chains Its Validation)
 
-To avoid idle gaps between phases, chain dependent PBS jobs automatically with `-W depend=afterok:<id1>:<id2>:...`:
-1. Chain **Step 3 (val evaluation pairs)** directly onto each corresponding **Step 2 (training pair)** job ID (`-W depend=afterok:$train_job_id`) so validation starts immediately after each pair finishes!
-2. Chain **Step 4 (`--mode select`)** onto all 75 validation job IDs (`-W depend=afterok:${val_ids[*]}`).
-3. After `select` produces `$STUDY/embedding-selection.json`, submit the **6 embedding-width runs** (3 train pairs) with their **3 validation pairs** chained via `afterok`, plus **Step 6 (matched single-GPU benchmark)** and **Step 7 (pre-test report)**.
-4. Once `warnings.json == []` is confirmed, submit **Step 8 (`--mode evaluate --split test --final-test`)** with **Step 9 (final `--mode report`)** chained directly via `-W depend=afterok:$final_test_job_id`!
-5. If any training job stops at walltime (`stopping.json` reason `wall_deadline`) or fails, resubmit only those incomplete run IDs (completed runs with `trained.json` are skipped automatically) and complete the remaining chain until **all 81 runs have train + val + test + benchmark + final report with `warnings.json == []`**.
-
-### Submission Pattern (per pair)
 ```bash
-qsub -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb \
-     -l walltime=07:30:00 -N tr-pair-01 \
-     -v "JOB_MODE=train,JOB_MAX_WALL_HOURS=6.0,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,JOB_RUN_ID_1=$ID1,JOB_RUN_ID_2=$ID2" \
-     jobs/experiments-pair.pbs
+# 1. Submit training pair (runs 100% in $SCRATCHDIR, stages back once on exit)
+TR_ID=$(qsub -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb \
+     -l walltime=15:00:00 -N tr-roi-01 \
+     -v "JOB_MODE=train,JOB_MAX_WALL_HOURS=12.0,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,JOB_RUN_ID_1=$ID1,JOB_RUN_ID_2=$ID2,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface" \
+     jobs/experiments-pair.pbs)
+
+# 2. Chain validation pair immediately onto TR_ID
+VA_ID=$(qsub -W "depend=afterok:$TR_ID" \
+     -l select=1:ncpus=8:mem=24gb:ngpus=1:gpu_mem=16gb:gpu_cap=compute_75:scratch_local=10gb \
+     -l walltime=06:00:00 -N va-roi-01 \
+     -v "JOB_MODE=evaluate,JOB_SPLIT=val,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,JOB_RUN_ID_1=$ID1,JOB_RUN_ID_2=$ID2,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface" \
+     jobs/experiments-pair.pbs)
 ```
 
-> **Resume safety:** If any run hits `JOB_MAX_WALL_HOURS`, it writes `latest.pt` cleanly; simply resubmit the unfinished run IDs and completed runs (`trained.json`) are skipped automatically.
-> **Early health check:** After the first `100% / 224 px` pair completes, inspect `history.json` to confirm `SHViT-S1 ImageNet` > `93%` Rank-1, `DeiT-Tiny ImageNet` > `97%`, and `DeiT-Tiny Scratch` converged cleanly (`loss < 0.1` by ep 300).
+> **Note for solo `deit_patch8` jobs:** pass `JOB_THREADS=4` and omit `JOB_RUN_ID_2` (with `ncpus=4:gpu_mem=24gb`).
+> **Early health check:** After the first `100% / 224 px` pair finishes, verify `SHViT-S1 Scratch` > `94%` Rank-1 / `< 5%` FNMR, `DeiT-Tiny ImageNet` > `96%` Rank-1, and `ConvNeXt` logs `precision: bfloat16` (NOT `float16`!).
+> **Resume safety:** If any run hits `JOB_MAX_WALL_HOURS`, `jobs/experiments-pair.pbs` stages `latest.pt` back to `/storage` automatically on exit; resubmit only unfinished run IDs (`trained.json` runs are skipped automatically).
 
 ---
 
-## Step 3: Validation Evaluation on Initial 75 Runs (2 Models / GPU Job)
-
-Once all 75 runs have `trained.json`, run `JOB_MODE=evaluate,JOB_SPLIT=val` in pairs using `jobs/experiments-pair.pbs`:
-- **Clean-only runs (57 runs):** pair 2 per GPU (`walltime=01:30:00`).
-- **Analysis runs (18 occlusion + 9 explanation runs):** pair 2 per GPU (`walltime=04:00:00`, `gpu_mem=16gb`).
-- Exports `calibration.json` (both `FMR = 1%` and `0.1%`), `val-closed.json`, `val-open.json` (with open-set FPIR–DIR curves), `scores/*.pt`, and `occlusion-val-*.json` / `explanations-val-*.json`.
-
----
-
-## Step 4: Embedding-Width Selection (CPU)
+## Step 4: Embedding-Width Selection (CPU — Chain onto All 41 Val Jobs)
 
 ```bash
-qsub -l select=1:ncpus=4:mem=8gb:scratch_local=2gb \
-     -l walltime="$(bash jobs/walltime.sh 00:20:00)" \
-     -N vein-select \
-     -v "JOB_MODE=select,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
+qsub -l select=1:ncpus=4:mem=8gb:scratch_local=4gb \
+     -l walltime=00:45:00 \
+     -N vein-roi-select \
+     -v "JOB_MODE=select,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface" \
      jobs/experiments.pbs
 ```
 
-Check `$STUDY/embedding-selection.json` to see which `(model, initialization)` won and list the **6 newly added width run IDs** (`d=128`, `d=512`, 3 seeds each).
+Verify `$STUDY/embedding-selection.json` adds **6 new width runs** (`d=128` and `d=512`, 3 seeds each → **81 runs total**).
 
 ---
 
-## Step 5: Train & Validate the 6 Embedding-Width Runs (3 Paired GPU Jobs)
+## Step 5: Train & Validate the 6 Embedding-Width Runs (3 Paired GPU Jobs + 3 Chained Val Pairs)
 
-1. Submit **3 paired GPU jobs** (`jobs/experiments-pair.pbs`, `JOB_MODE=train`, `walltime=07:30:00`, `JOB_MAX_WALL_HOURS=6.0`) for the 6 new run IDs.
-2. Once all 6 have `trained.json`, submit **3 paired GPU jobs** (`JOB_MODE=evaluate,JOB_SPLIT=val`, `walltime=01:30:00`) for those 6 run IDs.
+Submit **3 paired GPU jobs** (`jobs/experiments-pair.pbs`, `JOB_MODE=train`, `walltime=15:00:00`, `JOB_MAX_WALL_HOURS=12.0`, `gpu_cap=compute_75`, `scratch_local=10gb`) for the 6 new run IDs, each chained via `-W depend=afterok:$TR_ID` to its validation pair (`JOB_MODE=evaluate,JOB_SPLIT=val`, `walltime=02:30:00`).
 
 ---
 
 ## Step 6: Matched Inference Benchmark (1 Single GPU Job — Includes Fused SHViT BN)
 
-Benchmark all full-data retained checkpoints (`data_fraction == 1.0`, `224 px` + `288 px` + `deit_patch8` + width variants) on **one single GPU allocation** so every timing shares identical hardware/driver/clock cohort. Pick one fixed validation image path (never a test image!):
+Run all full-data retained checkpoints (`data_fraction == 1.0`: `224 px`, `288 px`, `deit_patch8`, and width variants) on **one single GPU allocation** so all latencies share identical hardware/driver/clock cohort:
 
 ```bash
-PROBE_IMG=$(python3 -c 'import csv; print("datasets/prepared/" + next(r["path"] for r in csv.DictReader(open("datasets/prepared/manifest.csv")) if r["split"]=="val" and r["database"]=="fv_usm"))')
+PROBE_IMG=$("$JOB_PYTHON" -c 'import csv; print("datasets/prepared/" + next(r["path"] for r in csv.DictReader(open("datasets/prepared/manifest.csv")) if r["split"]=="val" and r["database"]=="fv_usm"))')
+
+qsub -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_80:scratch_local=10gb \
+     -l walltime=02:30:00 \
+     -N vein-roi-bench \
+     -v "JOB_MODE=benchmark,JOB_OUTPUT=$STUDY,JOB_IMAGE=$PROBE_IMG,JOB_WARMUP=30,JOB_ITERATIONS=200,JOB_PYTHON=$JOB_PYTHON,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface" \
+     jobs/experiments.pbs
 ```
 
-Run `scripts/reproduce_results.py --mode benchmark --output "$STUDY" --image "$PROBE_IMG" --device cuda:0 --precision fp32 --warmup 30 --iterations 200` (passing all retained `--run-id` flags in a single PBS GPU job, `walltime=02:00:00`, `gpu_mem=16gb`). Verify `SHViT-S1` latency JSONs include `"fused_bn"` (`fused_layers: 73`).
+Verify `SHViT-S1` latency JSONs include `"fused_bn"` (`fused_layers: 73`).
 
 ---
 
 ## Step 7: Pre-Test Validation Report & Sanity Gate (CPU)
 
 ```bash
-qsub -l select=1:ncpus=4:mem=12gb:scratch_local=2gb \
-     -l walltime="$(bash jobs/walltime.sh 00:45:00)" \
-     -N vein-val-report \
+qsub -l select=1:ncpus=4:mem=12gb:scratch_local=4gb \
+     -l walltime=01:00:00 \
+     -N vein-roi-valrep \
      -v "JOB_MODE=report,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
      jobs/experiments.pbs
 ```
 
-**Mandatory gate before touching test:**
-- `$STUDY/report/warnings.json` MUST be `[]` (all 81 runs trained, all 81 validated closed+open, all 18 occlusion + 9 explanation val analyses complete).
-- Spot-check `$STUDY/report/summary.csv` and `operating-points-summary.csv` (`Rank-1`, `FNMR`, `FMR`, `EER`, `DIR`, `FPIR`).
+**Mandatory gate before touching `test`:**
+- `$STUDY/report/warnings.json` **MUST be `[]`** (all 81 runs trained, all 81 validated closed+open, all 18 occlusion + 9 explanation val analyses complete).
+- Spot-check `$STUDY/report/summary.csv` and `operating-points-summary.csv` (`Rank-1`, `FNMR @ 1% & 0.1% FMR`, `FMR`, `EER`, `DIR`, `FPIR`).
 
 ---
 
 ## Step 8: Single Final Held-Out Test (GPU — Run ONCE)
 
 ```bash
-qsub -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_75:scratch_local=10gb \
-     -l walltime=08:00:00 -N vein-final-test \
-     -v "JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
-     jobs/experiments.pbs
+TEST_ID=$(qsub -l select=1:ncpus=4:mem=24gb:ngpus=1:gpu_mem=24gb:gpu_cap=compute_80:scratch_local=10gb \
+     -l walltime=10:00:00 \
+     -N vein-roi-test \
+     -v "JOB_MODE=evaluate,JOB_SPLIT=test,JOB_FINAL_TEST=1,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON,HF_HUB_OFFLINE=1,TRANSFORMERS_OFFLINE=1,HF_HOME=$PWD/.cache/huggingface" \
+     jobs/experiments.pbs)
 ```
 
-*(Never pass `JOB_RUN_ID` for test; `reproduce_results.py` freezes `final-test.json` and scores all 81 checkpoints + occlusion/explanations on `test-closed` and `test-open` using the locked validation calibrations.)*
+*(Never pass `JOB_RUN_ID` for test; `reproduce_results.py` freezes `final-test.json` and scores all 81 checkpoints + occlusion/explanations on `test-closed` and `test-open` using locked validation thresholds.)*
 
 ---
 
-## Step 9: Final Report & Sync Back to Local Workspace
+## Step 9: Final Report (Auto-Chained onto Step 8) & Sync Back Locally
 
 ```bash
-qsub -l select=1:ncpus=4:mem=12gb:scratch_local=2gb \
-     -l walltime="$(bash jobs/walltime.sh 00:45:00)" \
-     -N vein-final-report \
+qsub -W "depend=afterok:$TEST_ID" \
+     -l select=1:ncpus=4:mem=12gb:scratch_local=4gb \
+     -l walltime=01:00:00 \
+     -N vein-roi-report \
      -v "JOB_MODE=report,JOB_OUTPUT=$STUDY,JOB_PYTHON=$JOB_PYTHON" \
      jobs/experiments.pbs
 ```
 
-Verify `$STUDY/report/` contains:
-- `runs.csv`, `metrics.csv`, `summary.csv`, `operating-points.csv`, `operating-points-summary.csv`, `paired-deltas.csv`, `occlusion.csv`, `explanations.csv`, `latency.csv`, `latency-summary.csv`, `provenance.csv`, `warnings.json` (`[]`)
-- Cleaned figures: `core/matched/resolution/embedding-{val,test}-{closed,open}-{rank1,fnmr,fmr,eer,dir,fpir}.png`, `roc/det/cmc/fpir-dir-*.png`, `occlusion-*.png`, `explanation-*.png`, `latency-*.png`.
-
-Copy `$STUDY/report/` (plus `study.json`, `embedding-selection.json`, `final-test.json`) back locally for final documentation & thesis figures.
+Verify `$STUDY/report/warnings.json == []` and sync `$STUDY/report/`, `study.json`, `embedding-selection.json`, and `final-test.json` back locally for final thesis tables & figures.

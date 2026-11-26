@@ -108,6 +108,14 @@ tracking:
 
 preprocessing:
   orientation: horizontal  # none | horizontal (rotate portrait ROIs 90 deg CCW to match landscape DBs)
+  roi:
+    mode: auto
+    deskew: true
+    edge_percentile: 70.0
+    vertical_inset: 0.01
+    horizontal_trim: 0.08
+    max_deskew_degrees: 25.0
+    only_views: [raw]  # Standardize raw finger_vein_database captures; keep pre-cropped ROI DBs untouched.
   augmentation:
     enabled: true  # Training manifest loader only; validation/inference stay deterministic.
     rotation_degrees: 5.0

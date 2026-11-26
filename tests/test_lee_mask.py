@@ -57,13 +57,16 @@ class LeeMaskTests(unittest.TestCase):
 
     def test_fallback_keeps_the_unmasked_input_and_identity_override_is_compatible(self):
         config_path = PROJECT_ROOT / "configs/experiments/deit_tiny.yaml"
-        base = load_config(config_path)["preprocessing"]
+        base = load_config(config_path, {"preprocessing": {"roi": None}})["preprocessing"]
         disabled = load_config(config_path, {"preprocessing": {"lee_mask": {"background_gain": 1}}})["preprocessing"]
         legacy_mask = load_config(config_path, {"preprocessing": {"lee_mask": {}}})["preprocessing"]
         auto_crop = load_config(config_path, {"preprocessing": {"roi": "auto"}})["preprocessing"]
+        default_deskew = load_config(config_path)["preprocessing"]
         self.assertEqual(base, disabled)
+        self.assertTrue(default_deskew["lee_mask"]["deskew"])
         self.assertNotEqual(preprocessing_id(base), preprocessing_id(legacy_mask))
         self.assertNotEqual(preprocessing_id(base), preprocessing_id(auto_crop))
+        self.assertNotEqual(preprocessing_id(base), preprocessing_id(default_deskew))
         self.assertNotEqual(preprocessing_id(legacy_mask), preprocessing_id(auto_crop))
         for invalid in (True, {"filter_height": 3}, {"filter_width": 0},
                         {"min_edge_strength": 0}, {"min_valid_fraction": 1.1},
@@ -75,7 +78,7 @@ class LeeMaskTests(unittest.TestCase):
                 load_config(config_path, {"preprocessing": {"lee_mask": invalid}})
         for image in (Image.new("L", (126, 60), 90), Image.new("L", (18, 5), 90)):
             unmasked, content, _ = prepare_image(image, base)
-            for settings in (legacy_mask, auto_crop):
+            for settings in (legacy_mask, auto_crop, default_deskew):
                 prepared, prepared_content, geometry = prepare_image(image, settings)
                 torch.testing.assert_close(prepared, unmasked, rtol=0, atol=0)
                 torch.testing.assert_close(prepared_content, content)
@@ -98,12 +101,13 @@ class LeeMaskTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "preprocessing.roi"):
             load_config(model, {"preprocessing": {"roi": {"mode": "auto", "filter_height": 3}}})
         disabled = load_config(model, {"preprocessing": {"roi": None}}, overlays=[preset])
-        self.assertEqual(disabled["preprocessing"], load_config(model)["preprocessing"])
+        self.assertNotIn("lee_mask", disabled["preprocessing"])
+        self.assertEqual(disabled["preprocessing"], load_config(model, {"preprocessing": {"roi": None}})["preprocessing"])
         # View gating: raw is cropped, pre-cropped ROIs are skipped untouched.
         pixels = np.full((120, 200), 15, dtype=np.uint8)
         pixels[30:90, :] = 180
         image = Image.fromarray(pixels)
-        base = load_config(model)["preprocessing"]
+        base = load_config(model, {"preprocessing": {"roi": None}})["preprocessing"]
         base_tensor, base_mask, _ = prepare_image(image, base)
         roi_tensor, roi_mask, roi_geom = prepare_image(image, automatic, view="ROIs")
         torch.testing.assert_close(roi_tensor, base_tensor, rtol=0, atol=0)
@@ -211,13 +215,14 @@ class LeeMaskTests(unittest.TestCase):
         deskew_h = deskew_crop[3] - deskew_crop[1]
         self.assertGreater(deskew_h, axis_h + 15)
         self.assertGreater(frac, 0.25)
-        # Preset config loads cleanly, changes preprocessing_id, records deskew_degrees, and renders overlay.
+        # Preset config matches base default, differs from roi: None, records deskew_degrees, and renders overlay.
         model_cfg = PROJECT_ROOT / "configs/experiments/deit_tiny.yaml"
         preset = PROJECT_ROOT / "configs/preprocessing/lee_mask_deskewed.yaml"
         prep = load_config(model_cfg, overlays=[preset])["preprocessing"]
         self.assertTrue(prep["lee_mask"]["deskew"])
         self.assertEqual(prep["lee_mask"]["edge_percentile"], 70.0)
-        self.assertNotEqual(preprocessing_id(prep), preprocessing_id(load_config(model_cfg)["preprocessing"]))
+        self.assertEqual(preprocessing_id(prep), preprocessing_id(load_config(model_cfg)["preprocessing"]))
+        self.assertNotEqual(preprocessing_id(prep), preprocessing_id(load_config(model_cfg, {"preprocessing": {"roi": None}})["preprocessing"]))
         img = Image.fromarray(tilted, mode="L")
         tensor, content, geom = prepare_image(img, prep, view="raw")
         self.assertTrue(geom["lee_mask"]["applied"])

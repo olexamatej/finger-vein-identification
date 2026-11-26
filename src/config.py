@@ -20,9 +20,22 @@ def _read_yaml(path):
 
 def _merge(base, override, *, preprocessing=False):
     result = dict(base)
-    if preprocessing and "roi" in override and "lee_mask" not in override:
-        # A new ROI choice supersedes an inherited, already-resolved LeeMask.
-        result.pop("lee_mask", None)
+    if preprocessing:
+        if "roi" in override:
+            # A new ROI choice supersedes inherited roi / lee_mask / roi_table wholesale.
+            result.pop("roi", None)
+            if "lee_mask" not in override:
+                result.pop("lee_mask", None)
+            if "roi_table" not in override:
+                result.pop("roi_table", None)
+        if "lee_mask" in override and "roi" not in override:
+            result.pop("roi", None)
+            result.pop("roi_table", None)
+        if "roi_table" in override and "roi" not in override:
+            result.pop("roi", None)
+            result.pop("lee_mask", None)
+        if "intensity" in override:
+            result.pop("intensity", None)
     for key, value in override.items():
         result[key] = (_merge(result[key], value, preprocessing=key == "preprocessing")
                        if isinstance(result.get(key), dict) and isinstance(value, dict) else value)
