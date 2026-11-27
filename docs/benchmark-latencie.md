@@ -1,67 +1,60 @@
-# 2. Benchmark latencie a pamäte
+# 2. Benchmark latencie a pamäte (NVIDIA A40, 39 checkpointov)
 
-MetaCentrum, 24. 11. 2026. PBS job `25931615.pbs-m1.metacentrum.cz` zmeral **36 checkpointov** v **12 nastaveniach**. Krátka skúška prešla pri všetkých štyroch architektúrach pred spustením ostrého merania. Celý PBS job vrátane pilotu a zápisu skončil s kódom 0 za 4 minúty a 37 sekúnd.
+MetaCentrum, 27. 11. 2026. PBS job `26041303.pbs-m1.metacentrum.cz` zmeral v jednej izolovanej GPU kohorte **39 checkpointov** v **13 plno-dátových nastaveniach** (všetky 3 seedy: 42, 67, 69; zahŕňa `DeiT-Patch8`, šírky `d = 128/256/512` aj fúzované `Conv+BN` vrstvy pre `SHViT-S1`).
 
 ## Podmienky merania
 
-- Jeden akcelerátor **NVIDIA GeForce RTX 2080 Ti** (11,0 GiB), ovládač 610.57.04, CPU Intel(R) Xeon(R) Silver 4216 CPU @ 2.10GHz. PyTorch 2.14.1+cu130, CUDA 13.0.
-- FP32 s vypnutým TF32, štyri CPU vlákna, batch 1 a jedna súkromná validačná sonda z FV‑USM. Sonda bola vybraná podľa najmenšieho stabilného kľúča v uzavretom validačnom protokole a načítaná zo scratchu.
-- 30 zahrievacích a 200 meraných opakovaní pre každý meraný úsek. GPU sa synchronizovalo pred a po každom meraní. Každý checkpoint sa načítal v samostatnom procese.
-- Kohorta zahŕňa všetky konfigurácie s plnými tréningovými dátami a všetky tri seedy. Porovnanie architektúr pri 224 px a 256 rozmeroch použilo zhodné vstupné nastavenia. Rozlíšenie a šírka embeddingu majú vlastné riadky.
+- Jeden akcelerátor **NVIDIA A40**, CPU **AMD EPYC 7543 32-Core Processor**, Linux 6.12, PyTorch `2.14.1+cu130`, CUDA `13.0`.
+- `FP32` s vypnutým TF32 (`float32_matmul_precision: highest`), dve CPU vlákna, batch 1 a jedna pevná validačná sonda z `FV-USM` (`sha256: d93887779195f9b5...`) načítaná z lokálneho `$SCRATCHDIR`.
+- 30 zahrievacích a 200 meraných opakovaní pre každý meraný úsek s explicitnou CUDA synchronizáciou.
+- Pre **`SHViT-S1`** benchmark naviac zmeral inferenciu po reparametrizácii `timm.utils.reparameterize_model` (fúzia všetkých **73 vrstiev `BatchNorm2d`** do predchádzajúcich konvolúcií, overená numerická zhodnosť `< 10⁻⁴`).
 
 ## Latencia, pamäť a validačná kvalita
 
-Latencie sú v ms. Polia s dvoma hodnotami uvádzajú medián a p95 v tomto poradí. Každá hodnota je mediánom z troch samostatných meraní po seedoch. p95 sa v každom behu počíta metódou najbližšieho poradia. Výsledky rozpoznávania sú makropriemery zo štyroch databáz a priemer cez tri seedy.
+Latencie sú v ms vo formáte **medián / p95** (medián cez 3 seedy z `latency.csv`). Validačné metriky sú makropriemery zo 4 databáz a 3 seedov z `summary.csv`.
 
-| Model | Inicializácia | px / dim. | Samotný embedding | Od obrázka po embedding | Špička VRAM (MiB) | Rank‑1 | DIR | FPIR |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| ConvNeXt-Femto | ImageNet | 224 / 256 | 3,572 / 3,654 | 4,734 / 4,954 | 35,6 | 96,87 % | 96,09 % | 21,07 % |
-| ConvNeXt-Femto | ImageNet | 288 / 256 | 3,638 / 3,683 | 4,961 / 5,214 | 40,1 | 97,44 % | 96,74 % | 20,37 % |
-| ConvNeXt-Femto | Od nuly | 224 / 256 | 3,592 / 3,641 | 4,714 / 4,782 | 35,6 | 82,32 % | 83,47 % | 29,54 % |
-| ConvNeXt Matched | Od nuly | 224 / 256 | 3,529 / 3,595 | 4,646 / 4,691 | 38,9 | 80,49 % | 79,63 % | 27,18 % |
-| DeiT-Tiny | ImageNet | 224 / 128 | 4,074 / 4,131 | 5,221 / 5,376 | 32,3 | 95,70 % | 95,84 % | 25,06 % |
-| DeiT-Tiny | ImageNet | 224 / 256 | 4,099 / 4,143 | 5,237 / 5,408 | 33,1 | 96,97 % | 96,81 % | 21,50 % |
-| DeiT-Tiny | ImageNet | 224 / 512 | 4,048 / 4,113 | 5,220 / 5,359 | 34,7 | 97,27 % | 96,80 % | 18,25 % |
-| DeiT-Tiny | ImageNet | 288 / 256 | 4,121 / 4,167 | 5,455 / 5,515 | 34,6 | 96,90 % | 96,70 % | 18,20 % |
-| DeiT-Tiny | Od nuly | 224 / 256 | 4,053 / 4,104 | 5,215 / 5,417 | 33,1 | 52,87 % | 46,11 % | 24,03 % |
-| SHViT-S1 | ImageNet | 224 / 256 | 9,329 / 9,545 | 10,605 / 10,778 | 35,1 | 77,52 % | 71,02 % | 24,32 % |
-| SHViT-S1 | ImageNet | 288 / 256 | 9,418 / 9,592 | 10,848 / 10,918 | 36,5 | 73,87 % | 68,29 % | 26,34 % |
-| SHViT-S1 | Od nuly | 224 / 256 | 9,394 / 9,524 | 10,651 / 11,185 | 35,1 | 84,81 % | 80,68 % | 19,26 % |
+| Model | Inicializácia | px / dim. | Samotný embedding (ms) | Od obrázka po embedding (ms) | Fúzovaný BN (GPU / celkom) | Špička VRAM (MiB) | Rank‑1 | DIR | FPIR |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ConvNeXt-Femto | ImageNet | 224 / 256 | **2,868 / 2,923** | **3,942 / 3,989** | — | 36,2 | 97,59 % | 97,39 % | 22,91 % |
+| ConvNeXt-Femto | ImageNet | 288 / 256 | 2,875 / 3,034 | 4,025 / 4,147 | — | 40,1 | 97,86 % | **98,04 %** | 21,38 % |
+| ConvNeXt-Femto | Od nuly | 224 / 256 | 2,860 / 2,904 | 3,898 / 4,057 | — | 36,2 | 92,95 % | 93,95 % | 34,50 % |
+| ConvNeXt Matched | Od nuly | 224 / 256 | 2,887 / 2,949 | 3,901 / 4,022 | — | 40,2 | 93,32 % | 93,25 % | 29,49 % |
+| DeiT-Patch8 | ImageNet | 224 / 256 | 3,138 / 3,172 | 4,135 / 4,197 | — | 38,6 | 87,16 % | 86,91 % | 30,48 % |
+| DeiT-Tiny | ImageNet | 224 / 128 | 3,097 / 3,132 | 4,157 / 4,297 | — | 32,7 | 95,42 % | 94,97 % | 22,52 % |
+| DeiT-Tiny | ImageNet | 224 / 256 | 3,117 / 3,162 | 4,208 / 4,306 | — | 33,5 | 97,18 % | 96,47 % | 24,71 % |
+| **DeiT-Tiny** | **ImageNet** | **224 / 512** | **3,118 / 3,269** | **4,158 / 4,284** | — | **35,0** | **97,94 %** | 97,88 % | 16,36 % |
+| DeiT-Tiny | ImageNet | 288 / 256 | 3,215 / 3,255 | 4,384 / 4,465 | — | 35,0 | 96,29 % | 96,78 % | 25,49 % |
+| DeiT-Tiny | Od nuly | 224 / 256 | 3,119 / 3,152 | 4,156 / 4,264 | — | 33,5 | 82,64 % | 82,84 % | 28,76 % |
+| SHViT-S1 | ImageNet | 224 / 256 | 7,209 / 7,484 | 8,219 / 8,433 | **5,261 / 6,326** | 35,5 | 95,67 % | 95,00 % | 17,58 % |
+| SHViT-S1 | ImageNet | 288 / 256 | 7,167 / 7,393 | 8,261 / 8,709 | **5,201 / 6,316** | 36,9 | 96,46 % | 96,24 % | **14,93 %** |
+| SHViT-S1 | Od nuly | 224 / 256 | 7,176 / 7,380 | 8,289 / 8,749 | **5,281 / 6,317** | 35,5 | 95,67 % | 95,54 % | 20,68 % |
 
-Samotný embedding sa meral so vstupným tensorom už na GPU. Celková latencia zahŕňa otvorenie obrázka, predspracovanie, prenos a výpočet embeddingu na GPU.
-Špička VRAM je maximum z troch meraní alokovanej pamäte PyTorch pri výpočte embeddingu. Zahŕňa alokácie načítaného checkpointu vrátane klasifikačnej hlavy a zahrievacích behov pred profilovaním FLOPs.
+Samotný embedding sa meral so vstupným tensorom už na GPU; celková latencia zahŕňa načítanie obrázka, predspracovanie (vrátane orientácie a letterboxu), prenos na GPU a výpočet embeddingu. Špička VRAM je maximum alokovanej pamäte PyTorch cez tri seedy.
 
-## Parametre, výpočet a náklady tréningu
+## Parametre, FLOPs a rozpad réžie
 
-Parametre extraktora zahŕňajú backbone a projekciu embeddingu. FLOPs sú operácie zachytené profilovačom PyTorch počas jedného normalizovaného výpočtu embeddingu. Tréningový čas je medián súčtu časov tréningových slučiek 200 epoch zo záznamov checkpointov. Tréningové behy využívali rôzne GPU a režimy presnosti.
+| Model | Inicializácia | px / dim. | Parametre extraktora (mil.) | GFLOPs | Príprava (ms) | Prenos (ms) | Fúzované BN vrstvy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ConvNeXt-Femto | ImageNet | 224 / 256 | 4,932 | 1,559 | 0,824 | 0,065 | 0 |
+| ConvNeXt-Femto | ImageNet | 288 / 256 | 4,932 | 2,576 | 0,885 | 0,120 | 0 |
+| ConvNeXt-Femto | Od nuly | 224 / 256 | 4,932 | 1,559 | 0,815 | 0,080 | 0 |
+| ConvNeXt Matched | Od nuly | 224 / 256 | 5,767 | 1,822 | 0,817 | 0,065 | 0 |
+| DeiT-Patch8 | ImageNet | 224 / 256 | 5,551 | **14,071** | 0,811 | 0,080 | 0 |
+| DeiT-Tiny | ImageNet | 224 / 128 | 5,550 | 2,507 | 0,814 | 0,080 | 0 |
+| DeiT-Tiny | ImageNet | 224 / 256 | 5,574 | 2,507 | 0,833 | 0,080 | 0 |
+| DeiT-Tiny | ImageNet | 224 / 512 | 5,624 | 2,507 | 0,817 | 0,080 | 0 |
+| DeiT-Tiny | ImageNet | 288 / 256 | 5,574 | 4,520 | 0,890 | 0,121 | 0 |
+| DeiT-Tiny | Od nuly | 224 / 256 | 5,574 | 2,507 | 0,816 | 0,080 | 0 |
+| SHViT-S1 | ImageNet | 224 / 256 | 6,092 | **0,482** | 0,809 | 0,080 | **73** |
+| SHViT-S1 | ImageNet | 288 / 256 | 6,092 | 0,788 | 0,885 | 0,120 | **73** |
+| SHViT-S1 | Od nuly | 224 / 256 | 6,092 | **0,482** | 0,812 | 0,065 | **73** |
 
-| Model | Inicializácia | px / dim. | Parametre extraktora (mil.) | GFLOPs | Príprava (ms) | Prenos (ms) | Rezervovaná VRAM (MiB) | RSS procesu (MiB) | Tréning (h) | Tréningové VRAM (GiB) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| ConvNeXt-Femto | ImageNet | 224 / 256 | 4,932 | 1,559 | 0,841 | 0,211 | 54,0 | 1061,2 | 1,27 | 1,44 |
-| ConvNeXt-Femto | ImageNet | 288 / 256 | 4,932 | 2,576 | 0,910 | 0,342 | 56,0 | 1046,6 | 2,48 | 2,34 |
-| ConvNeXt-Femto | Od nuly | 224 / 256 | 4,932 | 1,559 | 0,841 | 0,211 | 54,0 | 1061,2 | 1,37 | 1,44 |
-| ConvNeXt Matched | Od nuly | 224 / 256 | 5,767 | 1,822 | 0,835 | 0,211 | 56,0 | 1071,0 | 1,22 | 1,56 |
-| DeiT-Tiny | ImageNet | 224 / 128 | 5,550 | 2,507 | 0,798 | 0,211 | 46,0 | 947,3 | 2,02 | 1,17 |
-| DeiT-Tiny | ImageNet | 224 / 256 | 5,574 | 2,507 | 0,804 | 0,211 | 46,0 | 949,4 | 1,81 | 1,19 |
-| DeiT-Tiny | ImageNet | 224 / 512 | 5,624 | 2,507 | 0,799 | 0,211 | 46,0 | 951,8 | 1,46 | 1,20 |
-| DeiT-Tiny | ImageNet | 288 / 256 | 5,574 | 4,520 | 0,859 | 0,340 | 46,0 | 956,0 | 1,88 | 1,89 |
-| DeiT-Tiny | Od nuly | 224 / 256 | 5,574 | 2,507 | 0,800 | 0,210 | 46,0 | 949,7 | 1,23 | 1,19 |
-| SHViT-S1 | ImageNet | 224 / 256 | 6,092 | 0,482 | 0,798 | 0,211 | 46,0 | 1043,5 | 1,58 | 0,50 |
-| SHViT-S1 | ImageNet | 288 / 256 | 6,092 | 0,788 | 0,877 | 0,340 | 46,0 | 1150,0 | 2,43 | 0,80 |
-| SHViT-S1 | Od nuly | 224 / 256 | 6,092 | 0,482 | 0,822 | 0,211 | 46,0 | 1043,5 | 1,63 | 0,55 |
+## Hlavné závery z merania rýchlosti
 
-Rezervovaná VRAM uvádza maximum alokátora PyTorch z troch behov. RSS je medián maxima hostiteľskej pamäte procesu od štartu po meranie embeddingu. Tréningová VRAM je medián maxím z jednotlivých behov.
-
-## Porovnanie pri rovnakom rozlíšení
-
-Pri 224 px, 256 rozmeroch a inicializácii z ImageNetu mal najnižšiu celkovú latenciu **ConvNeXt-Femto** (4,734 ms) s rank‑1 96,87 %. Najvyšší rank‑1 v tejto skupine mal **DeiT-Tiny** (96,97 %).
-
-Predtrénovaný ConvNeXt pri 288 px získal oproti 224 px približne **0,57 p. b. rank‑1** pri zvýšení celkovej latencie o **0,23 ms**. Pri DeiT rozšírenie embeddingu z 256 na 512 znížilo FPIR z 21,50 % na 18,25 % pri podobnej celkovej latencii a zvýšilo alokovanú VRAM o 1,6 MiB.
-
-SHViT mal pri 224 px najnižší nameraný počet FLOPs (0,482 GFLOPs) a najvyššiu latenciu z predtrénovaných variantov (10,605 ms). Latencia a počet operácií tu dávajú odlišné poradie.
+- **Rýchlosť vs. presnosť pri 224 px:** `ConvNeXt-Femto` je najrýchlejší (`2,87 ms` GPU / `3,94 ms` celkom), `DeiT-Tiny` zaostáva len o **`0,25 ms`** (`3,12 ms` GPU / `4,16–4,21 ms` celkom).
+- **Rozšírenie embeddingu (`d = 128 → 256 → 512`) je zadarmo:** na A40 sa GPU latencia nezmenila (`3,097 → 3,117 → 3,118 ms`) a VRAM narástla iba o `1,5 MiB` (`33,5 → 35,0 MiB`), pričom `d = 512` priniesol najvyšší Rank‑1 celej štúdie (`97,94 %`) a znížil FPIR o `8,35 p. b.`.
+- **FLOPs ≠ batch-1 GPU latencia:** `SHViT-S1` má najnižšie FLOPs (`0,482 GFLOPs`), no najviac drobných kernelov (73 BN vrstiev), takže pred fúziou trvá `7,21 ms`. Reparametrizácia `fused_bn` zrazí GPU čas o **`−27 %`** na **`5,26 ms`** (`6,33 ms` celkom). Naopak `DeiT-Patch8` má **5,6× viac FLOPs** než `DeiT-Tiny` (`14,071` vs. `2,507 GFLOPs`), no na silnej A40 pri `batch = 1` sa stále drží na `3,14 ms` (rozdiel sa prejaví až pri väčších dávkach alebo na CPU/edge zariadeniach).
 
 ## Artefakty
 
-Jednotlivé merania sú uložené v adresároch checkpointov ako `latency-*.json`. Výber kohorty, PBS výstup, štyri skúšobné merania a agregovaný JSON sú na MetaCentre pod `runs/studies/finger-vein/queue/benchmark-20261124/`. [Výsledky validácie](vysledky-validacie.md) · [Plán](../plan.md#17-remaining-metacentrum-jobs)
-
-Pôvodná skúška na L40S ukázala približne minútovú réžiu pri každom novom spustení Pythonu. Po úspešnej skúške rýchlejšieho spúšťača sme pôvodný job ukončili. Finálna séria na RTX 2080 Ti načítala knižnice v rodičovskom procese a každý checkpoint zmerala v samostatnom procese.
+Surové merania sú v `runs/studies/finger-vein-2026-roi/report/latency.csv` a agregát v `latency-summary.csv` (MetaCentrum PBS job `26041303`). Archívny benchmark 36 checkpointov na RTX 2080 Ti ostáva zachovaný v `runs/finalne-vysledky/report/`. [Výsledky validácie](vysledky-validacie.md) · [Porovnania](porovnania-validacia.md)

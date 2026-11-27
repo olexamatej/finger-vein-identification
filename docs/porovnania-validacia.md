@@ -1,65 +1,55 @@
-# 3. Vyhodnotenie validácie a uzamknutie porovnaní
+# 3. Vyhodnotenie validácie a uzamknutie porovnaní (81-behová ROI štúdia)
 
-MetaCentrum, 24. 11. 2026. Rozhodnutia vychádzajú z validačných metrík zo štyroch databáz a z benchmarku na jednej RTX 2080 Ti. [Formálna validácia](vysledky-validacie.md) · [Benchmark](benchmark-latencie.md)
+MetaCentrum, 27. 11. 2026. Rozhodnutia vychádzajú z 81/81 validačných metrík zo štyroch databáz (`runs/studies/finger-vein-2026-roi/report/`) a z izolovaného benchmarku 39 checkpointov na jednej NVIDIA A40 (`26041303`). [Formálna validácia](vysledky-validacie.md) · [Benchmark](benchmark-latencie.md)
 
-## Výsledky kontroly
+## Výsledky validačnej kontroly
 
-CPU job `25932037.pbs-m1.metacentrum.cz` overil hashe 78 tréningových checkpointov, kalibrácie, validačné protokoly a 156 exportov skóre. Z uložených párových skóre prepočítal rank‑1, FMR, FNMR, DIR a FPIR podľa pôvodného prahu a potvrdil metriky v každej databáze aj makropriemery. Spoločný report obsahuje aj 36 meraní latencie, 1 440 riadkov analýz oklúzie a 540 riadkov testov máp. Generátor skončil s nulovým počtom upozornení. Kontrola metadát pokryla 624 kombinácií checkpointu, protokolu a databázy.
+CPU job `26041304.pbs-m1.metacentrum.cz` overil všetkých **81 tréningových checkpointov**, kalibrácie (primárny `1 % FMR` + sekundárny `0,1 % FMR`), validačné protokoly a **162 exportov skóre** (`closed` + `open`). Report obsahuje **39 meraní latencie** (`latency.csv`), **1 440 riadkov oklúzie** (`occlusion.csv`), **540 riadkov testov máp** (`explanations.csv`), **810 riadkov prevádzkových bodov** (`operating-points.csv`) a **6 930 riadkov párových rozdielov** (`paired-deltas.csv`). Generátor skončil s **`warnings.json == []`** (0 upozornení).
 
 ## Uzamknuté referencie a kandidáti
 
-| Úloha v porovnaní | Model | Inicializácia | px / dim. | Rank‑1 | FNMR | DIR | FPIR | Celková latencia |
-|---|---|---|---:|---:|---:|---:|---:|---:|
-| Spoločná CNN referencia | ConvNeXt-Femto | ImageNet | 224 / 256 | 96,87 % | 3,07 % | 96,09 % | 21,07 % | 4,734 ms |
-| Spoločná transformerová referencia | DeiT-Tiny | ImageNet | 224 / 256 | 96,97 % | 2,92 % | 96,81 % | 21,50 % | 5,237 ms |
-| CNN s najvyšším validačným rank‑1 | ConvNeXt-Femto | ImageNet | 288 / 256 | 97,44 % | 2,73 % | 96,74 % | 20,37 % | 4,961 ms |
-| Transformer s preferovanou šírkou | DeiT-Tiny | ImageNet | 224 / 512 | 97,27 % | 2,88 % | 96,80 % | 18,25 % | 5,220 ms |
-| CNN kontrola s podobným počtom parametrov | ConvNeXt Matched | Od nuly | 224 / 256 | 80,49 % | 17,59 % | 79,63 % | 27,18 % | 4,646 ms |
+| Úloha v porovnaní | Model | Inicializácia | px / dim. | Rank‑1 | FNMR @ 1 % | EER | DIR | FPIR | A40 latencia (celkom) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Spoločná CNN referencia | ConvNeXt-Femto | ImageNet | 224 / 256 | 97,59 % | **2,18 %** | **1,53 %** | 97,39 % | 22,91 % | **3,942 ms** |
+| Spoločná transformerová referencia | DeiT-Tiny | ImageNet | 224 / 256 | 97,18 % | 3,28 % | 1,95 % | 96,47 % | 24,71 % | 4,208 ms |
+| CNN pri vyššom rozlíšení | ConvNeXt-Femto | ImageNet | 288 / 256 | 97,86 % | 2,53 % | 1,69 % | **98,04 %** | 21,38 % | 4,025 ms |
+| **Celkový víťaz (preferovaná šírka)** | **DeiT-Tiny** | **ImageNet** | **224 / 512** | **97,94 %** | 2,46 % | 1,69 % | 97,88 % | 16,36 % | **4,158 ms** |
+| Najlepší model od nuly (hybrid ViT) | SHViT-S1 | Od nuly | 224 / 256 | 95,67 % | 3,59 % | 2,08 % | 95,54 % | 20,68 % | 6,317 ms *(fused BN)* |
+| Parametricky zhodná CNN kontrola | ConvNeXt Matched | Od nuly | 224 / 256 | 93,32 % | 6,24 % | 3,35 % | 93,25 % | 29,49 % | 3,901 ms |
 
-V tabuľke sú plné tréningové dáta a tri seedy. Rank‑1 a FNMR sú z uzavretého protokolu, DIR a FPIR z otvoreného. Pri porovnaní architektúr držíme 224 px a 256 rozmerov. V podmienkach tréningu od nuly je spoločnou referenciou ConvNeXt Matched s približne 5,77 milióna parametrov extraktora. DeiT-Tiny má 5,57 milióna a SHViT-S1 6,09 milióna. Výsledky základného ConvNeXt-Femto uvádzame aj pri tejto skupine ako ďalšie porovnanie. [Počty parametrov](benchmark-latencie.md#parametre-výpočet-a-náklady-tréningu)
+V tabuľke sú plné tréningové dáta (100 %) a priemer cez tri seedy (42, 67, 69). Pri porovnaní architektúr držíme `224 px` a `d = 256`. Pri tréningu od nuly je parametricky zhodnou CNN kontrolou `ConvNeXt Matched` (`5,77 M` parametrov vs. `5,57 M` pri `DeiT-Tiny` a `6,09 M` pri `SHViT-S1`). [Počty parametrov a GFLOPs](benchmark-latencie.md#parametre-flops-a-rozpad-réžie)
 
 ### Voľba šírky embeddingu
 
-Pre predtrénovaný DeiT pri 224 px je preferovaná šírka **512**. Oproti 256 rozmerom sa makro DIR zmenil o −0,006 percentuálneho bodu, FPIR klesol o **3,248 p. b.** a celková latencia zostala okolo 5,2 ms. Šírka 128 mala rank‑1 95,70 % a FPIR 25,06 %. V ablácii ostávajú všetky tri šírky.
+Výberový job `26041262.pbs-m1.metacentrum.cz` zvolil podľa najnižšieho validačného FNMR medzi transformermi **`DeiT-Tiny` (ImageNet)** (`3,28 %` FNMR, `97,18 %` Rank‑1) a pridal 6 behov pre šírky `d = 128` a `d = 512` (joby `26041297–26041302`).
 
-| Rozdiel 512 oproti 256, v p. b. | Rank‑1 | FNMR | DIR | FPIR |
-|---|---:|---:|---:|---:|
-| Finger Vein Database | +0,912 | −0,507 | +0,952 | −3,963 |
-| FV-USM | −0,107 | −0,641 | −1,389 | −3,889 |
-| MMCBNU | +0,371 | −0,124 | +0,413 | −1,806 |
-| THU | 0,000 | +1,111 | 0,000 | −3,333 |
-| Makropriemer | +0,294 | −0,040 | −0,006 | −3,248 |
+Jednoznačným víťazom je šírka **`d = 512`**, ktorá monotónne zlepšuje výsledky naprieč `d = 128` (`95,42 %` / `4,67 %` FNMR) → `d = 256` (`97,18 %` / `3,28 %`) → **`d = 512`** (`97,94 %` / `2,46 %`) pri nulovom náraste latencie (`3,12 ms` GPU):
 
-FPIR klesol v priemere každej databázy. Zmena makro FPIR po seedoch 42, 67 a 69 bola +1,112, −4,315 a −6,540 p. b. Vo FV-USM treba pri 512 sledovať aj pokles DIR a v THU nárast FNMR. THU má vo validácii približne 30 % FPIR aj pri tejto šírke.
+| Rozdiel `d = 512` oproti `d = 256` (p. b.) | Rank‑1 | FNMR @ 1 % | EER | DIR | FPIR |
+|---|---:|---:|---:|---:|---:|
+| Finger Vein Database (SDUMLA-HMT, ROI) | +2,33 | −1,62 | −0,26 | +3,02 | −2,56 |
+| FV-USM (cross-session) | +0,96 | −1,39 | −0,30 | +1,39 | −12,50 |
+| MMCBNU | +0,31 | −0,25 | −0,23 | +0,41 | −5,00 |
+| THU (cross-session) | −0,56 | 0,00 | −0,25 | +0,83 | −13,33 |
+| **Makropriemer** | **+0,76** | **−0,81** | **−0,26** | **+1,41** | **−8,35** |
 
-### Architektúra a rozlíšenie
+Zlepšenie je konzistentné vo všetkých troch seedoch (42 / 67 / 69): Rank‑1 narástol o `+0,65 / +1,10 / +0,54 p. b.`, DIR o `+2,24 / +1,91 / +0,08 p. b.` a FPIR klesol v každom seede aj v každej zo 4 databáz (`−3,78 / −13,83 / −7,44 p. b.`).
 
-- **DeiT-Tiny a ConvNeXt-Femto pri 224 px.** Pri ImageNet inicializácii a 256 rozmeroch bol rozdiel makro rank‑1 len +0,108 p. b. v prospech DeiT. Znamienko rozdielu sa menilo podľa seedu aj databázy. ConvNeXt bol v zhodnom benchmarku približne o 0,50 ms rýchlejší.
-- **ConvNeXt-Femto pri 288 px.** Pri plných dátach a ImageNet inicializácii pribudlo oproti 224 px +0,572 p. b. rank‑1. Zlepšenie rank‑1 nastalo vo všetkých troch seedoch. Makro FPIR klesol o 0,700 p. b., pričom Finger Vein Database mala nárast FPIR o 10,256 p. b. a THU pokles o 10,833 p. b.
-- **SHViT a parametricky podobná CNN od nuly.** SHViT mal oproti ConvNeXt Matched +4,318 p. b. rank‑1 a −7,919 p. b. FPIR. Vo FV-USM mal zároveň o 7,639 p. b. nižší DIR. Obe otvorené metriky preto uvádzame spolu.
-- **Tokenizácia.** Pri DeiT s patchom 16 px zmena vstupu z 224 na 288 px mení mriežku zo 196 na 324 obrazových tokenov. Porovnanie zodpovedá spoločnej zmene rozlíšenia a tokenovej mriežky. [Nastavenie experimentov](../experiments.md#2-models-and-fixed-controls)
+### Architektúra, rozlíšenie a tokenizácia
 
-### Predtrénovanie a odolnosť
+- **ConvNeXt-Femto vs. DeiT-Tiny pri 224 px / `d = 256` (ImageNet):** `ConvNeXt-Femto` vedie o `+0,41 p. b.` v Rank‑1 (`97,59 %` vs. `97,18 %`), o `−1,10 p. b.` v FNMR (`2,18 %` vs. `3,28 %`) a je o `0,27 ms` rýchlejší. Rozšírenie embeddingu DeiT na `d = 512` túto medzeru otáča v prospech `DeiT-Tiny` v Rank‑1 (`97,94 %`), DIR (`97,88 %`) aj FPIR (`16,36 %` vs. `22,91 %`).
+- **Zvýšenie rozlíšenia `224 → 288 px`:** `ConvNeXt-Femto` si mierne polepšil v Rank‑1 (`+0,27 p. b.` na `97,86 %`) a DIR (`+0,65 p. b.` na `98,04 %`), `SHViT-S1` získal `+0,79 p. b.` v Rank‑1 (`96,46 %`) a dosiahol najnižší FPIR štúdie (`14,93 %`), kým `DeiT-Tiny` (196 → 324 tokenov) mierne klesol v Rank‑1 (`97,18 % → 96,29 %`).
+- **Čistá ablácia tokenizácie (`DeiT-Patch8`, 224 px, 784 tokenov):** Zmenšenie patchu zo `16×16` na `8×8` s bilineárnym preškálovaním jadra zhoršilo výsledok o **`−10,02 p. b.` Rank‑1** (`87,16 ± 4,96 %` vs. `97,18 %`) pri **5,6× vyšších GFLOPs** (`14,07` vs. `2,51`). Jemné textúry žíl pri obmedzenom množstve biometrických dát teda neprofitujú z príliš drobných patchov.
 
-Pri 224 px a 256 rozmeroch má DeiT s ImageNet inicializáciou približne o 41–44 p. b. vyšší rank‑1 než tréning od nuly naprieč troma veľkosťami dát. Pri ConvNeXt klesá táto medzera z 28,7 p. b. na štvrtine dát na 14,5 p. b. pri plných dátach. SHViT má v našich tréningových nastaveniach vyšší rank‑1 od nuly pri všetkých troch veľkostiach.
+### Predtrénovanie, objem dát a odolnosť voči oklúzii
 
-Pri 25 % súvislom zakrytí klesol rank‑1 predtrénovaného DeiT o 31,85 p. b. a ConvNeXt o 37,16 p. b. Pri testoch máp mali DeiT a ConvNeXt väčší pokles skóre po zakrytí horných oblastí ako po náhodnom zakrytí pri oboch výplniach. Výsledok SHViT závisel od voľby výplne. [Úplná validačná analýza](vysledky-validacie.md)
+- **Vplyv ImageNet pretrainingu:** Pre čistý ViT (`DeiT-Tiny`) zostáva ImageNet pretraining kľúčový naprieč všetkými objemami dát (`+24,07 p. b.` na 25 %, `+15,24 p. b.` na 50 %, `+14,54 p. b.` na 100 % dát). Pre `ConvNeXt-Femto` sa rozdiel zmenšuje z `+9,63 p. b.` (25 %) na `+4,64 p. b.` (100 %).
+- **Dominancia `SHViT-S1` od nuly:** Hybridný `SHViT-S1` dosahuje už od nuly `87,21 % / 92,20 % / 95,67 %` Rank‑1 (25 / 50 / 100 %), poráža `ConvNeXt Matched` o `+2,35 p. b.` v Rank‑1, `−2,65 p. b.` v FNMR a `−8,81 p. b.` v FPIR a pri 100 % dátach prekonáva vlastný ImageNet variant v FNMR (`3,59 %` vs. `5,20 %`) aj EER (`2,08 %` vs. `2,52 %`).
+- **Oklúzia a vysvetlenia:** Od `25 %` zakrytia vyššie vedie `DeiT-Tiny (ImageNet)` nad `ConvNeXt-Femto` (`80,8 %` vs. `77,1 %` pri 25 % bloku; `61,3 %` vs. `50,0 %` pri 40 %; `35,5 %` vs. `18,0 %` pri 60 %). V delečnom teste máp pri rozmazaní všetky tri architektúry potvrdili poradie `Horné < Náhodné < Dolné`, pričom `DeiT-Tiny` má najčistejšiu separáciu aj pri nulovej výplni. [Úplná validačná analýza](vysledky-validacie.md)
 
-## Rozsah finálneho testu
+## Rozsah finálneho testu (81 checkpointov)
 
-- **78 checkpointov, 26 nastavení a seedy 42, 67 a 69.** Zoznam obsahuje 46 párových porovnaní, z ktorých 11 je hlavných. Zahŕňa zhodné porovnania architektúr, inicializácie od nuly a ImageNetu, tri veľkosti tréningových dát, rozlíšenia a šírky embeddingu. Rozdiely sa počítajú ako kandidát mínus referencia pri rovnakom seede.
-- **Dva testovacie protokoly, štyri databázy.** Každý checkpoint má vlastné validačné prahy s cieľovým párovým FMR 1 % na oddelenej kalibračnej množine. Prahy sa prenesú bez úpravy. Na teste uvádzame skutočne dosiahnutý FMR, FNMR a rank‑1 pre každý protokol a DIR s FPIR pre otvorený protokol.
-- **Oklúzie pre 18 a testy máp pre 9 checkpointov.** Ukazujeme absolútne hodnoty a zmeny voči čistému vstupu. Zostávajú štyri intenzity oklúzie, dva typy masiek a päť umiestnení. Pri mapách zostáva 20 % obsahu, horné, dolné a päť náhodných masiek, nula a rozmazanie.
-- **Agregácia a neistota.** Každá databáza má rovnakú váhu v makropriemere. Cez seedy uvádzame priemer, výberovú smerodajnú odchýlku a párové rozdiely. Na teste použijeme existujúcich 200 bootstrapových opakovaní podľa osôb s 95 % intervalmi. Z troch seedov vyvodzujeme opisné porovnania.
-- **Predspracovanie a benchmark.** Platí uzamknutý letterbox s nulovou výplňou a bez dodatočného výrezu. Porovnanie nákladov ostáva viazané na nameranú kohortu 36 checkpointov. [Podmienky benchmarku](benchmark-latencie.md#podmienky-merania)
-
-## Artefakty
-
-Spoločný report je v súkromnom priečinku `runs/studies/finger-vein/queue/validation-review-20261124/report/` na MetaCentre. Presný zoznam párov, seedov, pravidiel a kandidátov obsahuje `final-comparisons.json`. `final-test.json` viaže 78 checkpointov a ich kalibrácií na validačné a testovacie protokoly. Uzamknutie vytvorilo protokoly z existujúceho manifestu a overilo oddelenie osôb. V čase uzamknutia bolo zaznamenaných 0 testových exportov skóre. [Plán](../plan.md#17-remaining-metacentrum-jobs)
-
-Uzamknutie vykonal CPU job `25932038.pbs-m1.metacentrum.cz`. Audit aj uzamknutie skončili s návratovým kódom 0.
-
-| Uzamknutý súbor | SHA‑256 |
-|---|---|
-| `final-comparisons.json` | `62c33beea021163b3b2e8e53363e7471c8514fcec868b12ae1889b65ecde2a00` |
-| `final-test.json` | `55f0b5a5ef1c72c8ac6545b1646d22c4a37315410bb72b3d7077892bb58f04f7` |
+- **81 checkpointov, 27 nastavení × 3 seedy (42, 67, 69):** 54 jadrových + 9 `ConvNeXt Matched` + 9 rozlíšenie `288 px` + 3 `DeiT-Patch8` + 6 šírky `d = 128/512`.
+- **Dva testovacie protokoly (`test-closed`, `test-open`), štyri databázy:** Validačné prahy pre `1 %` aj `0,1 % FMR` sa prenesú na test bez akejkoľvek úpravy.
+- **Oklúzie (18 checkpointov) a testy máp (9 checkpointov):** Plná mriežka 4 intenzít × 2 typov × 5 umiestnení a deletion test na `20 %` obsahu (`zero` + `blur`).
+- **Neistota:** 200 bootstrapových opakovaní po osobách s 95 % intervalmi spoľahlivosti. [Príprava a stav finálneho testu](priprava-finalneho-testu.md)

@@ -1,93 +1,89 @@
-# 1. Validácia, oklúzie a mapy pozornosti
+# 1. Validácia, oklúzie a mapy pozornosti (81-behová ROI štúdia)
 
-MetaCentrum, 24. 11. 2026. Výsledky na validačných dátach zo štyroch databáz.
+MetaCentrum, 27. 11. 2026. Výsledky na validačných dátach zo štyroch databáz pre finálnu ROI-štandardizovanú štúdiu `runs/studies/finger-vein-2026-roi/` (horizontálna orientácia `orientation: horizontal`, predvolený Fix 1 `Deskewed LeeMask` na surových snímkach `finger_vein_database`, `batch_mixing: mixed_databases`, 300 epoch, dvojitá kalibrácia `1 %` a `0,1 % FMR`).
 
-- Čistá validácia **78/78 checkpointov**. Každý má kalibráciu a dva protokoly.
-- Oklúzie **18/18 checkpointov**. Osem kombinácií, päť umiestnení na kombináciu.
-- Testy máp **9/9 checkpointov**. V súkromnom úložisku je 108 ukážok máp a prekrytí.
+- Čistá validácia **81/81 checkpointov** (27 konfigurácií × 3 seedy: 42, 67, 69). Každý má kalibráciu a oba protokoly (`162/162` validačných exportov, `810` riadkov v `metrics.csv`).
+- Oklúzie **18/18 checkpointov** (36 analýz v closed + open, 8 kombinácií × 5 umiestnení, `1 440` riadkov v `occlusion.csv`).
+- Testy máp **9/9 checkpointov** (18 analýz v closed + open, `540` riadkov v `explanations.csv`).
+- Validačný report `26041304.pbs-m1.metacentrum.cz` skončil s **`warnings.json == []`** (0 chýb, 0 NaN).
 
-Pri oklúziách a testoch máp sme použili čistú galériu a rovnaké kalibrované prahy.
-Maximálna odchýlka pokrytia oklúzie bola 0,24 p. b. Pri testoch máp masky pokryli 19,999–20,002 % platného obsahu.
+Pri oklúziách a testoch máp sme použili čistú galériu a rovnaké kalibrované prahy. Maximálna odchýlka pokrytia oklúzie bola `0,340 p. b.` Pri testoch máp masky pokryli `20,000–20,002 %` platného obsahu.
 
 ## Čistá validácia
 
-Makropriemery cez databázy a tri seedy. Rank‑1 a FNMR sú z uzavretého protokolu. DIR a FPIR sú z otvoreného protokolu pri prahoch kalibrovaných na overovací FMR 1 %.
+Makropriemery cez štyri databázy a tri seedy (`summary.csv` a `operating-points-summary.csv`). Rank‑1, FNMR pri `1 %` a `0,1 % FMR` a EER sú z uzavretého protokolu; DIR a FPIR z otvoreného protokolu pri prahoch kalibrovaných na párové FMR 1 %.
 
-| Model | Inicializácia | Dáta | px | Dim. | Rank‑1 | FNMR | DIR | FPIR |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| ConvNeXt-Femto | ImageNet | 25 % | 224 | 256 | 91,61 % | 8,30 % | 90,87 % | 26,02 % |
-| ConvNeXt-Femto | ImageNet | 50 % | 224 | 256 | 93,69 % | 5,95 % | 93,29 % | 27,16 % |
-| ConvNeXt-Femto | ImageNet | 100 % | 224 | 256 | 96,87 % | 3,07 % | 96,09 % | 21,07 % |
-| ConvNeXt-Femto | ImageNet | 100 % | 288 | 256 | 97,44 % | 2,73 % | 96,74 % | 20,37 % |
-| ConvNeXt-Femto | Od nuly | 25 % | 224 | 256 | 62,90 % | 36,64 % | 56,80 % | 31,27 % |
-| ConvNeXt-Femto | Od nuly | 50 % | 224 | 256 | 72,82 % | 24,58 % | 71,65 % | 31,78 % |
-| ConvNeXt-Femto | Od nuly | 100 % | 224 | 256 | 82,32 % | 15,69 % | 83,47 % | 29,54 % |
-| ConvNeXt Matched | Od nuly | 25 % | 224 | 256 | 64,77 % | 35,26 % | 59,89 % | 31,56 % |
-| ConvNeXt Matched | Od nuly | 50 % | 224 | 256 | 74,03 % | 26,75 % | 69,99 % | 29,89 % |
-| ConvNeXt Matched | Od nuly | 100 % | 224 | 256 | 80,49 % | 17,59 % | 79,63 % | 27,18 % |
-| DeiT-Tiny | ImageNet | 25 % | 224 | 256 | 90,31 % | 8,10 % | 89,95 % | 26,29 % |
-| DeiT-Tiny | ImageNet | 50 % | 224 | 256 | 93,63 % | 5,20 % | 94,42 % | 24,90 % |
-| DeiT-Tiny | ImageNet | 100 % | 224 | 128 | 95,70 % | 3,58 % | 95,84 % | 25,06 % |
-| DeiT-Tiny | ImageNet | 100 % | 224 | 256 | 96,97 % | 2,92 % | 96,81 % | 21,50 % |
-| DeiT-Tiny | ImageNet | 100 % | 224 | 512 | 97,27 % | 2,88 % | 96,80 % | 18,25 % |
-| DeiT-Tiny | ImageNet | 100 % | 288 | 256 | 96,90 % | 3,51 % | 96,70 % | 18,20 % |
-| DeiT-Tiny | Od nuly | 25 % | 224 | 256 | 48,73 % | 49,49 % | 43,35 % | 27,39 % |
-| DeiT-Tiny | Od nuly | 50 % | 224 | 256 | 52,16 % | 47,01 % | 46,02 % | 25,88 % |
-| DeiT-Tiny | Od nuly | 100 % | 224 | 256 | 52,87 % | 47,76 % | 46,11 % | 24,03 % |
-| SHViT-S1 | ImageNet | 25 % | 224 | 256 | 65,01 % | 39,87 % | 55,27 % | 26,50 % |
-| SHViT-S1 | ImageNet | 50 % | 224 | 256 | 69,41 % | 33,67 % | 62,07 % | 28,38 % |
-| SHViT-S1 | ImageNet | 100 % | 224 | 256 | 77,52 % | 25,97 % | 71,02 % | 24,32 % |
-| SHViT-S1 | ImageNet | 100 % | 288 | 256 | 73,87 % | 28,22 % | 68,29 % | 26,34 % |
-| SHViT-S1 | Od nuly | 25 % | 224 | 256 | 74,76 % | 26,51 % | 70,71 % | 31,38 % |
-| SHViT-S1 | Od nuly | 50 % | 224 | 256 | 79,88 % | 20,89 % | 76,61 % | 26,28 % |
-| SHViT-S1 | Od nuly | 100 % | 224 | 256 | 84,81 % | 16,72 % | 80,68 % | 19,26 % |
+| Model | Inicializácia | Dáta | px | Dim. | Rank‑1 | FNMR @ 1 % | FNMR @ 0,1 % | EER | DIR | FPIR |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ConvNeXt-Femto | ImageNet | 25 % | 224 | 256 | 90,68 % | 10,01 % | 21,30 % | 4,38 % | 90,20 % | 23,18 % |
+| ConvNeXt-Femto | ImageNet | 50 % | 224 | 256 | 94,84 % | 4,86 % | 15,22 % | 2,92 % | 95,25 % | 20,41 % |
+| ConvNeXt-Femto | ImageNet | 100 % | 224 | 256 | 97,59 % | **2,18 %** | **8,30 %** | **1,53 %** | 97,39 % | 22,91 % |
+| ConvNeXt-Femto | ImageNet | 100 % | 288 | 256 | 97,86 % | 2,53 % | 9,37 % | 1,69 % | **98,04 %** | 21,38 % |
+| ConvNeXt-Femto | Od nuly | 25 % | 224 | 256 | 81,05 % | 16,60 % | 39,37 % | 6,65 % | 80,68 % | 39,02 % |
+| ConvNeXt-Femto | Od nuly | 50 % | 224 | 256 | 88,79 % | 10,28 % | 25,95 % | 4,48 % | 88,44 % | 33,60 % |
+| ConvNeXt-Femto | Od nuly | 100 % | 224 | 256 | 92,95 % | 5,93 % | 16,45 % | 3,51 % | 93,95 % | 34,50 % |
+| ConvNeXt Matched | Od nuly | 25 % | 224 | 256 | 81,76 % | 15,60 % | 38,55 % | 6,69 % | 82,36 % | 41,17 % |
+| ConvNeXt Matched | Od nuly | 50 % | 224 | 256 | 88,91 % | 8,75 % | 26,32 % | 4,56 % | 89,59 % | 36,10 % |
+| ConvNeXt Matched | Od nuly | 100 % | 224 | 256 | 93,32 % | 6,24 % | 15,50 % | 3,35 % | 93,25 % | 29,49 % |
+| DeiT-Patch8 | ImageNet | 100 % | 224 | 256 | 87,16 % | 11,21 % | 30,73 % | 5,35 % | 86,91 % | 30,48 % |
+| DeiT-Tiny | ImageNet | 25 % | 224 | 256 | 88,97 % | 11,04 % | 24,72 % | 5,07 % | 88,37 % | 28,86 % |
+| DeiT-Tiny | ImageNet | 50 % | 224 | 256 | 93,04 % | 6,16 % | 15,59 % | 3,82 % | 92,91 % | 30,42 % |
+| DeiT-Tiny | ImageNet | 100 % | 224 | 128 | 95,42 % | 4,67 % | 13,53 % | 2,59 % | 94,97 % | 22,52 % |
+| DeiT-Tiny | ImageNet | 100 % | 224 | 256 | 97,18 % | 3,28 % | 10,76 % | 1,95 % | 96,47 % | 24,71 % |
+| **DeiT-Tiny** | **ImageNet** | **100 %** | **224** | **512** | **97,94 %** | 2,46 % | 9,46 % | 1,69 % | 97,88 % | 16,36 % |
+| DeiT-Tiny | ImageNet | 100 % | 288 | 256 | 96,29 % | 3,58 % | 11,15 % | 2,34 % | 96,78 % | 25,49 % |
+| DeiT-Tiny | Od nuly | 25 % | 224 | 256 | 64,90 % | 36,29 % | 62,32 % | 10,94 % | 60,54 % | 26,61 % |
+| DeiT-Tiny | Od nuly | 50 % | 224 | 256 | 77,80 % | 21,91 % | 42,30 % | 7,53 % | 76,29 % | 23,65 % |
+| DeiT-Tiny | Od nuly | 100 % | 224 | 256 | 82,64 % | 15,10 % | 32,41 % | 5,72 % | 82,84 % | 28,76 % |
+| SHViT-S1 | ImageNet | 25 % | 224 | 256 | 86,57 % | 12,36 % | 30,75 % | 5,30 % | 85,71 % | 24,62 % |
+| SHViT-S1 | ImageNet | 50 % | 224 | 256 | 92,46 % | 7,21 % | 21,88 % | 3,77 % | 91,79 % | 22,52 % |
+| SHViT-S1 | ImageNet | 100 % | 224 | 256 | 95,67 % | 5,20 % | 14,03 % | 2,52 % | 95,00 % | 17,58 % |
+| SHViT-S1 | ImageNet | 100 % | 288 | 256 | 96,46 % | 4,74 % | 13,60 % | 2,41 % | 96,24 % | **14,93 %** |
+| SHViT-S1 | Od nuly | 25 % | 224 | 256 | 87,21 % | 12,74 % | 27,79 % | 5,40 % | 86,61 % | 30,72 % |
+| SHViT-S1 | Od nuly | 50 % | 224 | 256 | 92,20 % | 7,44 % | 17,58 % | 3,59 % | 91,66 % | 23,89 % |
+| SHViT-S1 | Od nuly | 100 % | 224 | 256 | 95,67 % | 3,59 % | 10,51 % | 2,08 % | 95,54 % | 20,68 % |
 
-Najvyšší rank‑1 dosiahol **ConvNeXt-Femto, ImageNet, 100 % dát, 288 px, dim. 256** (97,44 %). Najvyšší DIR dosiahol **DeiT-Tiny, ImageNet, 100 % dát, 224 px, dim. 256** (96,81 %, FPIR 21,50 %). FPIR vyjadruje podiel prijatých neznámych sond. FMR z kalibrácie sa počíta z párov skóre. Pri DeiT‑Tiny s 512 rozmermi klesol FPIR oproti 256 rozmerom o 3,25 p. b. a DIR sa zmenil o menej než 0,01 p. b.
+Najvyšší celkový Rank‑1 dosiahol **DeiT-Tiny, ImageNet, 100 % dát, 224 px, dim. 512** (`97,94 ± 0,21 %`, FNMR `2,46 %`, DIR `97,88 %`, FPIR `16,36 %`). Najnižšie verifikačné chyby pri `d = 256` mal **ConvNeXt-Femto, ImageNet, 100 % dát, 224 px** (FNMR `2,18 %` pri 1 % FMR, `8,30 %` pri 0,1 % FMR, EER `1,53 %`) a najnižší open-set FPIR mal **SHViT-S1, ImageNet, 288 px** (`14,93 %`). Pri tréningu **od nuly** dominuje **SHViT-S1** naprieč všetkými podielmi dát (`87,21 %` / `92,20 %` / `95,67 %`) a pri 100 % dátach prekonáva v FNMR (`3,59 %` vs. `5,20 %`) aj EER (`2,08 %` vs. `2,52 %`) vlastný predtrénovaný variant. Naopak **DeiT-Patch8** (784 tokenov pri 224 px) klesol na `87,16 ± 4,96 %`.
 
 ## Oklúzie
 
-Pokles uzavretého rank‑1 v percentuálnych bodoch. Úplné výsledky obsahujú aj 10 a 40 % zakrytia a metriky otvoreného protokolu pre každú databázu.
+Absolútny uzavretý Rank‑1 (v zátvorke pokles voči čistému vstupu v p. b.) pri 100 % dátach, 224 px a `d = 256` (priemer cez 3 seedy × 5 umiestnení).
 
-| Model | Inicializácia | 25 % blok | 25 % päť oblastí | 60 % blok | 60 % päť oblastí |
-|---|---|---:|---:|---:|---:|
-| ConvNeXt-Femto | ImageNet | 37,16 | 32,21 | 88,61 | 88,28 |
-| ConvNeXt Matched | Od nuly | 69,18 | 62,62 | 78,37 | 78,53 |
-| DeiT-Tiny | ImageNet | 31,85 | 27,28 | 80,91 | 84,05 |
-| DeiT-Tiny | Od nuly | 38,07 | 36,66 | 49,35 | 49,63 |
-| SHViT-S1 | ImageNet | 46,19 | 57,61 | 72,22 | 74,05 |
-| SHViT-S1 | Od nuly | 33,86 | 32,65 | 76,53 | 77,84 |
+| Model | Inicializácia | 10 % blok | 25 % blok | 25 % päť oblastí | 40 % blok | 40 % päť oblastí | 60 % blok | 60 % päť oblastí |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| ConvNeXt-Femto | ImageNet | **93,9 %** (−3,7) | 77,1 % (−20,5) | 74,6 % (−23,0) | 50,0 % (−47,6) | 44,4 % (−53,2) | 18,0 % (−79,6) | 12,2 % (−85,4) |
+| ConvNeXt Matched | Od nuly | 66,0 % (−27,3) | 13,0 % (−80,3) | 33,9 % (−59,4) | 4,2 % (−89,1) | 8,6 % (−84,7) | 2,5 % (−90,8) | 2,3 % (−91,0) |
+| **DeiT-Tiny** | **ImageNet** | 93,2 % (−4,0) | **80,8 % (−16,4)** | **79,6 % (−17,6)** | **61,3 % (−35,9)** | **61,1 % (−36,0)** | **35,5 % (−61,6)** | **26,1 % (−71,1)** |
+| DeiT-Tiny | Od nuly | 69,6 % (−13,1) | 42,0 % (−40,6) | 41,3 % (−41,3) | 20,2 % (−62,4) | 19,1 % (−63,5) | 7,3 % (−75,3) | 5,4 % (−77,2) |
+| SHViT-S1 | ImageNet | 89,6 % (−6,1) | 72,2 % (−23,4) | 52,3 % (−43,3) | 44,8 % (−50,9) | 26,6 % (−69,0) | 15,4 % (−80,2) | 7,2 % (−88,5) |
+| SHViT-S1 | Od nuly | 92,6 % (−3,1) | 76,0 % (−19,7) | 71,9 % (−23,8) | 48,0 % (−47,6) | 42,2 % (−53,4) | 18,4 % (−77,3) | 18,7 % (−77,0) |
+
+Pri miernom zakrytí (`10 %`) sú predtrénovaný `ConvNeXt-Femto` a `DeiT-Tiny` vyrovnané, no od `25 %` vyššie má **`DeiT-Tiny (ImageNet)` jasný náskok** — pri `40 %` o `+11,3` až `+16,7 p. b.` a pri `60 %` si drží **dvojnásobný Rank‑1** oproti `ConvNeXt-Femto` (`35,5 % / 26,1 %` vs. `18,0 % / 12,2 %`). Od nuly si `SHViT-S1` pri `25 %` bloku drží `76,0 %`, zatiaľ čo `ConvNeXt Matched` padá na `13,0 %`.
 
 ## Mapy pozornosti a atribúcie
 
-Priemerná zmena kosínusového skóre voči najbližšej položke z čistej galérie. Záporné hodnoty znamenajú pokles.
+Priemerná zmena kosínusového skóre voči najbližšej čistej položke galérie (`fixed_clean_match_score_delta`) a zmena Rank‑1 (uzavretý) / DIR (otvorený) v p. b. po zakrytí `20 %` platného obsahu (9 predtrénovaných checkpointov pri 100 % dátach, 224 px, `d = 256`).
 
-| Model | Protokol | Výplň | Horných 20 % | Dolných 20 % | Náhodných 20 % |
+| Model | Protokol | Výplň | Horných 20 % (skóre / metrika) | Dolných 20 % (skóre / metrika) | Náhodných 20 % (skóre / metrika) |
 |---|---|---|---:|---:|---:|
-| ConvNeXt-Femto | Uzavretý | Rozmazanie | -0,0570 | -0,0117 | -0,0219 |
-| ConvNeXt-Femto | Uzavretý | Nula | -0,3213 | -0,1310 | -0,2902 |
-| ConvNeXt-Femto | Otvorený | Rozmazanie | -0,0446 | -0,0072 | -0,0164 |
-| ConvNeXt-Femto | Otvorený | Nula | -0,2545 | -0,1012 | -0,2322 |
-| DeiT-Tiny | Uzavretý | Rozmazanie | -0,0465 | -0,0073 | -0,0126 |
-| DeiT-Tiny | Uzavretý | Nula | -0,2271 | -0,0519 | -0,0843 |
-| DeiT-Tiny | Otvorený | Rozmazanie | -0,0348 | -0,0060 | -0,0084 |
-| DeiT-Tiny | Otvorený | Nula | -0,1867 | -0,0425 | -0,0665 |
-| SHViT-S1 | Uzavretý | Rozmazanie | -0,0255 | -0,0033 | -0,0103 |
-| SHViT-S1 | Uzavretý | Nula | -0,1816 | -0,0461 | -0,3110 |
-| SHViT-S1 | Otvorený | Rozmazanie | -0,0221 | -0,0033 | -0,0115 |
-| SHViT-S1 | Otvorený | Nula | -0,1703 | -0,0420 | -0,2916 |
+| ConvNeXt-Femto | Uzavretý | Rozmazanie | −0,0427 / −1,51 p. b. | −0,0064 / −0,03 p. b. | −0,0126 / −0,44 p. b. |
+| ConvNeXt-Femto | Uzavretý | Nula | −0,3070 / −28,77 p. b. | −0,1220 / −2,93 p. b. | −0,2927 / −23,47 p. b. |
+| ConvNeXt-Femto | Otvorený | Rozmazanie | −0,0347 / −1,84 p. b. | −0,0037 / −0,32 p. b. | −0,0089 / −0,51 p. b. |
+| ConvNeXt-Femto | Otvorený | Nula | −0,2497 / −38,66 p. b. | −0,0928 / −6,12 p. b. | −0,2357 / −35,10 p. b. |
+| DeiT-Tiny | Uzavretý | Rozmazanie | −0,0226 / −1,14 p. b. | −0,0063 / +0,25 p. b. | −0,0076 / −0,20 p. b. |
+| DeiT-Tiny | Uzavretý | Nula | −0,1436 / −11,10 p. b. | −0,0490 / −0,68 p. b. | −0,0440 / −1,50 p. b. |
+| DeiT-Tiny | Otvorený | Rozmazanie | −0,0196 / −0,77 p. b. | −0,0055 / −0,13 p. b. | −0,0066 / −0,16 p. b. |
+| DeiT-Tiny | Otvorený | Nula | −0,1214 / −12,60 p. b. | −0,0391 / −0,30 p. b. | −0,0358 / −1,41 p. b. |
+| SHViT-S1 | Uzavretý | Rozmazanie | −0,0325 / −1,86 p. b. | −0,0083 / −0,01 p. b. | −0,0091 / −0,32 p. b. |
+| SHViT-S1 | Uzavretý | Nula | −0,2242 / −20,33 p. b. | −0,1359 / −7,57 p. b. | −0,3619 / −49,30 p. b. |
+| SHViT-S1 | Otvorený | Rozmazanie | −0,0256 / −2,11 p. b. | −0,0077 / −0,51 p. b. | −0,0074 / −0,54 p. b. |
+| SHViT-S1 | Otvorený | Nula | −0,1906 / −32,40 p. b. | −0,1131 / −11,68 p. b. | −0,3029 / −65,18 p. b. |
 
-ConvNeXt používa gradientovú atribúciu ku kosínusovému skóre. DeiT používa CLS rollout a SHViT priemer prichádzajúcej pozornosti. Pri ConvNeXt a DeiT zakrytie horných oblastí znížilo skóre viac než náhodný výber pri oboch výplniach. Pri SHViT malo vplyv zvolené nahradenie pixelov. Rozmazanie horných oblastí znížilo skóre viac, pri nulovej výplni bol pokles väčší pri náhodných oblastiach.
-
-| Model | Podiel plochy paddingu v ukážkach | Podiel hodnoty mapy na paddingu pred orezaním |
-|---|---:|---:|
-| ConvNeXt-Femto | 25,0 %–66,5 % | 0,0 %–0,0 % |
-| DeiT-Tiny | 25,0 %–66,5 % | 11,8 %–33,5 % |
-| SHViT-S1 | 25,0 %–66,5 % | 17,0 %–61,1 % |
+Pri rozmazaní (`blur`) spĺňajú všetky tri architektúry očakávané poradie `Horné < Náhodné < Dolné ≈ Čisté` v oboch protokoloch. Pri nulovej výplni (`zero`) má najčistejšiu separáciu **`DeiT-Tiny`** (`Náhodné − Horné = +9,60 p. b.` v uzavretom a `+11,19 p. b.` v otvorenom protokole), zatiaľ čo pri `SHViT-S1` rozptýlené nulové oblasti narúšajú konvolučný stem viac než súvislé horné oblasti.
 
 ## Spustenie a výstupy
 
-MetaCentrum prijalo 21 GPU jobov 24. 11. 2026 o 17:52 CET a všetky skončili s kódom 0. Čisté validácie mali walltime 50 minút a skupiny analýz 2 hodiny 30 minút. Joby čítali pripravené dáta z lokálneho scratchu. Dvanásť existujúcich validácií z výberu šírky znovu použilo uloženú kalibráciu a skóre.
-
-Finálny report overil 156 čistých vyhodnotení, 1 440 agregačných riadkov oklúzií a 540 riadkov testov máp s nulovým počtom upozornení. Oprava generátora zjednotila načítanie názvov analytických súborov s ich exportom. Opravený súhrn zostavil CPU job `25931001.pbs-m1.metacentrum.cz` z hotových výsledkov.
-
-Agregované tabuľky, grafy a súhrn sú na MetaCentre pod `runs/studies/finger-vein/queue/validation-20261124/`. Ukážky natívnych máp a prekrytí pozostávajú z jednej známej sondy na databázu v uzavretom protokole a jednej známej a jednej neznámej sondy v otvorenom protokole pre každý z deviatich checkpointov. Sú uložené v súkromnom priečinku `private-maps/`. [Metodika](metodika.md) · [Rozsah štúdie](../plan.md#17-remaining-metacentrum-jobs)
+Celá 81-behová ROI štúdia bežala na MetaCentre v lokálnom `$SCRATCHDIR` (`jobs/experiments-pair.pbs` a `jobs/experiments.pbs`):
+- 75 počiatočných behov (tréning + validácia) + výber šírky `26041262` (`DeiT-Tiny ImageNet`, `d = 128, 512`) + 6 behov šírky `26041297–26041302`.
+- Validačný report `26041304` potvrdil **81/81 behov**, `810` riadkov v `metrics.csv` aj `operating-points.csv`, `6 930` riadkov v `paired-deltas.csv`, `1 440` riadkov v `occlusion.csv`, `540` riadkov v `explanations.csv`, `39` meraní v `latency.csv` a **`warnings.json == []`**.
+- Agregované tabuľky a grafy sú na MetaCentre v `runs/studies/finger-vein-2026-roi/report/` a lokálny vizuálny prehľad v `runs/val-audit-2026-11-27/`. Archívna 78-behová štúdia bez ROI ostáva zachovaná v `runs/finalne-vysledky/`. [Metodika](metodika.md) · [Benchmark latencie](benchmark-latencie.md) · [Porovnania](porovnania-validacia.md)

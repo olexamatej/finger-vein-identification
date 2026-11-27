@@ -10,9 +10,10 @@ Pracovný náčrt dokumentácie k projektu. Skúmame, pri akom množstve trénin
 - [Metodika](metodika.md) pokrýva dáta, predspracovanie (vrátane Fix 1/Fix 2 ROI), tréning, validáciu, oklúzie a interpretáciu.
 - [Voľba prahu FMR](fmr.md) zdôvodňuje primárny pracovný bod `1 % FMR` a doplnkový prísnejší bod `0,1 % FMR` vzhľadom na počty impostor párov (pravidlo *Rule of 30*).
 - [Experimenty a výsledky](experimenty.md) uvádzajú formálnu maticu, vykonané testy a štruktúru finálnych výsledkov.
-- [Benchmark latencie a pamäte](benchmark-latencie.md) uvádza porovnateľné merania 36 checkpointov a ich validačnú kvalitu (archívna 78-behová štúdia).
-- [Vyhodnotenie validácie a uzamknutie porovnaní](porovnania-validacia.md) zdôvodňuje výber referencií a šírky embeddingu a uvádza presný rozsah archívneho finálneho testu.
-- [Finálny test a report](priprava-finalneho-testu.md) zaznamenáva kontrolu vstupov, syntetickú skúšku a výsledok oboch ostrých PBS jobov archívnej štúdie.
+- [Výsledky validácie, oklúzie a máp](vysledky-validacie.md) obsahujú kompletné validačné metriky všetkých 81 checkpointov ROI štúdie (`1 %` aj `0,1 % FMR`, EER, oklúzie, vysvetlenia).
+- [Benchmark latencie a pamäte](benchmark-latencie.md) uvádza izolované merania 39 checkpointov na NVIDIA A40 vrátane fúzovaných `BatchNorm` vrstiev pre `SHViT-S1`.
+- [Vyhodnotenie validácie a uzamknutie porovnaní](porovnania-validacia.md) zdôvodňuje výber referencií a šírky embeddingu (`d = 512`) a uvádza rozsah 81-behového finálneho testu.
+- [Finálny test a report](priprava-finalneho-testu.md) zaznamenáva kontrolu vstupov a priebeh ostrých PBS jobov `26044014 → 26044015` (plus odkaz na archívny 78-behový baseline).
 - [Spustenie a reprodukcia](reprodukovatelnost.md) opisujú používateľský program, výstupné súbory a skripty na vytvorenie tabuliek a grafov.
 
 ## Získanie dát
@@ -21,5 +22,5 @@ O prístup k dátovým sadám požiadajte vedúceho projektu a použite spôsob 
 
 ## Stav náčrtu
 
-- **Archívna formálna štúdia (25. 11. 2026, `runs/finalne-vysledky/`):** dokončených všetkých 78 checkpointov (200 epoch), validácia, benchmark, oklúzie, testy máp aj finálny test v oboch uzamknutých protokoloch. [Overenie finálneho reportu](priprava-finalneho-testu.md#overenie-po-dokončení)
-- **Aktuálny kód a 81-behová matica (po audite):** rozšírený o zjednotenú horizontálnu orientáciu (`orientation: horizontal`), `batch_mixing: mixed_databases`, 300 epoch, `deit_patch8` pri 224 px, fúzovaný `SHViT-S1` BN benchmark, dvojitú kalibráciu (`1 %` a `0,1 % FMR`), Fix 1/Fix 2 ROI pre surové snímky `finger_vein_database` (`lee_mask_deskewed.yaml`, `roi_table.yaml`) a povinný `$SCRATCHDIR` výpočtový životný cyklus PBS skriptov (`jobs/README.md`). Pre-ROI vlna `finger-vein-2026-final` (54/75 natrénovaných, 17/75 zvalidovaných) bola predčasne ukončená a archivovaná ako baseline; na RTX 6000 prebehol validačný ROI audit (vyhral Fix 1 `Deskewed LeeMask`). [Experimenty](experimenty.md) · [Plán behu na MetaCentre](../jobs/METACENTRUM_RUN_PLAN.md)
+- **Finálna 81-behová ROI štúdia (27. 11. 2026, `runs/studies/finger-vein-2026-roi/`):** dokončených **81/81 tréningov** (300 epoch, horizontálna orientácia, Fix 1 `Deskewed LeeMask`, `mixed_databases`), **162/162 validácií** (`1 %` a `0,1 % FMR`, 36 oklúznych + 18 explanačných analýz), **39 A40 latency benchmarkov** (vrátane `fused_bn`) a validačný report (`26041304`, `warnings.json == []`). Ostrý finálny test `26044014` (so zreťazeným finálnym reportom `26044015`) aktuálne beží v `$SCRATCHDIR`. [Výsledky validácie](vysledky-validacie.md) · [Príprava finálneho testu](priprava-finalneho-testu.md)
+- **Archívna referenčná štúdia (25. 11. 2026, `runs/finalne-vysledky/`):** pôvodných 78 checkpointov (200 epoch, bez ROI a otočenia) so zachovanými výsledkami pre porovnanie. [Experimenty](experimenty.md) · [Plán behu na MetaCentre](../jobs/METACENTRUM_RUN_PLAN.md)
