@@ -1,0 +1,22 @@
+{
+  "val-calibration-closed": {
+    "path": "protocols/b55b11ee539adf2c03d6/val-calibration-closed.json",
+    "protocol_id": "594cf4c989e6d6dfb42f5418f5b7d4e1ef0271c7e50e13ba11976b6ae149a581",
+    "sha256": "20faff926bd8876f248dd4d1397f51f54c7e7c4f6e63250b0eea1cfbbdbce585"
+  },
+  "val-calibration-open": {
+    "path": "protocols/b55b11ee539adf2c03d6/val-calibration-open.json",
+    "protocol_id": "e632437c045132130a86a6df8eca759f7ceef0b5f9bb376a4be1170d8eb739bb",
+    "sha256": "0c002ea7a9a85d593287b9cd53d271fbd0c447917da8c7c47d9e268d320d3e0b"
+  },
+  "val-selection-closed": {
+    "path": "protocols/b55b11ee539adf2c03d6/val-selection-closed.json",
+    "protocol_id": "33d477397debb025b656660744f3067ae7876ab252863c467a83f046e324bcac",
+    "sha256": "54ccb247e14baa7253ae6032050a2ed22b59816db16b9879d76b2c01c25b4928"
+  },
+  "val-selection-open": {
+    "path": "protocols/b55b11ee539adf2c03d6/val-selection-open.json",
+    "protocol_id": "f642e81f641994a231d8a7f037964a40e46fed4394eed05764223b43fe754d43",
+    "sha256": "6b07c2a556dbca3ed3702f6d9a8c7373427ba7bae7d240af93f30fb92dacf58e"
+  }
+}

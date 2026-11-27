@@ -1,0 +1,12 @@
+{
+  "test-closed": {
+    "path": "protocols/b55b11ee539adf2c03d6/test-closed.json",
+    "protocol_id": "6b29b0955a45a55267adc5be463d23eaec9b0c2dfe6215efe2fa5242f0f70139",
+    "sha256": "98fe8659f80af6656c6b7b13d01f2e61a15e625261e3e0ae3ee5923aaf44f8f1"
+  },
+  "test-open": {
+    "path": "protocols/b55b11ee539adf2c03d6/test-open.json",
+    "protocol_id": "922e26ec86e0f54e0c0dd6a46fd171e54d89d10537b2e8f0c098dcf364670b6c",
+    "sha256": "de413eaeafa0af9df45fd95eb6ef206f32261fbc649940ebefb6f32bed6294d3"
+  }
+}

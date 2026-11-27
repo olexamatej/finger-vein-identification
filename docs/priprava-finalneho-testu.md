@@ -16,21 +16,21 @@ Celý validačný a benchmarkový pipeline prebehol v lokálnom `$SCRATCHDIR` po
 
 V čase odoslania ostrého testu neexistovali žiadne predčasné testovacie exporty (`0/81`) a všetky validačné prahy (`1 %` aj `0,1 % FMR`) boli zmrazené.
 
-## Odoslané joby na ostrý finálny test
+## Priebeh a dokončenie ostrého finálneho testu (**100 % COMPLETE ✅**)
 
-| Job | Fáza | Zdroje | Walltime | Stav (27. 11. 2026, 19:00 CET) |
-|---|---|---|---:|---|
-| `26044014.pbs-m1.metacentrum.cz` | Finálny test všetkých **81 checkpointov** + 18 oklúznych + 9 explanačných analýz (`JOB_SPLIT=test, JOB_FINAL_TEST=1`) | 1 GPU (`gpu_mem=24gb`), 4 CPU, 24 GB RAM, **20 GB lokálny scratch** (`grogu1`) | 10 h | **Beží (`R`)**, uplynulý čas `04:37:46`, výpočet kompletne v `$SCRATCHDIR/study` |
-| `26044015.pbs-m1.metacentrum.cz` | Finálny report (`JOB_MODE=report`, `depend=afterok:26044014`) | 4 CPU, 12 GB RAM, lokálny scratch | 1 h | **Čaká (`H`)** na dokončenie `26044014` |
+| Fáza / beh | Zdroje | Čas | Stav (27. 11. 2026, 23:31 CET) |
+|---|---|---:|---|
+| Finálny test — 65/81 behov (`26044014.pbs-m1.metacentrum.cz`, `grogu1`) | 1 GPU, 4 CPU, 24 GB RAM, `$SCRATCHDIR` | 5 h 20 min | **Dokončené & stagované** (`65/81` testov, `16/18` oklúzií, `9/9` closed vysvetlení + `final-test.json`) |
+| Finálny test — zvyšných 17/81 `SHViT-S1` behov (paralelne, 15 workerov) | `NVIDIA A100-PCIE-40GB`, 30 vCPU, 221 GB RAM | 11 min 08 s | **Dokončené (`17/17`, `failed=0`)** a zlúčené späť na MetaCentrum (`81/81` komplet) |
+| Finálny report (`26075546.pbs-m1.metacentrum.cz`, `elmu1-6`) | 4 CPU, 20 GB RAM, `$SCRATCHDIR` | 3 min 59 s | **Dokončené (`Exit_status = 0`, `warnings.json == []`)** |
 
-Po úspešnom dokončení `26044014` a `26044015` sa v `runs/studies/finger-vein-2026-roi/report/` očakáva:
-- **324 čistých vyhodnotení** (`162` validácia + `162` test, `1 620` riadkov v `metrics.csv` a `operating-points.csv`),
-- **2 880 riadkov oklúzie** (`occlusion.csv`),
-- **1 080 riadkov testov máp** (`explanations.csv`),
-- **39 benchmarkových meraní** (`latency.csv` / `latency-summary.csv`),
-- **`warnings.json == []`** a uzamknutý `final-test.json` viažuci všetkých 81 checkpointov, kalibrácií a testovacích protokolov.
-
-*(Poznámka k RAM: `26044014` využíva priebežne ~24 GB hostiteľskej RAM z 24 GB limitu pri sekvenčnom behu 81 modelov s 200× bootstrapom; v prípade prerušenia kvôli pamäti stačí job znovu odoslať s `mem=48gb`, pričom stage-out v `jobs/experiments.pbs` zachová už hotové artefakty.)*
+Overené výstupy zlúčeného finálneho balíka (`runs/studies/finger-vein-2026-roi/report/` a lokálna kópia v `runs/final-roi-study-2026-11-27/`):
+- **324 / 324 čistých vyhodnotení** (`162` validácia + `162` test, `540` súhrnov v `summary.csv`),
+- **2 880 / 2 880 riadkov oklúzie** (`1 440 val + 1 440 test` v `occlusion.csv`),
+- **1 080 / 1 080 riadkov testov máp** (`540 val + 540 test` v `explanations.csv`),
+- **39 / 39 A40 latency benchmarkov** (`latency.csv` / `latency-summary.csv`),
+- **`warnings.json == []`** a jednotný `final_test_manifest_sha256` (`0c0cce8624178334...`) na všetkých `162/162` test riadkoch (`0` na val).
+- Všetkých **16 auditných grafov pregenerovaných na testovacej sade** v `runs/final-roi-study-2026-11-27/audit-figures/` (vrátane `16_val_vs_test_parity.png`) a spísaný `runs/final-roi-study-2026-11-27/FINAL-TEST-AUDIT.md`.
 
 ## Pregenerovanie všetkých auditných grafov po dobehnutí testu
 

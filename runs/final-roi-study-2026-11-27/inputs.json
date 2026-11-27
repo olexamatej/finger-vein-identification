@@ -1,0 +1,8 @@
+{
+  "code": {
+    "git_revision": "47d27488af242da08750951ec59301682f7b89af",
+    "source_sha256": "790264300dfb43dc73c5a3932cc8657e0dfd1b3c73f7890d2882ceecabaf1fdf"
+  },
+  "dependency_lock_sha256": "388d8cd308e4bf1243d450792d9aba4c85dddf1cbc1fe1a2752d0d9a2cc72b57",
+  "manifest_sha256": "d4da0bedca5f7c180e5aa262f6c7f2754209112460298134c477cb9c661cd97b"
+}

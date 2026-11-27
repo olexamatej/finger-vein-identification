@@ -26,6 +26,11 @@ __pycache__/
 /runs/*
 !/runs/audit-23-11-2026-.md
 !/runs/audit-23-11-2026-training.png
+!/runs/27-11-AUDIT.md
+!/runs/27-11-audit-figures/
+!/runs/27-11-audit-figures/**
+!/runs/final-roi-study-2026-11-27/
+!/runs/final-roi-study-2026-11-27/**
 /wandb/
 *.pt
 *.pth

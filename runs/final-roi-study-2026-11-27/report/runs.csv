@@ -1,0 +1,82 @@
+run_id,model,initialization,data_fraction,input_size,embedding_dim,selector_mode,seed,studies,train,analysis_required,val_closed,val_open,test_closed,test_open,occlusion_val_closed,occlusion_val_open,occlusion_test_closed,occlusion_test_open,explanations_val_closed,explanations_val_open,explanations_test_closed,explanations_test_open,latency_reports
+convnext_femto-3b37fc8556cee547,convnext_femto,imagenet,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-46c1b7b0ee1ba1e5,convnext_femto,imagenet,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-5be601822ee3d228,convnext_femto,imagenet,1.0,224,256,none,42,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+convnext_femto-79f0b67178887512,convnext_femto,imagenet,1.0,224,256,none,69,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+convnext_femto-86437e38d10d5f2e,convnext_femto,scratch,1.0,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_femto-8a1df6f18dc6859f,convnext_femto,scratch,1.0,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_femto-aa5bf01ca237e6d0,convnext_femto,scratch,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-af0b1f42e462c47c,convnext_femto,imagenet,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-af692f1a6c93a309,convnext_femto,imagenet,1.0,224,256,none,67,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+convnext_femto-b985df4c4647964e,convnext_femto,imagenet,1.0,288,256,none,67,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_femto-bcaaf227b765e91f,convnext_femto,imagenet,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-d17f46ddca8a33ae,convnext_femto,scratch,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-d1935cf2257a16be,convnext_femto,imagenet,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-d6a594989c8d170d,convnext_femto,scratch,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-d85f29f2e6b408ed,convnext_femto,scratch,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-dc78777c121fee06,convnext_femto,scratch,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-f2af4431a8ab089a,convnext_femto,imagenet,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-f548500a63845dc4,convnext_femto,imagenet,1.0,288,256,none,42,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_femto-fae3c90abe2915d3,convnext_femto,scratch,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_femto-fbf727cf10e5b569,convnext_femto,imagenet,1.0,288,256,none,69,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_femto-ff19e10a00bc91fb,convnext_femto,scratch,1.0,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+convnext_matched-0472bb2c5171bcbf,convnext_matched,scratch,0.25,224,256,none,67,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-14038dde7ba6cf9c,convnext_matched,scratch,1.0,224,256,none,67,matched,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+convnext_matched-515ca6e0de1743da,convnext_matched,scratch,0.25,224,256,none,69,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-9ce52f820a9389d1,convnext_matched,scratch,0.5,224,256,none,69,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-d893a4532207002b,convnext_matched,scratch,0.5,224,256,none,67,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-da7025d4da4a3360,convnext_matched,scratch,1.0,224,256,none,42,matched,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+convnext_matched-dfdfd8515d92726b,convnext_matched,scratch,0.25,224,256,none,42,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-ea3407d38a477c80,convnext_matched,scratch,0.5,224,256,none,42,matched,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+convnext_matched-ec4d711f72bc3b1b,convnext_matched,scratch,1.0,224,256,none,69,matched,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+deit_patch8-45a9bf99e4e66d3b,deit_patch8,imagenet,1.0,224,256,none,67,tokenization,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_patch8-8a78015d942424b8,deit_patch8,imagenet,1.0,224,256,none,69,tokenization,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_patch8-f4e68050aa832e71,deit_patch8,imagenet,1.0,224,256,none,42,tokenization,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-05dc403988c53f43,deit_tiny,imagenet,1.0,288,256,none,69,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-07e3119a0085e54d,deit_tiny,scratch,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-0ae59115c7a71d9d,deit_tiny,imagenet,1.0,224,512,none,42,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-13ec8200eb614ffc,deit_tiny,scratch,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-193464ec1174f823,deit_tiny,scratch,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-20366b94dfd4ad1c,deit_tiny,scratch,1.0,224,256,none,69,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+deit_tiny-21d0f3e30b97434b,deit_tiny,imagenet,1.0,288,256,none,67,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-24dd908a005fe293,deit_tiny,imagenet,1.0,224,256,none,42,core resolution tokenization embedding,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+deit_tiny-396c5e36ff7799c2,deit_tiny,scratch,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-3b5a9bda498490cb,deit_tiny,imagenet,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-3ea1b6b8a4d6eab6,deit_tiny,scratch,1.0,224,256,none,42,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+deit_tiny-4b36e2eff4b0c7c8,deit_tiny,scratch,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-513784877a49d9c3,deit_tiny,imagenet,1.0,224,256,none,69,core resolution tokenization embedding,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+deit_tiny-73ed602279d2fe7c,deit_tiny,imagenet,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-7ae3a3c8137017d4,deit_tiny,scratch,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-9a0f2642483d759c,deit_tiny,imagenet,1.0,224,512,none,69,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-9cc1a87e993ecf58,deit_tiny,imagenet,1.0,288,256,none,42,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-9d5fc0b5b93ae96f,deit_tiny,imagenet,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-b005b06ac3eb3048,deit_tiny,scratch,1.0,224,256,none,67,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+deit_tiny-b5fe9a2bb598319e,deit_tiny,imagenet,1.0,224,128,none,67,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-bdadc3501e810700,deit_tiny,imagenet,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-bea57ab9f2d1abea,deit_tiny,imagenet,1.0,224,512,none,67,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-c06e6581b731e83e,deit_tiny,imagenet,1.0,224,128,none,69,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+deit_tiny-d3ed84392782a802,deit_tiny,imagenet,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-e32d3be27debf9be,deit_tiny,imagenet,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+deit_tiny-e78bfc7f109d5f3c,deit_tiny,imagenet,1.0,224,256,none,67,core resolution tokenization embedding,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+deit_tiny-fdc4ae2436f5c6fd,deit_tiny,imagenet,1.0,224,128,none,42,embedding,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+shvit_s1-0063d2d5692761b3,shvit_s1,imagenet,1.0,224,256,none,67,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+shvit_s1-08a180f6ee4f362b,shvit_s1,scratch,1.0,224,256,none,67,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+shvit_s1-11753d4192f1ee78,shvit_s1,scratch,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-1d220c95120c1fa3,shvit_s1,imagenet,1.0,224,256,none,42,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+shvit_s1-21c86a7c2e85fdf0,shvit_s1,imagenet,1.0,224,256,none,69,core resolution,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,complete,1
+shvit_s1-2ec579b4764cca7d,shvit_s1,imagenet,1.0,288,256,none,69,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+shvit_s1-4ef34ef636688931,shvit_s1,scratch,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-4fe2cab879253e10,shvit_s1,imagenet,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-5f804471e475e849,shvit_s1,imagenet,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-7494c0769f5ec6d5,shvit_s1,scratch,1.0,224,256,none,42,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+shvit_s1-77265f5b9e53e64f,shvit_s1,imagenet,0.25,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-8175e88c615b69a1,shvit_s1,scratch,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-8a2bbee7ad249d56,shvit_s1,imagenet,0.25,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-a59cf8c65b0396b2,shvit_s1,scratch,0.5,224,256,none,67,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-b2e45ec927a707dc,shvit_s1,imagenet,1.0,288,256,none,42,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+shvit_s1-bd6913c3189c086d,shvit_s1,scratch,1.0,224,256,none,69,core,complete,True,complete,complete,complete,complete,complete,complete,complete,complete,missing,missing,missing,missing,1
+shvit_s1-c8470b7d62c5aded,shvit_s1,scratch,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-cc4639654ca9c2b5,shvit_s1,scratch,0.25,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-efd64643be7072d5,shvit_s1,imagenet,1.0,288,256,none,67,resolution,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,1
+shvit_s1-fb25a544c898809c,shvit_s1,imagenet,0.5,224,256,none,69,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
+shvit_s1-ff74d9a2977c7a37,shvit_s1,imagenet,0.5,224,256,none,42,core,complete,False,complete,complete,complete,complete,missing,missing,missing,missing,missing,missing,missing,missing,0
