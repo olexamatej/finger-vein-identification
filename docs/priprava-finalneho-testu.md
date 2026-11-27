@@ -32,6 +32,27 @@ Po úspešnom dokončení `26044014` a `26044015` sa v `runs/studies/finger-vein
 
 *(Poznámka k RAM: `26044014` využíva priebežne ~24 GB hostiteľskej RAM z 24 GB limitu pri sekvenčnom behu 81 modelov s 200× bootstrapom; v prípade prerušenia kvôli pamäti stačí job znovu odoslať s `mem=48gb`, pričom stage-out v `jobs/experiments.pbs` zachová už hotové artefakty.)*
 
+## Pregenerovanie všetkých auditných grafov po dobehnutí testu
+
+Všetky auditné grafy (`01`–`15` + bonusový `16_val_vs_test_parity.png`) je možné jedným príkazom pregenerovať na finálnej testovacej sade pomocou skriptu [docs/audit-scripts/generate_audit_charts.py](audit-scripts/generate_audit_charts.py) (podrobný návod v [docs/audit-scripts/README.md](audit-scripts/README.md)):
+
+```bash
+# 1. Stiahnuť finálny report/ (CSV + JSON) z MetaCentra a overiť warnings.json == []
+mkdir -p runs/final-test-report
+rsync -avz --include='*.csv' --include='*.json' --exclude='*' \
+  olexamatej@skirit.metacentrum.cz:/path/to/storage \
+  runs/final-test-report/
+
+# 2. Pregenerovať všetkých 16 grafov na held-out testovacej sade (--split test)
+python3 docs/audit-scripts/generate_audit_charts.py \
+  --split test \
+  --report-dir runs/final-test-report \
+  --forensics runs/audit-27-11-data/runs_forensics_v2.json \
+  --out-dir runs/final-test-audit-figures
+```
+
+*(Skript je zámerne uložený v `docs/audit-scripts/`, nie v `scripts/`, aby nemenil `source_sha256` štúdie `47d2748`.)*
+
 ---
 
 ## Archívny referenčný beh (78-behová pred-ROI štúdia, 25. 11. 2026)

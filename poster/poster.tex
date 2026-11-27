@@ -1,0 +1,424 @@
+% Build from poster/ with: latexmk -pdf poster.tex
+% A1 Portrait (594mm x 841mm) — clean vector PDF directly importable into Canva.
+\documentclass[12pt]{article}
+
+\usepackage[
+  paperwidth=594mm,
+  paperheight=841mm,
+  left=18mm,
+  right=18mm,
+  top=16mm,
+  bottom=16mm
+]{geometry}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[default]{sourcesanspro}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\graphicspath{{figures/}}
+
+% ----------------------------------------------------------------------
+% Color Palette (matches figures/ and Canva brand sheet in README.md)
+% ----------------------------------------------------------------------
+\definecolor{canvasbg}{HTML}{F3F6FA}
+\definecolor{navy}{HTML}{0F2942}
+\definecolor{navylight}{HTML}{1B3F63}
+\definecolor{tealaccent}{HTML}{1F6F78}
+\definecolor{tealsoft}{HTML}{EAF4F5}
+\definecolor{terraaccent}{HTML}{C44D29}
+\definecolor{terrasoft}{HTML}{FDF1EC}
+\definecolor{indigoaccent}{HTML}{5B4B9A}
+\definecolor{indigosoft}{HTML}{F2EFFA}
+\definecolor{slatebody}{HTML}{2B3A4A}
+\definecolor{slatemuted}{HTML}{5A6B7C}
+\definecolor{cardborder}{HTML}{D5DFE9}
+\definecolor{rowtint}{HTML}{F7F9FC}
+
+\pagecolor{canvasbg}
+\color{slatebody}
+
+% Typography helpers (A1 poster scale)
+\newcommand{\titlefont}{\fontsize{44}{50}\selectfont\bfseries}
+\newcommand{\subtitlefont}{\fontsize{22}{28}\selectfont}
+\newcommand{\authorfont}{\fontsize{18}{23}\selectfont}
+\newcommand{\secfont}{\fontsize{23}{27}\selectfont\bfseries}
+\newcommand{\bodyfont}{\fontsize{17.5}{23.5}\selectfont}
+\newcommand{\smallbody}{\fontsize{16}{21.5}\selectfont}
+\newcommand{\tablefont}{\fontsize{15.5}{21}\selectfont}
+\newcommand{\kpival}{\fontsize{33}{36}\selectfont\bfseries}
+\newcommand{\kpilabel}{\fontsize{15.5}{19.5}\selectfont\bfseries}
+\newcommand{\kpisub}{\fontsize{14}{18}\selectfont}
+
+% Clean Canva-friendly poster card (flat vector, crisp rounded border)
+\newtcolorbox{postercard}[2][]{
+  enhanced,
+  colback=white,
+  colframe=cardborder,
+  boxrule=1.1pt,
+  arc=3.5mm,
+  colbacktitle=navy,
+  coltitle=white,
+  fonttitle=\secfont,
+  title={#2},
+  toptitle=3.6mm,
+  bottomtitle=3.6mm,
+  lefttitle=6.5mm,
+  righttitle=6.5mm,
+  left=6.5mm,
+  right=6.5mm,
+  top=5.5mm,
+  bottom=5.5mm,
+  boxsep=0mm,
+  #1
+}
+
+\newtcolorbox{kpicard}[2][]{
+  enhanced,
+  colback=white,
+  colframe=#2,
+  boxrule=0pt,
+  borderline north={2.4mm}{0pt}{#2},
+  borderline south={0.9pt}{0pt}{cardborder},
+  borderline west={0.9pt}{0pt}{cardborder},
+  borderline east={0.9pt}{0pt}{cardborder},
+  arc=2.5mm,
+  left=5mm,
+  right=5mm,
+  top=4.8mm,
+  bottom=4mm,
+  boxsep=0mm,
+  height=44mm,
+  valign=center,
+  #1
+}
+
+\setlist[itemize]{
+  leftmargin=6mm,
+  itemsep=2.2mm,
+  topsep=2mm,
+  parsep=0pt,
+  label={\textcolor{tealaccent}{\textbullet}}
+}
+
+\begin{document}
+
+% ======================================================================
+% 1. TOP HEADER BANNER
+% ======================================================================
+\begin{tcolorbox}[
+  enhanced,
+  colback=navy,
+  colframe=navy,
+  boxrule=0pt,
+  arc=4mm,
+  left=11mm,
+  right=11mm,
+  top=9mm,
+  bottom=8.5mm,
+  boxsep=0mm,
+  borderline south={2.5mm}{0pt}{terraaccent}
+]
+\begin{minipage}[c]{0.74\linewidth}
+  {\color{white}\titlefont Transformers for Biometric Recognition}\\[3mm]
+  {\color[HTML]{CBE3F0}\subtitlefont Tokenization, Pretraining, and Robustness to Occlusion in Finger-Vein Identification}\\[5.5mm]
+  {\color[HTML]{E6EEF5}\authorfont\bfseries Author Names (xlogin00)}\hspace{4mm}%
+  {\color[HTML]{A8C5DB}\authorfont|\hspace{4mm}BIO 2026/2027 $\cdot$ Faculty of Information Technology, Brno University of Technology}
+\end{minipage}%
+\hfill
+\begin{minipage}[c]{0.24\linewidth}
+  \begin{tcolorbox}[
+    colback=navylight,
+    colframe=tealaccent,
+    boxrule=1.2pt,
+    arc=3mm,
+    left=5mm, right=5mm, top=4.5mm, bottom=4.5mm,
+    boxsep=0mm
+  ]
+    \centering
+    {\color[HTML]{7ED3DC}\fontsize{14}{17}\selectfont\bfseries STUDY SCOPE}\\[2.5mm]
+    {\color{white}\fontsize{16.5}{22}\selectfont
+      \textbf{78} Trained Checkpoints\\
+      \textbf{4} Vein Databases\\
+      \textbf{16,924} Images $\cdot$ \textbf{939} Subjects\\
+      \textbf{3} Seeds $\cdot$ Closed \& Open Set
+    }
+  \end{tcolorbox}
+\end{minipage}
+\end{tcolorbox}
+
+\vspace{7.5mm}
+
+% ======================================================================
+% 2. EXECUTIVE KPI STRIP (4 HIGHLIGHT CARDS)
+% ======================================================================
+\noindent
+\begin{minipage}[t]{0.238\linewidth}
+  \begin{kpicard}{tealaccent}
+    {\color{tealaccent}\kpival 96.44\%}\\[-0.5mm]
+    {\color{navy}\kpilabel Best Clean Rank-1}\\[1.5mm]
+    {\color{slatemuted}\kpisub ConvNeXt-Femto (ImageNet, 224\,px) $\cdot$ Fastest baseline at \textbf{4.73\,ms} (4.93\,M params).}
+  \end{kpicard}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.238\linewidth}
+  \begin{kpicard}{terraaccent}
+    {\color{terraaccent}\kpival +3.7 / +4.4 pp}\\[-0.5mm]
+    {\color{navy}\kpilabel DeiT Lead at 25\% Occlusion}\\[1.5mm]
+    {\color{slatemuted}\kpisub DeiT-Tiny retains \textbf{57.6\%} (block) and \textbf{63.3\%} (scattered) vs.\ CNN \textbf{53.9\% / 58.9\%}.}
+  \end{kpicard}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.238\linewidth}
+  \begin{kpicard}{navy}
+    {\color{navy}\kpival +44 to +51 pp}\\[-0.5mm]
+    {\color{navy}\kpilabel ImageNet Boost on DeiT}\\[1.5mm]
+    {\color{slatemuted}\kpisub Pretraining transforms ViT accuracy across 25\%, 50\%, and 100\% training data.}
+  \end{kpicard}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.238\linewidth}
+  \begin{kpicard}{indigoaccent}
+    {\color{indigoaccent}\kpival 83.44\%}\\[-0.5mm]
+    {\color{navy}\kpilabel Best Trained From Scratch}\\[1.5mm]
+    {\color{slatemuted}\kpisub SHViT-S1 beats matched CNN (\textbf{78.52\%}) by \textbf{+4.92\,pp}, at \textbf{2.3$\times$} inference latency.}
+  \end{kpicard}
+\end{minipage}
+
+\vspace{7.5mm}
+
+% ======================================================================
+% 3. MAIN 2-COLUMN BODY (LEFT 273mm | GUTTER 12mm | RIGHT 273mm)
+% ======================================================================
+\noindent
+\begin{minipage}[t]{273mm}
+\vspace{0pt}
+
+  % ---------- LEFT CARD 1: SYSTEM PIPELINE & METHODOLOGY ----------
+  \begin{postercard}[height=153mm]{1. System Pipeline, Models \& Datasets}
+    \bodyfont
+    \textbf{Goal:} Determine when a Vision Transformer feature extractor outperforms a parameter-matched CNN for finger-vein identification across tokenization, pretraining, data scale, and partial occlusion.
+
+    \vspace{5mm}
+    \begin{center}
+    \begin{tikzpicture}[
+      node distance=6mm,
+      stage/.style={
+        draw=navy!45, fill=canvasbg, rounded corners=2.5mm,
+        align=center, minimum width=55mm, minimum height=22mm,
+        inner sep=2.5mm, font=\fontsize{14.5}{18}\selectfont
+      },
+      hi/.style={stage, fill=tealsoft, draw=tealaccent, line width=1.1pt},
+      resultbox/.style={stage, fill=terrasoft, draw=terraaccent, line width=1.1pt},
+      arr/.style={-{Stealth[length=3.2mm,width=2.6mm]}, draw=navy, line width=1.5pt}
+    ]
+      \node[stage] (in) {\textbf{Finger Image}\\{\color{slatemuted}\fontsize{13}{16}\selectfont Grayscale + Letterbox}\\[-0.3mm]{\color{slatemuted}\fontsize{13}{16}\selectfont $3\times 224^2$ / $288^2$}};
+      \node[hi, right=of in] (enc) {\textbf{Feature Extractor}\\{\color{slatemuted}\fontsize{13}{16}\selectfont DeiT / SHViT / ConvNeXt}\\[-0.3mm]{\color{slatemuted}\fontsize{13}{16}\selectfont + LN + Linear + $\ell_2$}};
+      \node[stage, right=of enc] (emb) {\textbf{Embedding}\\{\color{slatemuted}\fontsize{13}{16}\selectfont $d=256$ (128 / 512)}\\[-0.3mm]{\color{slatemuted}\fontsize{13}{16}\selectfont Cosine vs.\ Gallery}};
+      \node[resultbox, right=of emb] (dec) {\textbf{Decision + Map}\\{\color{slatemuted}\fontsize{13}{16}\selectfont ID or ``Unknown''}\\[-0.3mm]{\color{slatemuted}\fontsize{13}{16}\selectfont ($\tau$ at val FMR 1\%)}};
+      \draw[arr] (in) -- (enc);
+      \draw[arr] (enc) -- (emb);
+      \draw[arr] (emb) -- (dec);
+    \end{tikzpicture}
+    \end{center}
+
+    \vspace{5mm}
+    \noindent
+    \begin{minipage}[t]{0.485\linewidth}
+      \raggedright\smallbody
+      {\color{navy}\bfseries Evaluated Architectures ($d=256$)}\\[1.8mm]
+      \begin{itemize}[leftmargin=4.5mm, itemsep=1.8mm, topsep=0.5mm]
+        \item[\textcolor{terraaccent}{\textbullet}] \textbf{DeiT-Tiny} (5.57\,M): $16\times16$ patches, global self-attention, CLS token.
+        \item[\textcolor{indigoaccent}{\textbullet}] \textbf{SHViT-S1} (6.09\,M, CVPR '24): Conv stem + hierarchical single-head attention.
+        \item[\textcolor{tealaccent}{\textbullet}] \textbf{ConvNeXt-Femto / Matched} (4.93\,M / 5.77\,M): 4-stage CNN references.
+      \end{itemize}
+    \end{minipage}\hfill
+    \begin{minipage}[t]{0.485\linewidth}
+      \raggedright\smallbody
+      {\color{navy}\bfseries Datasets \& Frozen Protocol}\\[1.8mm]
+      \begin{itemize}[leftmargin=4.5mm, itemsep=1.8mm, topsep=0.5mm]
+        \item \textbf{4 Databases:} SDUMLA-HMT, MMCBNU-6000, FV-USM, THU (equal macro weight).
+        \item \textbf{Subject-Disjoint 60/20/20:} 564 train / 188 val / 187 test subjects (\textbf{2,338} fingers).
+        \item \textbf{Training:} 200 epochs, AdamW, Cross-Entropy + Batch-Hard Triplet Loss ($m=0.2$).
+      \end{itemize}
+    \end{minipage}
+  \end{postercard}
+
+  \vspace{7mm}
+
+  % ---------- LEFT CARD 2: CLEAN BENCHMARK + TOKENIZATION ----------
+  \begin{postercard}[height=210mm]{2. Clean Final-Test Benchmark \& Tokenization}
+    \smallbody
+    Macro-averaged across 4 databases and 3 seeds at \textbf{224\,px}, 100\% training data, $d=256$. Latency measured on RTX 2080 Ti (FP32, batch 1; GPU-only in parentheses).
+
+    \vspace{4.5mm}
+    \begin{center}
+    \tablefont
+    \renewcommand{\arraystretch}{1.38}
+    \setlength{\tabcolsep}{7.6pt}
+    \begin{tabular}{@{}llrrrrrr@{}}
+      \toprule
+      \textbf{Model} & \textbf{Init.} & \textbf{Params} & \textbf{Rank-1$\uparrow$} & \textbf{FNMR$\downarrow$} & \textbf{EER$\downarrow$} & \textbf{FPIR$\downarrow$} & \textbf{Latency [ms]} \\
+      \midrule
+      \rowcolor{tealsoft}
+      \textbf{ConvNeXt-Femto} & ImageNet & 4.93\,M & \textbf{96.44\%} & 3.32\% & 1.80\% & \textbf{34.69\%} & \textbf{4.73} (3.57) \\
+      \textbf{DeiT-Tiny} & ImageNet & 5.57\,M & 95.87\% & \textbf{2.93\%} & \textbf{1.74\%} & 41.15\% & 5.24 (4.10) \\
+      SHViT-S1 & ImageNet & 6.09\,M & 70.67\% & 28.47\% & 10.15\% & 36.53\% & 10.60 (9.33) \\
+      \midrule
+      ConvNeXt-Matched & Scratch & 5.77\,M & 78.52\% & 18.54\% & 5.19\% & 41.82\% & \textbf{4.65} (3.53) \\
+      DeiT-Tiny & Scratch & 5.57\,M & 45.30\% & 50.64\% & 15.06\% & 39.69\% & 5.21 (4.05) \\
+      \rowcolor{indigosoft}
+      \textbf{SHViT-S1} & Scratch & 6.09\,M & \textbf{83.44\%} & \textbf{17.23\%} & 6.15\% & \textbf{38.39\%} & 10.65 (9.39) \\
+      \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \vspace{5mm}
+    \begin{tcolorbox}[
+      colback=rowtint, colframe=cardborder, boxrule=0.9pt, arc=2.5mm,
+      left=5mm, right=5mm, top=4.2mm, bottom=4.2mm, boxsep=0mm
+    ]
+      \raggedright\smallbody
+      {\color{navy}\bfseries Token Density (224\,px $\to$ 288\,px) \& Embedding Width ($d$)}\\[1.8mm]
+      \begin{itemize}[leftmargin=4.5mm, itemsep=1.8mm, topsep=0.5mm]
+        \item \textbf{Higher token density (DeiT 196 $\to$ 324 tokens):} Rank-1 rises \textbf{+0.45\,pp} (95.87\% $\to$ 96.32\%) and FPIR drops \textbf{$-$6.16\,pp} (41.15\% $\to$ 34.99\%), while compute jumps \textbf{+80\%} (2.51 $\to$ 4.52\,GFLOPs; latency 5.24 $\to$ 5.46\,ms).
+        \item \textbf{ConvNeXt / SHViT at 288\,px:} Rank-1 shifts slightly downward on final test (96.44\% $\to$ 95.98\% and 70.67\% $\to$ 69.88\%).
+        \item \textbf{Embedding width (DeiT, 224\,px):} $d=128/256/512$ gives \textbf{95.53\% / 95.87\% / 96.45\%} Rank-1 with unchanged latency ($\sim$5.2\,ms) and +1.6\,MiB VRAM.
+      \end{itemize}
+    \end{tcolorbox}
+  \end{postercard}
+
+  \vspace{7mm}
+
+  % ---------- LEFT CARD 3: PRETRAINING & DATA SCALING ----------
+  \begin{postercard}[height=193mm]{3. Effect of Pretraining \& Training Set Size}
+    \centering
+    \includegraphics[width=0.99\linewidth]{pretraining_datasize.pdf}
+    \vspace{5.5mm}
+    \raggedright
+    \smallbody
+    \begin{itemize}[leftmargin=4.5mm, itemsep=2.4mm, topsep=0mm]
+      \item[\textcolor{terraaccent}{\textbullet}] \textbf{ViTs require pretraining:} ImageNet weights boost DeiT-Tiny by \textbf{+44.2 to +50.6\,pp} across all dataset fractions; from scratch it stagnates near 43--47\%.
+      \item[\textcolor{tealaccent}{\textbullet}] \textbf{CNN inductive bias helps at low data:} ConvNeXt's pretraining gap shrinks from \textbf{34.7\,pp} (25\% data) to \textbf{18.1\,pp} (100\% data).
+      \item[\textcolor{indigoaccent}{\textbullet}] \textbf{SHViT scratch advantage \& LR sensitivity:} From scratch, SHViT beats fine-tuning by \textbf{+12.8\,pp} under the default $3\!\times\!10^{-5}$ backbone LR (a post-lock pilot at $3\!\times\!10^{-4}$ raised val Rank-1 from 81.8\% to 88.1\%).
+    \end{itemize}
+  \end{postercard}
+
+\end{minipage}\hfill
+\begin{minipage}[t]{273mm}
+\vspace{0pt}
+
+  % ---------- RIGHT CARD 4: OCCLUSION ROBUSTNESS ----------
+  \begin{postercard}[height=258mm]{4. Robustness to Partial Occlusion}
+    \smallbody
+    Probes are zero-filled after normalization across 4 intensities (10--60\%) and 2 mask patterns (5 random placements each). Gallery templates and validation-calibrated thresholds remain fixed.
+
+    \vspace{5.5mm}
+    \centering
+    \includegraphics[width=0.99\linewidth]{occlusion_robustness.pdf}
+
+    \vspace{5.5mm}
+    \begin{tcolorbox}[
+      colback=terrasoft, colframe=terraaccent!45, boxrule=0.9pt, arc=2.5mm,
+      left=5mm, right=5mm, top=4.5mm, bottom=4.5mm, boxsep=0mm
+    ]
+      \raggedright
+      \smallbody
+      {\color{terraaccent}\bfseries Why Global Self-Attention Wins Under Moderate Occlusion}\\[2mm]
+      \begin{itemize}[leftmargin=4.5mm, itemsep=2.2mm, topsep=0.5mm]
+        \item[\textcolor{terraaccent}{\textbullet}] \textbf{25\% Occlusion:} DeiT-Tiny outperforms ConvNeXt-Femto by \textbf{+3.71\,pp} on contiguous blocks (57.60\% vs.\ 53.89\%) and \textbf{+4.41\,pp} on scattered rectangles (63.34\% vs.\ 58.93\%).
+        \item[\textcolor{terraaccent}{\textbullet}] \textbf{40\% Occlusion:} Advantage widens further --- DeiT retains \textbf{31.25\%} (block) and \textbf{33.73\%} (scattered) vs.\ ConvNeXt's \textbf{21.70\%} and \textbf{26.89\%}.
+        \item[\textcolor{tealaccent}{\textbullet}] \textbf{Extremes:} ConvNeXt holds a slight edge at light 10\% occlusion (87.3\% vs.\ 86.4\%); at severe 60\% occlusion, all architectures drop below \textbf{12\%} Rank-1.
+      \end{itemize}
+    \end{tcolorbox}
+  \end{postercard}
+
+  \vspace{7mm}
+
+  % ---------- RIGHT CARD 5: ATTENTION MAPS & VERIFICATION ----------
+  \begin{postercard}[height=305mm]{5. Attention Maps \& Independent Deletion Verification}
+    \smallbody
+    We extract \textbf{CLS attention rollout} (DeiT), \textbf{averaged incoming attention} (SHViT), and \textbf{positive cosine-score Grad$\times$Input} (ConvNeXt). Faithfulness is verified independently on real test probes by masking the top-ranked, bottom-ranked, and random 20\% of content on a $14\times14$ grid.
+
+    \vspace{6mm}
+    \noindent
+    \begin{minipage}[c]{0.42\linewidth}
+      \centering
+      \begin{tcolorbox}[
+        colback=rowtint, colframe=cardborder, boxrule=0.8pt, arc=2.5mm,
+        left=3mm, right=3mm, top=3mm, bottom=3mm, boxsep=0mm
+      ]
+        \centering
+        \includegraphics[width=0.98\linewidth]{attention_maps.png}\\[2mm]
+        {\color{slatemuted}\fontsize{13}{16}\selectfont\textit{Synthetic finger-vein sample and ImageNet attention overlays (orange = higher weight).}}
+      \end{tcolorbox}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.555\linewidth}
+      \centering
+      \includegraphics[width=\linewidth]{deletion_test.pdf}
+    \end{minipage}
+
+    \vspace{6mm}
+    \raggedright
+    \begin{itemize}[leftmargin=4.5mm, itemsep=2.6mm, topsep=0mm]
+      \item[\textcolor{terraaccent}{\textbullet}] \textbf{DeiT-Tiny shows the sharpest causal selectivity:} Zeroing top-20\% attended cells drops Rank-1 by \textbf{29.75\,pp} vs.\ only \textbf{4.89\,pp} for random cells (\textbf{6.1$\times$} ratio) and \textbf{2.03\,pp} for bottom cells.
+      \item[\textcolor{tealaccent}{\textbullet}] \textbf{ConvNeXt-Femto passes deletion:} Top-20\% masking drops Rank-1 by \textbf{45.05\,pp} vs.\ \textbf{35.99\,pp} random and \textbf{8.20\,pp} bottom, though with higher baseline sensitivity to zero-filled patches.
+      \item[\textcolor{indigoaccent}{\textbullet}] \textbf{SHViT-S1 depends on fill method:} Zeroing random regions drops Rank-1 more than top regions (61.15 vs.\ 52.91\,pp), whereas \textbf{box-blur} masking shows the expected ordering (\textbf{8.99 vs.\ 2.95\,pp}).
+      \item[\textcolor{navy}{\textbullet}] \textbf{Biometric interpretation:} Quantitative deletion verifies which input regions drive identity scores; exact alignment with manually annotated vein bifurcations remains future work.
+    \end{itemize}
+  \end{postercard}
+
+\end{minipage}
+
+\vspace{7mm}
+
+% ======================================================================
+% 4. BOTTOM FULL-WIDTH RECOMMENDATION BANNER
+% ======================================================================
+\begin{postercard}[height=82mm, left=7mm, right=7mm, top=4.5mm, bottom=4.5mm]{6. Practical Recommendations: When to Choose a Transformer vs.\ CNN}
+  \noindent
+  \begin{minipage}[t]{0.315\linewidth}
+    \begin{tcolorbox}[
+      colback=tealsoft, colframe=tealaccent, boxrule=0pt,
+      borderline west={2.2mm}{0pt}{tealaccent}, arc=2mm,
+      left=5mm, right=4mm, top=3.2mm, bottom=3.2mm, boxsep=0mm, height=53mm
+    ]
+      \raggedright\smallbody
+      {\color{tealaccent}\fontsize{18}{22}\selectfont\bfseries Choose ConvNeXt-Femto (CNN)}\\[2mm]
+      Best for \textbf{clean, controlled sensors} and strict latency budgets: achieves the highest clean Rank-1 (\textbf{96.44\%}), lowest open-set FPIR (\textbf{34.69\%}), smallest footprint (\textbf{4.93\,M}), and fastest inference (\textbf{4.73\,ms}).
+    \end{tcolorbox}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.325\linewidth}
+    \begin{tcolorbox}[
+      colback=terrasoft, colframe=terraaccent, boxrule=0pt,
+      borderline west={2.2mm}{0pt}{terraaccent}, arc=2mm,
+      left=5mm, right=4mm, top=3.2mm, bottom=3.2mm, boxsep=0mm, height=53mm
+    ]
+      \raggedright\smallbody
+      {\color{terraaccent}\fontsize{18}{22}\selectfont\bfseries Choose DeiT-Tiny (Transformer)}\\[2mm]
+      Best when \textbf{partial occlusion} is expected and ImageNet weights are available: leads by \textbf{+3.7 to +4.4\,pp} at 25\% occlusion and gives faithful attention maps. Pair \textbf{224\,px} with \textbf{$d=512$} (\textbf{96.45\%} Rank-1, 5.2\,ms); use 288\,px only if FPIR reduction justifies +80\% FLOPs.
+    \end{tcolorbox}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.315\linewidth}
+    \begin{tcolorbox}[
+      colback=indigosoft, colframe=indigoaccent, boxrule=0pt,
+      borderline west={2.2mm}{0pt}{indigoaccent}, arc=2mm,
+      left=5mm, right=4mm, top=3.2mm, bottom=3.2mm, boxsep=0mm, height=53mm
+    ]
+      \raggedright\smallbody
+      {\color{indigoaccent}\fontsize{18}{22}\selectfont\bfseries Scratch Training \& Open-Set Warning}\\[2mm]
+      Without pretraining, hybrid \textbf{SHViT-S1} beats matched CNNs (\textbf{83.44\%} vs.\ 78.52\%) at 2.3$\times$ latency (10.65\,ms). Across all models, pairwise 1\% FMR thresholds yield high open-set \textbf{FPIR (35--41\%)} --- calibrate directly for open-set deployment.
+    \end{tcolorbox}
+  \end{minipage}
+\end{postercard}
+
+\end{document}

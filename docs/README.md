@@ -14,6 +14,7 @@ Pracovný náčrt dokumentácie k projektu. Skúmame, pri akom množstve trénin
 - [Benchmark latencie a pamäte](benchmark-latencie.md) uvádza izolované merania 39 checkpointov na NVIDIA A40 vrátane fúzovaných `BatchNorm` vrstiev pre `SHViT-S1`.
 - [Vyhodnotenie validácie a uzamknutie porovnaní](porovnania-validacia.md) zdôvodňuje výber referencií a šírky embeddingu (`d = 512`) a uvádza rozsah 81-behového finálneho testu.
 - [Finálny test a report](priprava-finalneho-testu.md) zaznamenáva kontrolu vstupov a priebeh ostrých PBS jobov `26044014 → 26044015` (plus odkaz na archívny 78-behový baseline).
+- [Skripty na auditné grafy (val aj finálny test)](audit-scripts/README.md) obsahujú generátor všetkých 15 + 1 auditných grafov (`generate_audit_charts.py --split test`) na okamžité pregenerovanie po dobehnutí finálneho testu.
 - [Spustenie a reprodukcia](reprodukovatelnost.md) opisujú používateľský program, výstupné súbory a skripty na vytvorenie tabuliek a grafov.
 
 ## Získanie dát

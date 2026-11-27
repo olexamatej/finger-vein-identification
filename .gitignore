@@ -34,3 +34,14 @@ __pycache__/
 # Private working experiment plan.
 /possible-plan.md
 project.md
+
+# Generated LaTeX documentation files.
+/docs/doku/dokumentacia.aux
+/docs/doku/dokumentacia.bbl
+/docs/doku/dokumentacia.blg
+/docs/doku/dokumentacia.fdb_latexmk
+/docs/doku/dokumentacia.fls
+/docs/doku/dokumentacia.log
+/docs/doku/dokumentacia.out
+/docs/doku/dokumentacia.spl
+/docs/doku/dokumentacia.synctex.gz
