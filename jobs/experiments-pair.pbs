@@ -22,10 +22,15 @@ JOB_DEVICE=${JOB_DEVICE:-cuda:0}
 JOB_THREADS=${JOB_THREADS:-8}
 export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
+job_require_study_scratch
 job_init
 
 persist_output=$(job_abs_path "$JOB_OUTPUT")
-job_stage_dataset
+job_stage_study_dataset
+if [[ $JOB_MODE == train && ${JOB_STAGE_HF_CACHE:-0} == 1 ]]; then
+    job_stage_study_hf_cache
+fi
+[[ ${JOB_SPLIT:-val} == val ]] || job_error "Paired evaluation only supports validation"
 
 # Verify frozen device/thread compatibility for both runs before launching.
 "$job_python" - "$persist_output" "$JOB_DEVICE" "$job_threads" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}" <<'PY'
@@ -51,57 +56,60 @@ if total_threads > int(threads):
 PY
 
 job_tag=${PBS_JOBID:-local-$$}
-work_output="$persist_output"
-work_log_dir="$persist_output/pbs-pair-logs"
+work_output="$SCRATCHDIR/study"
+work_log_dir="$SCRATCHDIR/pbs-pair-logs"
 persist_log_dir="$persist_output/pbs-pair-logs"
 
-if [[ -n ${SCRATCHDIR:-} ]]; then
-    # Hold shared study lock + per-run exclusive locks on persistent storage so concurrent
-    # nodes never collide while all heavy checkpoint/log I/O runs locally in $SCRATCHDIR.
-    mkdir -p "$persist_output/runs/$JOB_RUN_ID_1"
-    exec 7<>"$persist_output/.lock"
-    flock -s -n 7 || job_error "Another exclusive study phase holds $persist_output/.lock"
-    exec 8>"$persist_output/runs/$JOB_RUN_ID_1/.lock"
-    flock -n 8 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_1/.lock"
-    if [[ -n ${JOB_RUN_ID_2:-} ]]; then
-        mkdir -p "$persist_output/runs/$JOB_RUN_ID_2"
-        exec 9>"$persist_output/runs/$JOB_RUN_ID_2/.lock"
-        flock -n 9 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_2/.lock"
-    fi
-
-    work_output="$SCRATCHDIR/study"
-    work_log_dir="$SCRATCHDIR/pbs-pair-logs"
-    mkdir -p "$work_log_dir"
-    echo "[$(date -Is)] Staging study runs into $work_output"
-    job_stage_study_in "$persist_output" "$work_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}"
-
-    stage_out_pair() {
-        job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}"
-        mkdir -p "$persist_log_dir"
-        cp -a "$work_log_dir/." "$persist_log_dir/" 2>/dev/null || true
-    }
-    job_stage_out_hook=stage_out_pair
-    cd "$SCRATCHDIR"
-else
-    mkdir -p "$work_log_dir"
+# Hold persistent locks until the local workers finish and their outputs are published.
+mkdir -p "$persist_output/runs/$JOB_RUN_ID_1"
+exec 7<>"$persist_output/.lock"
+flock -s -n 7 || job_error "Another exclusive study phase holds $persist_output/.lock"
+exec 8<>"$persist_output/runs/$JOB_RUN_ID_1/.lock"
+flock -n 8 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_1/.lock"
+if [[ -n ${JOB_RUN_ID_2:-} ]]; then
+    mkdir -p "$persist_output/runs/$JOB_RUN_ID_2"
+    exec 9<>"$persist_output/runs/$JOB_RUN_ID_2/.lock"
+    flock -n 9 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID_2/.lock"
 fi
+mkdir -p "$work_log_dir"
+echo "[$(date -Is)] Staging study runs into $work_output"
+job_stage_study_in "$persist_output" "$work_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}"
+
+stage_out_pair() {
+    local status=0
+    job_sync_dir "$work_log_dir" "$persist_log_dir" || status=1
+    job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID_1" "${JOB_RUN_ID_2:-}" || status=1
+    return "$status"
+}
+job_stage_out_hook=stage_out_pair
+cd "$SCRATCHDIR"
 
 build_args() {
     local run_id=$1
     local -n out_ref=$2
     out_ref=(--mode "$JOB_MODE" --output "$work_output" --run-id "$run_id")
     if [[ $JOB_MODE == train ]]; then
-        out_ref+=(--max-wall-hours "$(job_training_hours)")
+        out_ref+=(--max-wall-hours "$(job_training_hours)" --staged-training)
     else
         out_ref+=(--split "${JOB_SPLIT:-val}")
     fi
-    if [[ -n ${job_data_root:-} ]]; then
-        out_ref+=(--data-root "$job_data_root")
-    fi
-    if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-        out_ref+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
+    out_ref+=(--data-root "$job_data_root")
+    if [[ -n ${job_data_manifest:-} ]]; then
+        out_ref+=(--data-manifest "$job_data_manifest")
     fi
 }
+
+pid1=""
+pid2=""
+stop_workers() {
+    local pid
+    for pid in $pid1 $pid2; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    wait || true
+    exit 143
+}
+trap stop_workers TERM INT
 
 build_args "$JOB_RUN_ID_1" args1
 echo "[$(date -Is)] Launching worker 1: $JOB_RUN_ID_1 (cwd=$PWD, output=$work_output)"
@@ -109,7 +117,6 @@ echo "[$(date -Is)] Launching worker 1: $JOB_RUN_ID_1 (cwd=$PWD, output=$work_ou
     > "$work_log_dir/${job_tag}-${JOB_RUN_ID_1}.log" 2>&1 &
 pid1=$!
 
-pid2=""
 if [[ -n ${JOB_RUN_ID_2:-} ]]; then
     build_args "$JOB_RUN_ID_2" args2
     echo "[$(date -Is)] Launching worker 2: $JOB_RUN_ID_2 (cwd=$PWD, output=$work_output)"
@@ -125,6 +132,7 @@ if ! wait "$pid1"; then
 else
     echo "[$(date -Is)] Worker 1 DONE: $JOB_RUN_ID_1"
 fi
+pid1=""
 
 if [[ -n $pid2 ]]; then
     if ! wait "$pid2"; then
@@ -133,6 +141,7 @@ if [[ -n $pid2 ]]; then
     else
         echo "[$(date -Is)] Worker 2 DONE: $JOB_RUN_ID_2"
     fi
+    pid2=""
 fi
 
 exit "$status"

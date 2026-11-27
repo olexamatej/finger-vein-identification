@@ -37,8 +37,12 @@ job_cleanup() {
         return 0
     fi
     job_cleanup_done=1
+    local status=0
     if [[ -n $job_stage_out_hook ]] && declare -F "$job_stage_out_hook" >/dev/null 2>&1; then
-        "$job_stage_out_hook" || echo "[$(date -Is)] WARNING: stage-out hook failed" >&2
+        if ! "$job_stage_out_hook"; then
+            echo "[$(date -Is)] ERROR: stage-out hook failed" >&2
+            status=1
+        fi
     fi
     if [[ -n ${job_tmp:-} && -d ${job_tmp:-} ]]; then
         rm -rf -- "$job_tmp"
@@ -46,17 +50,18 @@ job_cleanup() {
     if [[ -n ${SCRATCHDIR:-} ]] && command -v clean_scratch >/dev/null 2>&1; then
         clean_scratch || true
     fi
+    return "$status"
 }
 
 job_sync_dir() {
     local src=$1
     local dst=$2
-    mkdir -p "$dst"
+    mkdir -p "$dst" || return
     if command -v rsync >/dev/null 2>&1; then
         rsync -a --exclude='.lock' --exclude='.pbs-train.lock' "$src/" "$dst/"
     else
-        cp -a "$src/." "$dst/"
-        rm -f "$dst/.lock" "$dst/.pbs-train.lock"
+        tar -C "$src" --exclude='.lock' --exclude='.pbs-train.lock' -cf - . |
+            tar -C "$dst" -xf -
     fi
 }
 
@@ -84,7 +89,7 @@ job_stage_study_in() {
     shift 2
     mkdir -p "$scratch_study/runs"
     local meta
-    for meta in study.json embedding-selection.json final-test.json inputs.json; do
+    for meta in study.json embedding-selection.json final-test.json inputs.json val-protocols.json test-protocols.json; do
         if [[ -f "$persist_study/$meta" ]]; then
             cp -a "$persist_study/$meta" "$scratch_study/$meta"
         fi
@@ -106,23 +111,72 @@ job_stage_study_out() {
     local scratch_study=$1
     local persist_study=$2
     shift 2
-    mkdir -p "$persist_study/runs"
+    mkdir -p "$persist_study/runs" || return
     if [[ -d "$scratch_study/protocols" ]]; then
-        mkdir -p "$persist_study/protocols"
-        if command -v rsync >/dev/null 2>&1; then
-            rsync -a --ignore-existing "$scratch_study/protocols/" "$persist_study/protocols/"
-        else
-            cp -an "$scratch_study/protocols/." "$persist_study/protocols/" 2>/dev/null || true
-        fi
+        job_sync_dir "$scratch_study/protocols" "$persist_study/protocols" || return
     fi
+    local meta
+    for meta in inputs.json val-protocols.json; do
+        if [[ -f "$scratch_study/$meta" ]]; then
+            rsync -a --ignore-existing "$scratch_study/$meta" "$persist_study/" || return
+        fi
+    done
     local rid
     for rid in "$@"; do
         [[ -n $rid ]] || continue
         if [[ -d "$scratch_study/runs/$rid" ]]; then
             echo "[$(date -Is)] Staging run $rid -> $persist_study/runs/$rid"
-            job_sync_dir "$scratch_study/runs/$rid" "$persist_study/runs/$rid"
+            job_sync_dir "$scratch_study/runs/$rid" "$persist_study/runs/$rid" || return
         fi
     done
+}
+
+job_require_study_scratch() {
+    [[ ${SCRATCHDIR:-} == /* && -d $SCRATCHDIR && -w $SCRATCHDIR ]] ||
+        job_error "The study requires an allocated, writable SCRATCHDIR"
+    [[ $SCRATCHDIR != /storage && $SCRATCHDIR != /storage/* ]] ||
+        job_error "Study scratch must be node-local, got $SCRATCHDIR"
+    SCRATCHDIR=$(realpath -e -- "$SCRATCHDIR")
+    [[ $SCRATCHDIR != / && $(stat -f -c %T -- "$SCRATCHDIR") != nfs ]] ||
+        job_error "Study scratch must be node-local, got $SCRATCHDIR"
+    command -v rsync >/dev/null || job_error "Study staging requires rsync"
+    export PYTHONDONTWRITEBYTECODE=1
+}
+
+job_stage_study_dataset() {
+    local source
+    job_data_root="$SCRATCHDIR/prepared"
+    mkdir -p "$job_data_root"
+    if [[ -n ${JOB_DATA_ARCHIVE:-} ]]; then
+        [[ -z ${JOB_DATA_ROOT:-} ]] || job_error "Use either JOB_DATA_ARCHIVE or JOB_DATA_ROOT"
+        source=$(job_abs_path "$JOB_DATA_ARCHIVE")
+        [[ -f $source ]] || job_error "Prepared dataset archive is missing: $source"
+        echo "[$(date -Is)] Extracting prepared dataset archive -> $job_data_root"
+        tar --no-same-owner -xf "$source" -C "$job_data_root"
+    else
+        source=$(job_abs_path "${JOB_DATA_ROOT:-datasets/prepared}")
+        [[ -d $source ]] || job_error "Prepared dataset directory is missing: $source"
+        echo "[$(date -Is)] Staging prepared dataset -> $job_data_root"
+        cp -aL "$source/." "$job_data_root/"
+    fi
+    if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
+        cp -- "$(job_abs_path "$JOB_DATA_MANIFEST")" "$job_data_root/job-manifest.csv"
+        job_data_manifest="$job_data_root/job-manifest.csv"
+    fi
+    [[ -f ${job_data_manifest:-$job_data_root/manifest.csv} ]] ||
+        job_error "Prepared dataset manifest is missing in $job_data_root"
+    echo "[$(date -Is)] Prepared dataset staged"
+}
+
+job_stage_study_hf_cache() {
+    local source="$HF_HOME/hub"
+    [[ -d $source ]] || job_error "Offline Hugging Face Hub cache is missing: $source"
+    mkdir -p "$job_tmp/huggingface/hub"
+    echo "[$(date -Is)] Staging offline Hugging Face cache -> $job_tmp/huggingface"
+    cp -a "$source/." "$job_tmp/huggingface/hub/"
+    export HF_HOME="$job_tmp/huggingface"
+    export HF_HUB_CACHE="$HF_HOME/hub" HUGGINGFACE_HUB_CACHE="$HF_HOME/hub"
+    unset TRANSFORMERS_CACHE
 }
 
 job_init() {
@@ -146,11 +200,12 @@ job_init() {
     [[ -n $job_python && -x $job_python ]] || job_error "Python is not executable: $py_spec. See jobs/README.md."
 
     job_tmp=$(mktemp -d "${SCRATCHDIR:-${TMPDIR:-/tmp}}/finger-vein.XXXXXXXX")
-    trap 'job_cleanup' EXIT
-    trap 'job_cleanup; exit 143' TERM
-    trap 'job_cleanup; exit 130' INT
+    trap 'job_cleanup || exit 1' EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
     export TMPDIR="$job_tmp"
     export MPLCONFIGDIR="$job_tmp/matplotlib"
+    export XDG_CACHE_HOME="$job_tmp/cache" CUDA_CACHE_PATH="$job_tmp/cuda-cache"
     export OMP_NUM_THREADS="$job_threads" MKL_NUM_THREADS="$job_threads"
     export HF_HOME="${HF_HOME:-$PROJECT_DIR/.cache/huggingface}"
     export WANDB_MODE="${WANDB_MODE:-disabled}"

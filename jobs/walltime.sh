@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Convert a positive expected duration to PBS walltime with 25% headroom.
+# Convert a positive expected duration to PBS walltime with configurable headroom.
 set -euo pipefail
 
 expected=${1:-}
-if [[ $# != 1 || ! $expected =~ ^([0-9]{1,6}):([0-5][0-9]):([0-5][0-9])$ ]]; then
-    printf 'Usage: bash jobs/walltime.sh HH:MM:SS\n' >&2
+headroom=${2:-25}
+if [[ $# -lt 1 || $# -gt 2 || ! $headroom =~ ^[0-9]{1,2}$ ||
+      ! $expected =~ ^([0-9]{1,6}):([0-5][0-9]):([0-5][0-9])$ ]]; then
+    printf 'Usage: bash jobs/walltime.sh HH:MM:SS [headroom_percent]\n' >&2
     exit 2
 fi
 
@@ -14,9 +16,9 @@ if (( expected_seconds == 0 )); then
     exit 2
 fi
 
-reserved_seconds=$(((expected_seconds * 5 + 3) / 4))
+reserved_seconds=$(((expected_seconds * (100 + 10#$headroom) + 99) / 100))
 if (( reserved_seconds >= 24 * 3600 )); then
-    printf 'PBS walltime with 25%% headroom must be strictly below 24 hours. Split the work into shorter jobs.\n' >&2
+    printf 'PBS walltime including headroom must be strictly below 24 hours. Split the work into shorter jobs.\n' >&2
     exit 2
 fi
 printf '%02d:%02d:%02d\n' "$((reserved_seconds / 3600))" "$((reserved_seconds / 60 % 60))" "$((reserved_seconds % 60))"

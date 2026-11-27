@@ -43,11 +43,18 @@ def main(argv=None):
     parser.add_argument("--iterations", type=int, default=200, help="Benchmark measured iterations")
     parser.add_argument("--precision", choices=("fp32", "bf16", "fp16"), default="fp32")
     parser.add_argument("--max-wall-hours", type=float, help="Explicit new/extended per-run training deadline")
+    parser.add_argument("--staged-training", action="store_true",
+                        help="Keep training data artifacts in the staged run and fail if training pauses")
+    parser.add_argument("--full-data-only", action="store_true", help="Benchmark only 100%%-data runs")
     parser.add_argument("--data-root", type=Path, help="Copied/scratch prepared-data root (keeps artifact hashes)")
     parser.add_argument("--data-manifest", type=Path, help="Manifest under the relocated data layout")
     args = parser.parse_args(argv)
     if args.data_manifest is not None and args.data_root is None:
         parser.error("--data-manifest requires --data-root")
+    if args.staged_training and (args.mode != "train" or args.data_root is None):
+        parser.error("--staged-training requires --mode train and --data-root")
+    if args.full_data_only and args.mode != "benchmark":
+        parser.error("--full-data-only requires --mode benchmark")
     if args.max_wall_hours is not None and (not math.isfinite(args.max_wall_hours) or args.max_wall_hours <= 0):
         parser.error("--max-wall-hours must be positive")
     if args.mode == "plan" and args.manifest is None:
@@ -68,7 +75,7 @@ def main(argv=None):
         deadline = time.time() + args.max_wall_hours * 3600 if args.max_wall_hours is not None else None
         plan_file = root / "study.json"
         if args.mode == "plan":
-            store_once(plan_file, build_plan(args.manifest))
+            store_once(plan_file, build_plan(args.manifest, data_root=args.data_root, data_manifest=args.data_manifest))
         plan = read_json(plan_file)
         runs = all_runs(root, plan)
         if args.mode == "plan":
@@ -96,6 +103,8 @@ def main(argv=None):
             config = runs[0]["config"]
             freeze_inputs(root, config, plan, verify_data=args.mode != "benchmark")
             if args.mode == "benchmark":
+                if args.full_data_only:
+                    runs = [entry for entry in runs if entry["config"]["data"]["subset_fraction"] == 1.0]
                 for entry in runs:
                     with _lock(run_dir(root, entry) / ".lock"):
                         benchmark_run(root, entry, args.image, args.device, args.warmup, args.iterations, args.precision)
@@ -104,9 +113,14 @@ def main(argv=None):
                 if args.mode == "train":
                     for entry in runs:
                         print(f"Train/resume {entry['id']}", flush=True)
-                        with _lock(run_dir(root, entry) / ".lock"):
+                        directory = run_dir(root, entry)
+                        if args.staged_training:
+                            entry["config"]["data"]["artifact_dir"] = str(directory / "data")
+                        with _lock(directory / ".lock"):
                             if not train_run(root, entry, validation, wall_deadline=deadline):
                                 print(f"Paused at wall-time budget: {entry['id']}", flush=True)
+                                if args.staged_training:
+                                    raise SystemExit(75)
                                 break
                 else:
                     paths = validation

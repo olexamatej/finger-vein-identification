@@ -17,6 +17,7 @@ from src.evaluation import (calibrate, embed_protocol, evaluate_occlusion_grid, 
 from src.explanation_evaluation import evaluate_explanations
 from src.inference import checkpoint_hash
 from src.protocols import load_protocol, prepare_protocols
+from src.relocation import relocate_data
 from src.runtime import code_identity
 from src.training import train
 
@@ -69,7 +70,7 @@ def _case(alias, config, group, *, base_model=None, inputs=None):
     return entry
 
 
-def build_plan(path):
+def build_plan(path, *, data_root=None, data_manifest=None):
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     _mapping(spec, ("models", "initializations", "data_fractions", "seeds", "baseline"),
              "study", optional=("overrides", "resolution", "embedding", "matched_control", "tokenization", "subdivision", "analysis"))
@@ -103,7 +104,7 @@ def build_plan(path):
         if initialization == "imagenet" and not re.fullmatch(r"[0-9a-f]{40}", config["model"]["checkpoint_revision"] or ""):
             raise ValueError(f"{alias}: ImageNet study runs require an explicit checkpoint commit SHA")
         if inputs is None:
-            inputs = _study_inputs(config)
+            inputs = _study_inputs(relocate_data(config, data_root, data_manifest))
         # Canonicalize numeric YAML spellings before hashing.
         config["data"]["subset_fraction"] = float(config["data"]["subset_fraction"])
         entry = _case(alias, config, group, base_model=base_model, inputs=inputs)

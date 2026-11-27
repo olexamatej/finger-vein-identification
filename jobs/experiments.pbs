@@ -17,12 +17,22 @@ case "$JOB_MODE" in
     *) job_error "Unsupported study phase: $JOB_MODE" ;;
 esac
 
+export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
+job_require_study_scratch
 job_init
 persist_output=$(job_abs_path "$JOB_OUTPUT")
 if [[ $JOB_MODE == train || $JOB_MODE == evaluate ]]; then
-    job_stage_dataset
-else
-    job_data_root=${JOB_DATA_ROOT:+$(job_abs_path "$JOB_DATA_ROOT")}
+    job_stage_study_dataset
+    if [[ $JOB_MODE == train && ${JOB_STAGE_HF_CACHE:-0} == 1 ]]; then
+        job_stage_study_hf_cache
+    fi
+elif [[ $JOB_MODE == plan ]]; then
+    job_data_root="$SCRATCHDIR/prepared"
+    mkdir -p "$job_data_root"
+    prepared=$(job_abs_path "${JOB_DATA_ROOT:-datasets/prepared}")
+    manifest=${JOB_DATA_MANIFEST:-$prepared/manifest.csv}
+    cp -- "$(job_abs_path "$manifest")" "$job_data_root/manifest.csv"
 fi
 
 if [[ $JOB_MODE == train || $JOB_MODE == evaluate ]]; then
@@ -48,42 +58,71 @@ for run in all_runs(root, read_json(root / "study.json")):
 PY
 fi
 
-work_output="$persist_output"
-if [[ -n ${SCRATCHDIR:-} && -n ${JOB_RUN_ID:-} && ( $JOB_MODE == train || $JOB_MODE == evaluate ) ]]; then
+work_output="$SCRATCHDIR/study"
+job_tag=${PBS_JOBID:-local-$$}
+stage_out_log() {
+    mkdir -p "$persist_output/pbs-logs" || return
+    if [[ -f "$job_tmp/worker.log" ]]; then
+        cp -- "$job_tmp/worker.log" "$persist_output/pbs-logs/$job_tag.log"
+    fi
+}
+mkdir -p "$persist_output" "$work_output"
+exec 7<>"$persist_output/.lock"
+if [[ -n ${JOB_RUN_ID:-} && ( $JOB_MODE == train || $JOB_MODE == evaluate ) ]]; then
     mkdir -p "$persist_output/runs/$JOB_RUN_ID"
-    exec 7<>"$persist_output/.lock"
     flock -s -n 7 || job_error "Another exclusive study phase holds $persist_output/.lock"
     exec 8>"$persist_output/runs/$JOB_RUN_ID/.lock"
     flock -n 8 || job_error "Another job already holds $persist_output/runs/$JOB_RUN_ID/.lock"
 
-    work_output="$SCRATCHDIR/study"
     echo "[$(date -Is)] Staging study run $JOB_RUN_ID into $work_output"
     job_stage_study_in "$persist_output" "$work_output" "$JOB_RUN_ID"
     stage_out_single() {
-        job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID"
+        local status=0
+        stage_out_log || status=1
+        job_stage_study_out "$work_output" "$persist_output" "$JOB_RUN_ID" || status=1
+        return "$status"
     }
     job_stage_out_hook=stage_out_single
-    cd "$SCRATCHDIR"
-elif [[ -n ${SCRATCHDIR:-} ]]; then
-    cd "$SCRATCHDIR"
+else
+    flock -n 7 || job_error "Another job holds $persist_output/.lock"
+    excludes=(--exclude=.lock --exclude=.pbs-train.lock --exclude=/pbs-pair-logs --exclude=/pbs-logs)
+    case "$JOB_MODE" in
+        evaluate|select|benchmark) excludes+=(--exclude=latest.pt --exclude=/report) ;;
+        report|plots) excludes+=(--exclude=latest.pt --exclude=best.pt --exclude=/report) ;;
+    esac
+    if [[ $JOB_MODE == select || $JOB_MODE == benchmark ]]; then
+        excludes+=(--exclude=scores)
+    fi
+    echo "[$(date -Is)] Staging study into $work_output"
+    rsync -a "${excludes[@]}" "$persist_output/" "$work_output/"
+
+    stage_out_study() {
+        local status=0
+        stage_out_log || status=1
+        rsync -a --exclude=.lock --exclude=.pbs-train.lock "$work_output/" "$persist_output/" || status=1
+        return "$status"
+    }
+    job_stage_out_hook=stage_out_study
 fi
+cd "$SCRATCHDIR"
 
 args=(--mode "$JOB_MODE" --output "$work_output")
 if [[ $JOB_MODE == plan ]]; then
-    args+=(--manifest "$(job_abs_path "${JOB_MANIFEST:-configs/studies/finger_vein.yaml}")")
+    cp -- "$(job_abs_path "${JOB_MANIFEST:-configs/studies/finger_vein.yaml}")" "$job_tmp/study.yaml"
+    args+=(--manifest "$job_tmp/study.yaml")
 fi
 if [[ -n ${JOB_RUN_ID:-} ]]; then
     args+=(--run-id "$JOB_RUN_ID")
 fi
 if [[ $JOB_MODE == train ]]; then
     training_hours=$(job_training_hours)
-    args+=(--max-wall-hours "$training_hours")
+    args+=(--max-wall-hours "$training_hours" --staged-training)
 fi
 if [[ -n ${job_data_root:-} ]]; then
     args+=(--data-root "$job_data_root")
 fi
-if [[ -n ${JOB_DATA_MANIFEST:-} ]]; then
-    args+=(--data-manifest "$(job_abs_path "$JOB_DATA_MANIFEST")")
+if [[ -n ${job_data_manifest:-} ]]; then
+    args+=(--data-manifest "$job_data_manifest")
 fi
 if [[ $JOB_MODE == evaluate ]]; then
     split=${JOB_SPLIT:-val}
@@ -96,8 +135,30 @@ if [[ $JOB_MODE == evaluate ]]; then
 fi
 if [[ $JOB_MODE == benchmark ]]; then
     : "${JOB_IMAGE:?Set JOB_IMAGE to one benchmark image}"
-    args+=(--device "$JOB_DEVICE" --image "$(job_abs_path "$JOB_IMAGE")"
+    image=$(job_abs_path "$JOB_IMAGE")
+    cp -- "$image" "$job_tmp/${image##*/}"
+    args+=(--device "$JOB_DEVICE" --image "$job_tmp/${image##*/}"
            --warmup "${JOB_WARMUP:-30}" --iterations "${JOB_ITERATIONS:-200}")
+    if [[ ${JOB_FULL_DATA_ONLY:-0} == 1 ]]; then
+        args+=(--full-data-only)
+    fi
 fi
 
-"$job_python" -u "$PROJECT_DIR/scripts/reproduce_results.py" "${args[@]}"
+worker=""
+stop_worker() {
+    if [[ -n $worker ]]; then
+        kill -TERM "$worker" 2>/dev/null || true
+        wait "$worker" || true
+    fi
+    exit 143
+}
+trap stop_worker TERM INT
+
+echo "[$(date -Is)] Launching $JOB_MODE (cwd=$PWD, output=$work_output)"
+"$job_python" -u "$PROJECT_DIR/scripts/reproduce_results.py" "${args[@]}" > "$job_tmp/worker.log" 2>&1 &
+worker=$!
+status=0
+wait "$worker" || status=$?
+worker=""
+cat "$job_tmp/worker.log"
+exit "$status"
