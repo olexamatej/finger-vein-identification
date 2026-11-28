@@ -1,45 +1,30 @@
-# Project Poster (`BIO 2026/2027`, FIT BUT)
+# Finger-vein recognition leaflet
 
-A1 portrait (`594 × 841 mm`) academic poster summarizing the final-test findings of **Transformers for Biometric Recognition: Tokenization, Pretraining, and Robustness to Occlusion** (78 checkpoints, 4 finger-vein databases, 3 seeds).
+A one-page A4 handout for readers without a research background. It explains the problem, follows a scan from input to decision, and compares ConvNeXt, DeiT and SHViT at five levels of coverage. A diagram shows the two ways we covered parts of a scan.
 
-## Files in `poster/`
+- [Print-ready vector PDF](poster.pdf)
+- [PNG preview](poster.png)
+- [Editable LaTeX source](poster.tex)
 
-- [`poster.pdf`](poster.pdf) — Print-ready A1 vector PDF (selectable text, crisp vector charts, directly importable into Canva).
-- [`poster.png`](poster.png) — Rendered preview image of the poster.
-- [`poster.tex`](poster.tex) — Editable LaTeX source (`tcolorbox` + `TikZ` + `SourceSansPro`).
-- [`generate_figures.py`](generate_figures.py) — Reproducible Matplotlib script that builds all poster-styled charts from `../runs/finalne-vysledky/report/` and crops the synthetic attention map overlay from `../docs/doku/obrazky/mapy-pozornosti.pdf`.
-- `figures/` — Poster-sized vector PDFs and 300 DPI PNGs (`pretraining_datasize`, `occlusion_robustness`, `deletion_test`, `attention_maps`).
+The leaflet uses the means of the 81-run final ROI study. The clear-scan comparison comes from [metrics.csv](../../runs/final-roi-study-2026-11-27/report/metrics.csv), the covered-scan comparison from [occlusion.csv](../../runs/final-roi-study-2026-11-27/report/occlusion.csv), and processing times from the [technical report](../doku/dokumentacia.pdf). The vein drawings are schematic illustrations.
 
-## Using This Poster in Canva
+## Build from `docs/poster`
 
-Canva natively converts vector PDFs into editable designs (text boxes, shapes, and charts become separate layers):
+The LaTeX source contains the chart and diagrams. Use a TeX installation with Source Sans Pro, TikZ and tcolorbox.
 
-1. Open [canva.com](https://www.canva.com) and click **Create a design → Import file** (or drag and drop `poster/poster.pdf` onto the Canva home screen).
-2. Open the imported design under **Projects** — Canva preserves the A1 canvas size and converts titles, bullets, cards, and callouts into editable elements.
-3. Replace `Author Names (xlogin00)` in the header banner with your team's names and FIT logins, and optionally add the FIT BUT logo.
-4. If you want to swap or resize individual charts inside Canva, upload the high-resolution transparent/white PNGs from `poster/figures/` directly.
+```bash
+latexmk -pdf poster.tex
+pdftoppm -png -r 150 -singlefile poster.pdf poster
+```
 
-### Color Palette & Typography (for Canva restyling)
+## Design palette
 
-| Role | Hex | Usage |
-| --- | --- | --- |
-| Deep Navy | `#0F2942` | Header banner, section bars, primary headings |
-| Biometric Teal | `#1F6F78` | ConvNeXt-Femto series, clean baseline accents |
-| Warm Terracotta | `#C44D29` | DeiT-Tiny series, occlusion highlight callouts |
-| Slate Indigo | `#5B4B9A` | SHViT-S1 series, scratch-training callout |
-| Soft Canvas | `#F3F6FA` | Page background |
-| Card Border | `#D5DFE9` | Subtle 1 pt card outlines |
-| Font | **Source Sans Pro** (or **Source Sans 3** in Canva) | Headings & body |
-
-## Editing & Rebuilding Locally (LaTeX)
-
-1. Update author names on line 137 of `poster.tex` (`Author Names (xlogin00)`).
-2. Regenerate charts (only needed if results CSVs change):
-   ```bash
-   ../.venv/bin/python generate_figures.py
-   ```
-3. Compile the A1 PDF and preview PNG:
-   ```bash
-   latexmk -pdf poster.tex
-   pdftoppm -png -r 120 -singlefile poster.pdf poster
-   ```
+| Role | Colour |
+| --- | --- |
+| Banner and section headers | Navy `#0F2942` |
+| ConvNeXt and clear-scan accents | Teal `#1F6F78` |
+| DeiT and cover-test accents | Terracotta `#C44D29` |
+| SHViT accents | Indigo `#5B4B9A` |
+| Page background | `#F3F6FA` |
+| Card outlines | `#D5DFE9` |
+| Typography | Source Sans Pro |
