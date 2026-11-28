@@ -32,13 +32,13 @@ SAMPLE_PATHS = {
     "thu": "val/thu__178__unspecified/FV2__Test__f266368f2b19fe8a7377.bmp",
 }
 
-DEFAULT_STUDY_CKPTS = (
+BASELINE_STUDY_CKPTS = (
     ROOT / "runs/metacentrum-2026-11-24/attention-is-all-you-face-study.SJzjaE/runs/studies/finger-vein/runs"
 )
-TRAINED_CKPTS = {
-    "deit_tiny": DEFAULT_STUDY_CKPTS / "deit_tiny-d7c6e6a08c811cd8/best.pt",
-    "shvit_s1": DEFAULT_STUDY_CKPTS / "shvit_s1-d5739b25323b4bdc/best.pt",
-    "convnext_femto": DEFAULT_STUDY_CKPTS / "convnext_femto-1b641f8c2a657ae1/best.pt",
+BASELINE_MAP_CKPTS = {
+    "deit_tiny": BASELINE_STUDY_CKPTS / "deit_tiny-d7c6e6a08c811cd8/best.pt",
+    "shvit_s1": BASELINE_STUDY_CKPTS / "shvit_s1-d5739b25323b4bdc/best.pt",
+    "convnext_femto": BASELINE_STUDY_CKPTS / "convnext_femto-1b641f8c2a657ae1/best.pt",
 }
 
 
@@ -67,30 +67,35 @@ def prettify(axis):
 
 def plot_data(metrics):
     figure, axes = plt.subplots(1, 3, figsize=(7.2, 2.0), sharey=True)
+    fractions = (25, 50, 100)
+    lower_limit = min(55, min(100 * float(row["rank1"]) for row in metrics) - 3)
     for axis, (model, (name, color, marker)) in zip(axes, MODELS.items()):
-        for initialization, linestyle in (("imagenet", "-"), ("scratch", "--")):
-            fractions = (25, 50, 100)
+        series = [(model, "imagenet", "-", color, marker),
+                  (model, "scratch", "--", color, marker)]
+        if model == "convnext_femto":
+            series.append(("convnext_matched", "scratch", ":", ".35", "D"))
+        for model_key, initialization, linestyle, curve_color, curve_marker in series:
             groups = [
                 seed_values(
-                    [row for row in metrics if row["model"] == model
+                    [row for row in metrics if row["model"] == model_key
                      and row["initialization"] == initialization
                      and float(row["data_fraction"]) == fraction / 100],
                     "rank1",
                 ) for fraction in fractions
             ]
             axis.plot(fractions, [mean(group) for group in groups], linestyle,
-                      marker=marker, color=color, linewidth=1.6)
+                      marker=curve_marker, color=curve_color, linewidth=1.6)
             for fraction, values in zip(fractions, groups):
                 axis.scatter([fraction - 1.6, fraction, fraction + 1.6],
-                             values, s=7, color=color, alpha=0.38, zorder=4)
+                             values, s=7, color=curve_color, alpha=0.38, zorder=4)
         prettify(axis)
-        axis.set(title=name, xticks=fractions, ylim=(35, 102), xlim=(17, 108))
+        axis.set(title=name, xticks=fractions, ylim=(lower_limit, 102), xlim=(17, 108))
     axes[0].set_ylabel("Rank-1 [%]")
     figure.supxlabel("Share of training subjects [%]", y=0.145, fontsize=9)
     figure.legend(
-        [Line2D([], [], color=".25"), Line2D([], [], color=".25", linestyle="--")],
-        ["ImageNet", "From scratch"], loc="lower center", bbox_to_anchor=(0.5, -0.02),
-        ncol=2, frameon=False,
+        [Line2D([], [], color=".25", linestyle=style) for style in ("-", "--", ":")],
+        ["Fine-tuned (FT)", "From scratch", "ConvNeXt-Matched (scratch)"],
+        loc="lower center", bbox_to_anchor=(0.5, -0.02), ncol=3, frameon=False,
     )
     figure.subplots_adjust(left=0.075, right=0.99, top=0.84, bottom=0.32, wspace=0.19)
     figure.savefig(OUTPUT / "predtrenovanie.pdf")
@@ -259,16 +264,18 @@ def plot_occlusion_examples(data_root: Path):
 
 
 def plot_maps(data_root: Path):
-    """Generate explanation overlays on a real finger-vein sample using trained checkpoints."""
+    """Reproduce the illustrative overlays from the original 78-run study."""
+    missing = [name for name, checkpoint in BASELINE_MAP_CKPTS.items() if not checkpoint.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Restore the original map checkpoints for {', '.join(missing)} under {BASELINE_STUDY_CKPTS}")
+
     from PIL import Image
     import torch
 
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     sys.path.insert(0, str(ROOT))
     from src.checkpoints import load_model
-    from src.config import load_config
     from src.explain import attention_maps, save_overlay, score_maps
-    from src.models import build_model
     from src.preprocessing import prepare_image
 
     torch.manual_seed(42)
@@ -297,12 +304,7 @@ def plot_maps(data_root: Path):
 
     with TemporaryDirectory() as temporary:
         for axis, name, title, mode in panel_specs:
-            ckpt = TRAINED_CKPTS[name]
-            if ckpt.is_file():
-                model, _ = load_model(ckpt, device="cpu")
-            else:
-                cfg = load_config(ROOT / "configs/experiments" / f"{name}.yaml")
-                model = build_model(cfg["model"], preprocessing=cfg["preprocessing"]).eval()
+            model, _ = load_model(BASELINE_MAP_CKPTS[name], device="cpu")
             tensor, mask, geom = prepare_image(probe_gray, model.preprocessing, view="ROIs")
             if mode == "attention":
                 _, maps, _ = attention_maps(model, tensor[None], content_masks=mask[None])
@@ -331,7 +333,8 @@ def plot_maps(data_root: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, default=ROOT / "runs/finalne-vysledky/report")
+    parser.add_argument("--report", type=Path, default=ROOT / "runs/final-roi-study-2026-11-27/report")
+    parser.add_argument("--pretraining-only", action="store_true", help="regenerate only the training-set-size figure")
     parser.add_argument("--data-root", type=Path, default=ROOT / "datasets/prepared")
     parser.add_argument("--maps", action="store_true", help="regenerate attention/attribution maps")
     parser.add_argument("--examples", action="store_true", help="regenerate dataset/ROI and occlusion example figures")
@@ -340,6 +343,8 @@ def main():
     OUTPUT.mkdir(exist_ok=True)
     plt.rcParams.update({"font.size": 9, "pdf.fonttype": 42})
     plot_data(read_report(args.report / "metrics.csv"))
+    if args.pretraining_only:
+        return
     plot_occlusion(read_report(args.report / "occlusion.csv"))
     if args.examples or args.all:
         plot_dataset_roi(args.data_root)

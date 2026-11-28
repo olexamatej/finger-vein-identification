@@ -7,24 +7,24 @@ Všetky podklady sú lokálne v [`runs/final-roi-study-2026-11-27/`](../../runs/
 
 ## Checklist sekcií v `docs/doku/dokumentacia.tex`
 
-- [ ] **Abstract** — prepísať zo starého 78-behového baseline na finálnu 81-behovú ROI štúdiu
+- [x] **Abstract** — prepísať zo starého 78-behového baseline na finálnu 81-behovú ROI štúdiu
 - [x] Keywords
 - [x] 1. Introduction
-- [ ] **2. System design**
-  - [ ] **2.1. Processing a biometric sample** — prepísať vetu *"The baseline final test used each supplied image in full"* → finálna štúdia používa predvolene **Fix 1 (`Deskewed LeeMask`)** na `SDUMLA-HMT` + **`orientation: horizontal`** (`90° CCW` na `FV-USM` a `THU`).
+- [x] **2. System design**
+  - [x] **2.1. Processing a biometric sample** — prepísať vetu *"The baseline final test used each supplied image in full"* → finálna štúdia používa predvolene **Fix 1 (`Deskewed LeeMask`)** na `SDUMLA-HMT` + **`orientation: horizontal`** (`90° CCW` na `FV-USM` a `THU`).
   - [x] 2.2. Model architectures *(doplniť poznámku o `DeiT-Patch8`: `5.551 M`, `14.07 GFLOPs` do Table 1 alebo Section 4.2)*
   - [x] 2.3. Model training
-- [ ] **3. Experimental methodology**
+- [x] **3. Experimental methodology**
   - [x] 3.1. Dataset
-  - [ ] **3.2. Experimental setup** — aktualizovať na 81 behov, 300 epoch, recept, **validačné piloty pre výber hyperparametrov** a `Table 3 (tab:design)`
-  - [ ] **3.3. Evaluation protocol and metrics** — aktualizovať `% TODO:` riadok 216 na **NVIDIA A40** + `fused_bn` + vysvetlenie `0.1 % FMR`
-- [ ] **4. Results and discussion**
-  - [ ] **4.1. Architecture comparison** + `Table 4 (tab:main)` + **rozbor prečo sa líšia výsledky po databázach**
-  - [ ] **4.2. Effect of tokenization** + `Table 5 (tab:resolution)` + **dôkladné porovnanie `px` / `patches` / tokenizácie / šírky embeddingu**
-  - [ ] **4.3. Effect of pretraining and training set size** + `Fig. predtrenovanie.pdf` + **analýza prečo `FT` porazil `Scratch` (a prečo je `SHViT-S1` výnimkou)**
-  - [ ] **4.4. Robustness to occlusion** + `Fig. okluzia.pdf` + **open-set oklúzia + asymetria blok vs. rozptýlené**
-  - [ ] **4.5. Interpretation of attention maps** + `Table 6 (tab:deletion)` + `Fig. mapy-pozornosti.pdf`
-- [ ] **5. Conclusion** — nové čísla, `0.1% FMR` open-set prelom a konkrétne odporúčania (požiadavka 7 zadania)
+  - [x] **3.2. Experimental setup** — aktualizovať na 81 behov, 300 epoch, recept, **validačné piloty pre výber hyperparametrov** a `Table 3 (tab:design)`
+  - [x] **3.3. Evaluation protocol and metrics** — aktualizovať `% TODO:` riadok 216 na **NVIDIA A40** + `fused_bn` + vysvetlenie `0.1 % FMR`
+- [x] **4. Results and discussion**
+  - [x] **4.1. Architecture comparison** + `Table 4 (tab:main)` + **rozbor prečo sa líšia výsledky po databázach**
+  - [x] **4.2. Effect of tokenization** + `Table 5 (tab:resolution)` + **dôkladné porovnanie `px` / `patches` / tokenizácie / šírky embeddingu**
+  - [x] **4.3. Effect of pretraining and training set size** + `Fig. predtrenovanie.pdf` + **analýza prečo `FT` porazil `Scratch` (a prečo je `SHViT-S1` výnimkou)**
+  - [x] **4.4. Robustness to occlusion** + `Fig. okluzia.pdf` + **open-set oklúzia + asymetria blok vs. rozptýlené**
+  - [x] **4.5. Interpretation of attention maps** + `Table 6 (tab:deletion)` + `Fig. mapy-pozornosti.pdf`
+- [x] **5. Conclusion** — nové čísla, `0.1% FMR` open-set prelom a konkrétne odporúčania (požiadavka 7 zadania)
 - [x] Use of LLMs
 - [x] References
 
@@ -123,10 +123,10 @@ Nahradiť celú `tab:main` finálnymi testovými číslami (použiť **`FT`** na
 
 ## Odporúčané nové grafy na dorobenie do dokumentácie / prezentácie (TODO)
 
-- [ ] **Graf rozdielov medzi objemami dát (`25 %` vs. `50 %` vs. `100 %`):** samostatný graf ukazujúci priamo **delty** medzi podielmi dát (`Δ(50 % − 25 %)`, `Δ(100 % − 50 %)`, `Δ(100 % − 25 %)`) a vývoj medzery **`FT − Scratch`** v p. b. naprieč `25 / 50 / 100 %` pre všetky 3 architektúry (oveľa čitateľnejšie než len surové krivky v `predtrenovanie.pdf`).
-- [ ] **Graf open-set oklúzie (`DIR` pri `10 / 25 / 40 / 60 %`):** kompaktný doplnok k closed-set `okluzia.pdf`, ktorý vizuálne ukáže 2× až 6,6× náskok `DeiT-Tiny (FT)` v open-sete.
-- [ ] **Graf prechodu `1 % → 0,1 % FMR` v open-sete (`DIR vs. FPIR` šípky):** čistá publikačná verzia panelu (b) z `10_operating_points_1pct_vs_01pct.png` so zjednoteným označením `FT` a `%` osami.
-- [ ] **Per-database porovnanie (`MMCBNU / THU / FV-USM / SDUMLA-HMT ROI`):** kompaktný graf podporujúci diskusiu, prečo sa výsledky líšia medzi databázami (vrátane cross-session prepadu `Scratch` a `DeiT-Patch8`).
+- [x] **Graf rozdielov medzi objemami dát (`25 %` vs. `50 %` vs. `100 %`):** samostatný graf ukazujúci priamo **delty** medzi podielmi dát (`Δ(50 % − 25 %)`, `Δ(100 % − 50 %)`, `Δ(100 % − 25 %)`) a vývoj medzery **`FT − Scratch`** v p. b. naprieč `25 / 50 / 100 %` pre všetky 3 architektúry (oveľa čitateľnejšie než len surové krivky v `predtrenovanie.pdf`). [PDF](obrazky/training-data-deltas.pdf)
+- [x] **Graf open-set oklúzie (`DIR` pri `10 / 25 / 40 / 60 %`):** kompaktný doplnok k closed-set `okluzia.pdf`, ktorý vizuálne ukáže 2× až 6,6× náskok `DeiT-Tiny (FT)` v open-sete. [PDF](obrazky/open-set-occlusion.pdf)
+- [x] **Graf prechodu `1 % → 0,1 % FMR` v open-sete (`DIR vs. FPIR` šípky):** čistá publikačná verzia panelu (b) z `10_operating_points_1pct_vs_01pct.png` so zjednoteným označením `FT` a `%` osami. [PDF](obrazky/open-set-fmr-tradeoff.pdf)
+- [x] **Per-database porovnanie (`MMCBNU / THU / FV-USM / SDUMLA-HMT ROI`):** kompaktný graf podporujúci diskusiu, prečo sa výsledky líšia medzi databázami (vrátane cross-session prepadu `Scratch` a `DeiT-Patch8`). [PDF](obrazky/per-database-rank1.pdf)
 
 ---
 
