@@ -5,7 +5,7 @@ import csv
 from pathlib import Path
 from statistics import mean
 
-from grafy import MODELS, OUTPUT, ROOT, prettify, read_report, seed_values
+from generate_doc_figures import MODELS, OUTPUT, ROOT, prettify, read_report, seed_values
 from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
 

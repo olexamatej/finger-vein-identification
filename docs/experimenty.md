@@ -58,7 +58,7 @@ Surové auditné a pilotné artefakty sú v súkromných adresároch `runs/varia
 
 ## Stav výstupov pre finálnu LaTeX dokumentáciu
 
-Všetky tabuľkové dáta aj grafy sú už vygenerované v [`runs/final-roi-study-2026-11-27/`](../runs/final-roi-study-2026-11-27/) a zosumarizované v [docs/vysledky-testu.md](vysledky-testu.md). Zostáva ich preniesť do LaTeX článku (`docs/doku/dokumentacia.tex`), pregenerovať publikačné grafy (`docs/doku/grafy.py`) a aktualizovať poster (`poster/poster.tex`) podľa presného checklistu v [docs/doku/dokuTODO.md](doku/dokuTODO.md).
+Všetky tabuľkové dáta aj grafy sú už vygenerované v [`runs/final-roi-study-2026-11-27/`](../runs/final-roi-study-2026-11-27/) a zosumarizované v [docs/vysledky-testu.md](vysledky-testu.md). Zostáva ich preniesť do LaTeX článku (`docs/doku/doc.tex`), pregenerovať publikačné grafy (`docs/doku/generate_doc_figures.py`) a aktualizovať poster (`poster/letacek.tex`) podľa presného checklistu v [docs/doku/dokuTODO.md](doku/dokuTODO.md).
 
 | Výstup | Zdroj dát v lokálnom archíve | Stav v `docs/` vs. `docs/doku/` |
 | --- | --- | --- |

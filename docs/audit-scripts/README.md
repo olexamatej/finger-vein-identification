@@ -41,8 +41,8 @@ Týmto jediným príkazom sa vygeneruje celá sada v `runs/final-roi-study-2026-
 - **`16_val_vs_test_parity.png`** *(automaticky pri `--split test`)* — priame porovnanie `Val` vs `Held-out Test` pre všetkých 27 konfigurácií (kontrola generalizácie bez overfittingu)
 
 ### Pregenerovanie publikačných grafov do LaTeX dokumentácie a posteru
-- Grafy do `docs/doku/dokumentacia.tex`: [`docs/doku/grafy.py`](../doku/grafy.py) (spustiť s `--report runs/final-roi-study-2026-11-27/report` a aktualizovať predvolenú cestu; detaily v [dokuTODO.md](../doku/dokuTODO.md)).
-- Poster: `poster/poster.tex` + `poster/generate_figures.py`.
+- Grafy do `docs/doku/doc.tex`: [`docs/doku/generate_doc_figures.py`](../doku/generate_doc_figures.py) (spustiť s `--report runs/final-roi-study-2026-11-27/report` a aktualizovať predvolenú cestu; detaily v [dokuTODO.md](../doku/dokuTODO.md)).
+- Poster: `poster/letacek.tex` + `poster/generate_letacek_figures.py`.
 
 ### Opätovné pregenerovanie na validačnej sade (`--split val`)
 ```bash

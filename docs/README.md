@@ -17,7 +17,7 @@ Pracovný náčrt dokumentácie k projektu. Skúmame, pri akom množstve trénin
 - [Výsledky finálneho held-out testu a odporúčania](vysledky-testu.md) obsahujú kompletné testové tabuľky všetkých 27 konfigurácií (`1 %` aj `0,1 % FMR`), paritu `Val vs. Test`, oklúziu, overenie máp a praktické odporúčania k zadaniu.
 - [Interpretácia výsledkov](interpretacia-vysledkov.md) vysvetľuje *prečo* výsledky dopadli takto (architektúra × presnosť × FLOPs × latencia, 7 kľúčových zistení a jasný rozdiel medzi `closed-set` a `open-set`).
 - [Skripty na auditné grafy (val aj finálny test)](audit-scripts/README.md) obsahujú generátor všetkých 15 + 1 auditných grafov (`generate_audit_charts.py --split test`, už vygenerované v `runs/final-roi-study-2026-11-27/audit-figures/`).
-- [TODO pre LaTeX dokumentáciu a poster](doku/dokuTODO.md) obsahuje sekčný checklist presných testových čísel a grafov na prepísanie do `docs/doku/dokumentacia.tex`, `docs/doku/grafy.py` a `poster/poster.tex`.
+- [TODO pre LaTeX dokumentáciu a poster](doku/dokuTODO.md) obsahuje sekčný checklist presných testových čísel a grafov na prepísanie do `docs/doku/doc.tex`, `docs/doku/generate_doc_figures.py` a `poster/letacek.tex`.
 - [Spustenie a reprodukcia](reprodukovatelnost.md) opisujú používateľský program, výstupné súbory a skripty na vytvorenie tabuliek a grafov.
 
 ## Získanie dát

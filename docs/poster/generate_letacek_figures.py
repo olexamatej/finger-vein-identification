@@ -23,7 +23,7 @@ ROOT = POSTER_DIR.parent
 REPORT_DIR = ROOT / "runs/finalne-vysledky/report"
 FIG_DIR = POSTER_DIR / "figures"
 
-# Cohesive poster palette matching poster.tex
+# Cohesive poster palette matching letacek.tex
 NAVY = "#0F2942"
 TEAL = "#1F6F78"
 TERRA = "#C44D29"

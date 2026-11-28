@@ -1,6 +1,6 @@
 # Interpretácia výsledkov: čo nám ukázala 81-behová ROI štúdia
 
-Tento dokument zhrňuje **význam a príčiny** všetkých výsledkov z finálnej 81-behovej ROI-štandardizovanej štúdie (`runs/final-roi-study-2026-11-27/`, held-out `test`, 4 databázy, 3 seedy `42/67/69`, `NVIDIA A40` benchmark, `warnings.json == []`). Používame jednotné označenie **`FT`** (*fine-tuning* z ImageNet-1k váh) a **`Scratch`** (tréning od nuly). Dokument je pripravený ako priamy podklad pre diskusiu v článku (`docs/doku/dokumentacia.tex`) a na obhajobu.
+Tento dokument zhrňuje **význam a príčiny** všetkých výsledkov z finálnej 81-behovej ROI-štandardizovanej štúdie (`runs/final-roi-study-2026-11-27/`, held-out `test`, 4 databázy, 3 seedy `42/67/69`, `NVIDIA A40` benchmark, `warnings.json == []`). Používame jednotné označenie **`FT`** (*fine-tuning* z ImageNet-1k váh) a **`Scratch`** (tréning od nuly). Dokument je pripravený ako priamy podklad pre diskusiu v článku (`docs/doku/doc.tex`) a na obhajobu.
 
 ---
 

@@ -1,0 +1,141 @@
+% Build from docs/prezentace with: latexmk -pdf prezentace.tex
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,booktabs}
+\graphicspath{{../doku/obrazky/}}
+\definecolor{navy}{HTML}{0F2942}
+\definecolor{teal}{HTML}{1F6F78}
+\definecolor{pale}{HTML}{F3F6FA}
+\setbeamercolor{normal text}{fg=navy,bg=white}
+\setbeamercolor{structure}{fg=teal}
+\setbeamercolor{frametitle}{fg=white,bg=navy}
+\setbeamercolor{block title}{fg=white,bg=teal}
+\setbeamercolor{block body}{fg=navy,bg=pale}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+
+\title{Transformers for finger-vein identification}
+\subtitle{When do they outperform a convolutional network?}
+\author{Matej Olexa (xolexa03) \and Dominik Sajko (xsajko01)}
+\institute{BIO 2026/2027 \enspace\textbullet\enspace FIT, Brno University of Technology}
+\date{}
+
+\begin{document}
+\begin{frame}[plain]
+\titlepage
+\end{frame}
+
+\begin{frame}{From a scan to an identity}
+\begin{block}{Normalize the input}
+Convert the scan to grayscale. Crop raw SDUMLA-HMT scans to the finger region, align the orientation, resize, and pad to a square.
+\end{block}
+\begin{block}{Extract an embedding}
+DeiT-Tiny processes a flat grid of patches. SHViT-S1 combines a convolutional stem with attention. ConvNeXt-Femto is the convolutional reference.
+\end{block}
+\begin{block}{Compare with the enrollment gallery}
+Rank the reference embeddings by cosine similarity. If the best score falls below the validation threshold, return \emph{unknown}. The program can also export an explanation map.
+\end{block}
+\end{frame}
+
+\begin{frame}{How we tested generalization}
+\begin{columns}[T]
+\begin{column}{.44\textwidth}
+\begin{block}{16,924 scans from four databases}
+SDUMLA-HMT, MMCBNU-6000, FV-USM, and THU-FVFDT.
+\end{block}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Set & People & Images \\
+\midrule
+Training & 564 & 10,181 \\
+Validation & 188 & 3,394 \\
+Test & 187 & 3,349 \\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{.52\textwidth}
+\begin{itemize}
+\item Each person belongs to a single set.
+\item 81 runs varied input resolution, patch size, embedding width, pretraining, and the share of training data.
+\item We selected checkpoints and set thresholds on validation data before scoring the held-out test set.
+\item Closed-set tests rank enrolled fingers. Open-set tests also measure rejection of unknown fingers.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{On clean scans, both leaders reached about 97\%}
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Model & Embedding & Rank-1 & EER & A40 latency \\
+\midrule
+ConvNeXt-Femto FT & 256 & \textbf{97.41\%} & 1.53\% & \textbf{3.92 ms} \\
+DeiT-Tiny FT & 512 & 97.36\% & 1.54\% & 4.15 ms \\
+SHViT-S1 from scratch & 256 & 96.39\% & 1.88\% & 6.31 ms \\
+\bottomrule
+\end{tabular}
+
+\medskip
+\small Full training data, 224 px input, end-to-end latency. FT denotes ImageNet fine-tuning.
+\begin{block}{A stricter threshold helps reject unknown fingers}
+At the 0.1\% validation false match target, both leaders falsely accepted about 3\% of unknown probes and correctly identified 90--92\% of enrolled probes.
+\end{block}
+\end{frame}
+
+\begin{frame}{Pretraining helped most when data were scarce}
+\centering
+\includegraphics[width=.98\linewidth,height=.52\textheight,keepaspectratio]{predtrenovanie.pdf}
+\begin{itemize}
+\item With 25\% of training subjects, ImageNet fine-tuning raised DeiT-Tiny Rank-1 by 25.8 percentage points.
+\item SHViT-S1 scored higher from scratch at every training size.
+\item At fixed 224 px resolution, DeiT's 8 px patches reduced Rank-1 by 11.4 points relative to 16 px patches.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{DeiT-Tiny held up better under occlusion}
+\centering
+\includegraphics[width=.96\linewidth,height=.31\textheight,keepaspectratio]{occlusion-synthetic.pdf}
+
+\medskip
+\begin{columns}[T]
+\begin{column}{.48\textwidth}
+\begin{block}{40\% block coverage}
+\textbf{56.2\%} Rank-1 for DeiT-Tiny\\
+43.5\% for ConvNeXt-Femto
+\end{block}
+\end{column}
+\begin{column}{.48\textwidth}
+\begin{block}{60\% block coverage}
+\textbf{17.1\%} of enrolled probes correctly identified and accepted by DeiT-Tiny\\
+2.6\% by ConvNeXt-Femto
+\end{block}
+\end{column}
+\end{columns}
+\small Fine-tuned models with equal embedding width. Open-set threshold calibrated at 1\% FMR.
+\end{frame}
+
+\begin{frame}{Do highly ranked regions matter?}
+\centering
+\includegraphics[width=.96\linewidth,height=.44\textheight,keepaspectratio]{attention-synthetic.pdf}
+
+\small Illustrative maps on the same synthetic scan, using ImageNet weights.
+\begin{block}{Independent test on the final models}
+We blurred the highest-ranked, lowest-ranked, or randomly chosen regions at equal coverage. Blurring the highest-ranked regions caused the largest Rank-1 loss for all three models.
+\end{block}
+\end{frame}
+
+\begin{frame}{Which model would we use?}
+\begin{block}{ConvNeXt-Femto for clean scans and low latency}
+It matched the best clean-scan accuracy in 3.92 ms per scan on the A40.
+\end{block}
+\begin{block}{DeiT-Tiny when parts of a scan may be covered}
+It retained more correct matches under both occlusion patterns. The 512-value variant also led under the stricter open-set threshold.
+\end{block}
+\begin{block}{SHViT-S1 when training from scratch}
+It reached 96.39\% Rank-1 with 0.48 GFLOPs per extraction and 517 MiB peak training memory.
+\end{block}
+\end{frame}
+\end{document}

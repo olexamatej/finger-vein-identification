@@ -1,11 +1,11 @@
-# TODO — aktualizácia LaTeX dokumentácie (`dokumentacia.tex`) a posteru po finálnej 81-behovej ROI štúdii
+# TODO — aktualizácia LaTeX dokumentácie (`doc.tex`) a posteru po finálnej 81-behovej ROI štúdii
 
 Stav štúdie `finger-vein-2026-roi`: **100 % COMPLETE ✅** (27. 11. 2026, `81/81` behov, `324/324` val+test vyhodnotení, `39/39` A40 latency benchmarkov, `warnings.json == []`).
 Všetky podklady sú lokálne v [`runs/final-roi-study-2026-11-27/`](../../runs/final-roi-study-2026-11-27/) a hĺbková interpretácia v [`docs/interpretacia-vysledkov.md`](../interpretacia-vysledkov.md).
 
 > **Konvencia označenia:** V celej dokumentácii aj tabuľkách zjednotiť označenie predtrénovaných modelov na **`FT`** (*fine-tuning* z ImageNet-1k váh) namiesto `IN`, a všetky metriky v texte aj grafoch uvádzať jednotne v **`%`** s jasným prahovým bodom (`@ 1 % FMR` / `@ 0,1 % FMR`), aby nedochádzalo k zámene desatinného zápisu `0.14` (= `14 %`) s prahom `0,1 % FMR`.
 
-## Checklist sekcií v `docs/doku/dokumentacia.tex`
+## Checklist sekcií v `docs/doku/doc.tex`
 
 - [x] **Abstract** — prepísať zo starého 78-behového baseline na finálnu 81-behovú ROI štúdiu
 - [x] Keywords
@@ -30,7 +30,7 @@ Všetky podklady sú lokálne v [`runs/final-roi-study-2026-11-27/`](../../runs/
 
 ---
 
-## Presné veci a finálne čísla, ktoré treba dopísať do `dokumentacia.tex`
+## Presné veci a finálne čísla, ktoré treba dopísať do `doc.tex`
 
 ### 1. Abstract
 - Zmeniť `78 checkpoints` → **`81 checkpoints`** (with horizontal orientation + Deskewed LeeMask ROI standardization, 300 epochs).
@@ -113,7 +113,7 @@ Nahradiť celú `tab:main` finálnymi testovými číslami (použiť **`FT`** na
   - `DeiT-Tiny`: `blur` `−0.89` (High) / `−0.24` (Low) / `−0.37` (Rnd); `zero` **`−10.99` / `−1.76` / `−1.99`**.
   - `ConvNeXt-Femto`: `blur` `−1.83` / `−0.36` / `−0.42`; `zero` `−33.04` / `−4.85` / `−28.87`.
   - `SHViT-S1`: `blur` `−2.42` / `−0.28` / `−0.72`; `zero` `−27.08` / `−11.79` / `−54.28` (prepojiť s asymetriou rozptýlenej oklúzie zo Sec. 4.4).
-- **Upozornenie na `docs/doku/grafy.py`:** riadok 334 má predvolený `--report runs/finalne-vysledky/report` a riadky 35–42 staré checkpointy `runs/metacentrum-2026-11-24/...` → prepnúť na `runs/final-roi-study-2026-11-27/report` a pre `mapy-pozornosti.pdf` buď použiť 3 nové ROI `best.pt` z MetaCentra alebo uviesť pôvod ukážky.
+- **Upozornenie na `docs/doku/generate_doc_figures.py`:** riadok 334 má predvolený `--report runs/finalne-vysledky/report` a riadky 35–42 staré checkpointy `runs/metacentrum-2026-11-24/...` → prepnúť na `runs/final-roi-study-2026-11-27/report` a pre `mapy-pozornosti.pdf` buď použiť 3 nové ROI `best.pt` z MetaCentra alebo uviesť pôvod ukážky.
 
 ### 9. Section 5 (Conclusion & Recommendations)
 - Nahradiť zastarané *"High FPIR limits open-set use"* výsledkom z **`0.1 % FMR`** (`FPIR = 2.98–3.07 %`, `DIR = 90.41–91.71 %`).
@@ -132,7 +132,7 @@ Nahradiť celú `tab:main` finálnymi testovými číslami (použiť **`FT`** na
 
 ## Poster a odovzdanie
 
-- [ ] Aktualizovať `poster/poster.tex` a `poster/generate_figures.py` na finálne 81-behové ROI testové čísla (použiť `FT` namiesto `IN`) a prekompilovať `poster/poster.pdf`.
-- [ ] Prekompilovať `docs/doku/dokumentacia.pdf` (`cd docs/doku && latexmk -pdf dokumentacia.tex`) po aktualizácii textov a grafov (`grafy.py`).
+- [ ] Aktualizovať `poster/letacek.tex` a `poster/generate_letacek_figures.py` na finálne 81-behové ROI testové čísla (použiť `FT` namiesto `IN`) a prekompilovať `poster/letacek.pdf`.
+- [ ] Prekompilovať `docs/doku/doc.pdf` (`cd docs/doku && latexmk -pdf doc.tex`) po aktualizácii textov a grafov (`generate_doc_figures.py`).
 - [ ] Pripraviť a otestovať 1 ukážkové spustenie `scripts/infer.py predict` na finálnom ROI checkpointe (pre živú obhajobu: embedding + rozhodnutie + mapa pozornosti).
 - [ ] Pred odovzdaním overiť, že archív neobsahuje žiadne biometrické snímky ani súkromné protokoly (`assingment.md`).
