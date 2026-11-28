@@ -30,25 +30,18 @@ Overené výstupy zlúčeného finálneho balíka (`runs/studies/finger-vein-202
 - **1 080 / 1 080 riadkov testov máp** (`540 val + 540 test` v `explanations.csv`),
 - **39 / 39 A40 latency benchmarkov** (`latency.csv` / `latency-summary.csv`),
 - **`warnings.json == []`** a jednotný `final_test_manifest_sha256` (`0c0cce8624178334...`) na všetkých `162/162` test riadkoch (`0` na val).
-- Všetkých **16 auditných grafov pregenerovaných na testovacej sade** v `runs/final-roi-study-2026-11-27/audit-figures/` (vrátane `16_val_vs_test_parity.png`) a spísaný `runs/final-roi-study-2026-11-27/FINAL-TEST-AUDIT.md`.
+- Všetkých **16 auditných grafov pregenerovaných na testovacej sade** v [`runs/final-roi-study-2026-11-27/audit-figures/`](../runs/final-roi-study-2026-11-27/audit-figures/) (vrátane `16_val_vs_test_parity.png`), forenzný audit v [`FINAL-TEST-AUDIT.md`](../runs/final-roi-study-2026-11-27/FINAL-TEST-AUDIT.md) a súhrnné tabuľky s odporúčaniami v [Výsledky finálneho testu](vysledky-testu.md).
 
-## Pregenerovanie všetkých auditných grafov po dobehnutí testu
+## Pregenerovanie všetkých auditných grafov z lokálneho finálneho reportu
 
-Všetky auditné grafy (`01`–`15` + bonusový `16_val_vs_test_parity.png`) je možné jedným príkazom pregenerovať na finálnej testovacej sade pomocou skriptu [docs/audit-scripts/generate_audit_charts.py](audit-scripts/generate_audit_charts.py) (podrobný návod v [docs/audit-scripts/README.md](audit-scripts/README.md)):
+Všetkých **16 auditných grafov** (`01`–`15` + `16_val_vs_test_parity.png`) je už vygenerovaných v [`runs/final-roi-study-2026-11-27/audit-figures/`](../runs/final-roi-study-2026-11-27/audit-figures/). Kedykoľvek ich možno z lokálnych CSV znova pregenerovať pomocou skriptu [docs/audit-scripts/generate_audit_charts.py](audit-scripts/generate_audit_charts.py) (podrobný návod v [docs/audit-scripts/README.md](audit-scripts/README.md)):
 
 ```bash
-# 1. Stiahnuť finálny report/ (CSV + JSON) z MetaCentra a overiť warnings.json == []
-mkdir -p runs/final-test-report
-rsync -avz --include='*.csv' --include='*.json' --exclude='*' \
-  olexamatej@skirit.metacentrum.cz:/path/to/storage \
-  runs/final-test-report/
-
-# 2. Pregenerovať všetkých 16 grafov na held-out testovacej sade (--split test)
 python3 docs/audit-scripts/generate_audit_charts.py \
   --split test \
-  --report-dir runs/final-test-report \
-  --forensics runs/audit-27-11-data/runs_forensics_v2.json \
-  --out-dir runs/final-test-audit-figures
+  --report-dir runs/final-roi-study-2026-11-27/report \
+  --forensics runs/final-roi-study-2026-11-27/runs_forensics_v2.json \
+  --out-dir runs/final-roi-study-2026-11-27/audit-figures
 ```
 
 *(Skript je zámerne uložený v `docs/audit-scripts/`, nie v `scripts/`, aby nemenil `source_sha256` štúdie `47d2748`.)*

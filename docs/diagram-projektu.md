@@ -16,7 +16,7 @@ flowchart TD
     H["Kalibrácia<br/>Prahy podľa databázy a checkpointu<br/>Primárny bod 1 % FMR (+ doplnkový 0,1 % FMR)"]
     I["Výber best.pt<br/>Najnižšie validačné FNMR,<br/>pri zhode vyšší rank‑1"]
     J["Uzamknuté checkpointy,<br/>prahy, protokoly a porovnania"]
-    K["Finálny test · 78 archívnych / 81 nových behov<br/>Closed-set aj open-set"]
+    K["Finálny test · 81 ROI behov (dokončené)<br/>Closed-set aj open-set · 1 % & 0,1 % FMR"]
     A --> B --> C
     C --> D --> G
     C --> E --> H
@@ -79,7 +79,7 @@ flowchart TD
     H --> I
 ```
 
-**Oklúzia** skúša, koľko zakrytia model znesie. **Overenie mapy** skúša, či po zakrytí miest, ktoré mapa označila za dôležité, klesne skóre viac než pri náhodnom zakrytí rovnakej plochy. Pri *closed-set* má každý skúšaný prst svoj vzor v galérii. *Open-set* pridáva aj nezapísané prsty, pri ktorých sledujeme, či ich systém správne odmietne. Samostatný audit paddingu meral podiel výplne a skúšal, ako zmena jej hodnoty ovplyvní výsledky. [Oklúzie a mapy](metodika.md#oklúzia) · [Finálny report](priprava-finalneho-testu.md#overenie-po-dokončení)
+**Oklúzia** skúša, koľko zakrytia model znesie. **Overenie mapy** skúša, či po zakrytí miest, ktoré mapa označila za dôležité, klesne skóre viac než pri náhodnom zakrytí rovnakej plochy. Pri *closed-set* má každý skúšaný prst svoj vzor v galérii. *Open-set* pridáva aj nezapísané prsty, pri ktorých sledujeme, či ich systém správne odmietne. Samostatný audit paddingu meral podiel výplne a skúšal, ako zmena jej hodnoty ovplyvní výsledky. [Oklúzie a mapy](metodika.md#oklúzia) · [Výsledky finálneho testu](vysledky-testu.md)
 
 ## 4. Čo môže vyzerať ako „druhá sieť“
 
@@ -97,4 +97,4 @@ flowchart TD
     A -.-> R -.-> C
 ```
 
-Tento variant bol implementovaný a skúšaný v krátkych pilotoch. Formálna matica 78 behov používa štandardné architektúry. [Voliteľné delenie patchov](../experiments.md#71-subvit-inspired-deit-subdivision-6-additional-runs)
+Tento variant bol implementovaný a skúšaný v krátkych pilotoch. Finálna formálna matica 81 ROI behov (aj archívna 78-behová štúdia) používa štandardné architektúry. [Voliteľné delenie patchov](../experiments.md#71-subvit-inspired-deit-subdivision-6-additional-runs)

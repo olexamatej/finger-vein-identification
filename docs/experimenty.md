@@ -24,11 +24,11 @@ Ide o 18 konfigurácií pre oklúziu a 9 pre overenie máp. Každá vybraná kon
 
 Priebeh a výsledky formálnej validačnej fázy sú evidované v samostatnom dokumente. [Validácia, oklúzie a mapy pozornosti](vysledky-validacie.md)
 
-Na jednom GPU sme zmerali latenciu a pamäť všetkých 36 checkpointov s plnými tréningovými dátami. Tabuľky spájajú výpočtové náklady s validačnou kvalitou pri jednotlivých architektúrach, rozlíšeniach a šírkach embeddingu. [Benchmark latencie a pamäte](benchmark-latencie.md)
+Na jednej **NVIDIA A40** sme zmerali latenciu a pamäť všetkých **39 checkpointov** s plnými tréningovými dátami (vrátane `DeiT-Patch8` a fúzovaných `73` BN vrstiev pre `SHViT-S1`). Tabuľky spájajú výpočtové náklady s kvalitou pri jednotlivých architektúrach, rozlíšeniach a šírkach embeddingu. [Benchmark latencie a pamäte](benchmark-latencie.md)
 
-Pred finálnym testom sme uzamkli 78 checkpointov a 46 párových porovnaní. Referencie pre architektúry používajú 224 px a 256 rozmerov. Preferovaná validačná šírka predtrénovaného DeiT je 512. [Validačné rozhodnutia a manifesty](porovnania-validacia.md)
+Pred finálnym testom sme uzamkli všetkých **81 checkpointov**, kalibrácie (`1 %` aj `0,1 % FMR`) a párové porovnania. Referencie pre architektúry používajú 224 px a 256 rozmerov; preferovaná validačná šírka predtrénovaného DeiT je 512. [Validačné rozhodnutia a manifesty](porovnania-validacia.md)
 
-Finálny test aj generovanie tabuliek a grafov na MetaCentre prešli. Výsledky pokrývajú obe testovacie schémy pre všetkých 78 checkpointov. [Overenie a umiestnenie reportu](priprava-finalneho-testu.md#overenie-po-dokončení)
+Finálny held-out test aj generovanie tabuliek a grafov (`26075546`, `warnings.json == []`) sú **100 % dokončené** pre všetkých **81/81 checkpointov** (`324/324` val+test exportov, lokálny balík `runs/final-roi-study-2026-11-27/`). [Priebeh finálneho testu](priprava-finalneho-testu.md#priebeh-a-dokončenie-ostrého-finálneho-testu-100--complete-) · [Výsledky finálneho testu a odporúčania](vysledky-testu.md)
 
 ### Voliteľné experimenty
 
@@ -51,22 +51,24 @@ Surové auditné a pilotné artefakty sú v súkromných adresároch `runs/varia
 
 ### Stav formálneho tréningu a novších vĺn
 
-1. **Archívna formálna štúdia (25. 11. 2026, `runs/finalne-vysledky/`):** všetkých **78/78** behov (200 epoch, bez `orientation: horizontal` a s pôvodným `single_database` samplerom) dokončilo tréning, validáciu, oklúzie, testy máp, benchmark aj finálny test (`warnings.json == []`). [Audit dokončenia](priprava-finalneho-testu.md#overenie-po-dokončení)
-2. **Pre-ROI 81-behová vlna po opravách receptu (`runs/studies/finger-vein-2026-final`, evidencia v `runs/final-2026-control/`):** s `orientation: horizontal`, `mixed_databases`, `no_weight_decay_1d`, `triplet_warmup_epochs: 15`, `scratch_drop_path_rate: 0.1` a 300 epochami dokončilo **54/75** tréningov a **17/75** plných validácií (`val-closed` + `val-open`) pred zrušením zvyšných jobov (prechod na povinný `$SCRATCHDIR` výpočet a ROI štandardizáciu). Všetky `from scratch` konfigurácie sa zlepšili o +10 až +26 p. b. v Rank-1 (napr. `SHViT-S1` scratch 100 % s67: 96,43 % Rank-1, 4,02 % FNMR, 2,02 % EER; `SHViT-S1` ImageNet vyskočil na ~96,0 %; `deit_patch8` pri adaptácii 16→8 klesol na 92,65 % oproti 97,66 % pri `patch16`). Finálny test sa v tejto vlne nespúšťal.
-3. **RTX 6000 ROI + scratch pilot (`runs/rtx6000-scratch-roi/`):** audit 755 validačných snímok `finger_vein_database` a validačné porovnanie `Deskewed LeeMask` (Fix 1) vs. `SlimSAM` (Fix 2) vs. bez ROI; `Deskewed LeeMask` dosiahol najnižší jitter a v 300-epochovom tréningu od nuly zdvihol `SHViT-S1` na 95,83 % Rank-1 / 2,46 % FNMR a `DeiT-Tiny` na 81,00 % Rank-1, preto je teraz zapnutý ako predvolený ROI orez v `configs/base.yaml`.
-4. **Ďalší krok:** čistá 81-behová vlna na MetaCentre z aktuálneho `master` (s plným `$SCRATCHDIR` životným cyklom v `jobs/experiments-pair.pbs` a `jobs/experiments.pbs` a s uzamknutou voľbou ROI). [Plán spustenia](../jobs/METACENTRUM_RUN_PLAN.md)
+1. **Archívna formálna štúdia (25. 11. 2026, `runs/finalne-vysledky/`):** pôvodných **78/78** behov (200 epoch, bez `orientation: horizontal` a bez ROI) — zachovaný historický baseline. [Archívny beh](priprava-finalneho-testu.md#archívny-referenčný-beh-78-behová-pred-roi-štúdia-25-11-2026)
+2. **Pre-ROI 81-behová vlna po opravách receptu (`runs/studies/finger-vein-2026-final`, evidencia v `runs/final-2026-control/`):** medzikrok s `54/75` tréningami a `17/75` validáciami pred prechodom na povinný `$SCRATCHDIR` a ROI štandardizáciu (`0` testových behov).
+3. **RTX 6000 ROI + scratch pilot (`runs/rtx6000-scratch-roi/`):** validačné porovnanie `Deskewed LeeMask` (Fix 1) vs. `SlimSAM` (Fix 2) na 755 snímkach `finger_vein_database` — zvolený **Fix 1 (`Deskewed LeeMask`)** ako predvolený ROI orez v `configs/base.yaml`.
+4. **Finálna 81-behová ROI-štandardizovaná štúdia (27. 11. 2026 — COMPLETE ✅):** všetkých **81/81** tréningov (300 epoch, `$SCRATCHDIR`), **324/324** vyhodnotení (`162 val + 162 test`, `1 %` a `0,1 % FMR`), **2 880** oklúznych + **1 080** explanačných riadkov, **39** A40 latency benchmarkov (vrátane `fused_bn`) a finálny report `26075546` (`warnings.json == []`). Kompletné tabuľky, 181 reportových grafov a 16 auditných testových grafov sú verzované v [`runs/final-roi-study-2026-11-27/`](../runs/final-roi-study-2026-11-27/). [Výsledky finálneho testu](vysledky-testu.md) · [Audit testu](../runs/final-roi-study-2026-11-27/FINAL-TEST-AUDIT.md)
 
-## Čím doplniť finálnu dokumentáciu
+## Stav výstupov pre finálnu LaTeX dokumentáciu
 
-| Výstup | Obsah |
-| --- | --- |
-| Porovnanie architektúr | Pri rovnakej inicializácii, podiele dát, rozlíšení a seede uviesť počty parametrov a closed/open výsledky. Osobitne uviesť porovnanie od nuly so širšou CNN. |
-| Predtrénovanie a veľkosť dát | Grafy metrík pre 25 %, 50 % a 100 %. Zobraziť seedy aj súhrn. Odpovedať, či sa prínos ImageNet váh mení s množstvom dát. |
-| Rozlíšenie a šírka | Tabuľka 224/288 px pri zhodnej ImageNet inicializácii, plnej sade a rovnakých seedoch. Tabuľka 128/256/512 pre víťaznú dvojicu. Pri rozlíšení uviesť súbeh jemnejšej vstupnej reprezentácie a zmeny počtu tokenov. |
-| Oklúzia | Pre typ a intenzitu uviesť priemerný pokles oproti čistej sonde, variabilitu umiestnení a dosiahnuté percentá. |
-| Interpretácia | Pridať povolené príklady máp a výsledky mazania top/bottom/random. Vyhodnotiť priebeh žilovej kresby, okraje a výplň. |
-| Kalibrácia a finálny test | Pre každú databázu uviesť prah, počet pravých a nepravých párov, skutočné FMR a FNMR a open-set DIR/FPIR. Priložiť makropriemery a intervaly. |
-| Meranie nákladov | Hotové meranie mediánu a p95 latencie, špičky pamäte, parametrov a FLOPs pri zhodnom hardvéri aj postupe. [Namerané hodnoty](benchmark-latencie.md) |
-| Odporúčanie | Zdôvodniť, kedy zisk v rozpoznávaní alebo odolnosti vyváži latenciu a pamäť transformera. Uviesť podmienky, pri ktorých CNN dosiahla podobnú kvalitu s menšími nákladmi, ak to výsledky potvrdia. |
+Všetky tabuľkové dáta aj grafy sú už vygenerované v [`runs/final-roi-study-2026-11-27/`](../runs/final-roi-study-2026-11-27/) a zosumarizované v [docs/vysledky-testu.md](vysledky-testu.md). Zostáva ich preniesť do LaTeX článku (`docs/doku/dokumentacia.tex`), pregenerovať publikačné grafy (`docs/doku/grafy.py`) a aktualizovať poster (`poster/poster.tex`) podľa presného checklistu v [docs/doku/dokuTODO.md](doku/dokuTODO.md).
 
-Na záver k číslam doplníme skupinu, z ktorej pochádzajú, dátovú množinu, seed, checkpoint a hardvérovú konfiguráciu. Tým zostane jasné, čo sa dá priamo porovnávať. [Generátor reportov](../src/reporting.py) · [Kroky reprodukcie](reprodukovatelnost.md)
+| Výstup | Zdroj dát v lokálnom archíve | Stav v `docs/` vs. `docs/doku/` |
+| --- | --- | --- |
+| Porovnanie architektúr (vrátane `ConvNeXt-Matched` a `d = 512`) | `report/summary.csv`, `operating-points-summary.csv`, `audit-figures/02, 03, 09` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Prepísať `tab:main` a Sec. 4.1 |
+| Predtrénovanie a veľkosť dát (`25 / 50 / 100 %`) | `report/summary.csv`, `metrics.csv`, `audit-figures/01, 11, 12` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Pregenerovať `predtrenovanie.pdf` a Sec. 4.3 |
+| Rozlíšenie (`224/288`), `DeiT-Patch8` a šírka (`128/256/512`) | `report/summary.csv`, `paired-deltas.csv`, `audit-figures/04, 07` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Prepísať `tab:resolution` a Sec. 4.2 |
+| Oklúzia (`10/25/40/60 %`, blok + 5 oblastí) | `report/occlusion.csv`, `audit-figures/05, 13` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Pregenerovať `okluzia.pdf` a Sec. 4.4 |
+| Interpretácia (`blur` + `zero` @ 20 %) | `report/explanations.csv`, `audit-figures/06, 14` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Doplniť `blur` do `tab:deletion`, overiť `mapy-pozornosti.pdf` |
+| Kalibrácia (`1 %` & `0,1 % FMR`) a parita `Val vs. Test` | `report/operating-points-summary.csv`, `audit-figures/10, 16` | Hotové v [vysledky-testu.md](vysledky-testu.md) · Doplniť do Sec. 3.3, 4.1 a 5 |
+| Meranie nákladov (NVIDIA A40 + `fused_bn`) | `report/latency-summary.csv`, `audit-figures/07, 15` | Hotové v [benchmark-latencie.md](benchmark-latencie.md) · Vyriešiť `% TODO` v Sec. 3.3 |
+| Odporúčania a záver | [vysledky-testu.md](vysledky-testu.md#praktické-odporúčania-požiadavka-7-zadania) | Hotové v Markdown · Prepísať Abstract a Sec. 5 |
+
+[Generátor reportov](../src/reporting.py) · [Kroky reprodukcie](reprodukovatelnost.md) · [LaTeX TODO](doku/dokuTODO.md)

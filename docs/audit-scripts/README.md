@@ -7,27 +7,22 @@ Tento priečinok drží samostatný generátor všetkých **15 + 1 auditných gr
 
 ---
 
-## Ako pregenerovať všetky grafy na finálnej testovacej sade (po dobehnutí `vein-roi-test` + `vein-roi-report`)
+## Kde sú už vygenerované grafy a ako ich pregenerovať
 
-### 1. Stiahni finálny `report/` z MetaCentra
-```bash
-mkdir -p runs/final-test-report
-rsync -avz --include='*.csv' --include='*.json' --exclude='*' \
-  olexamatej@skirit.metacentrum.cz:/path/to/storage \
-  runs/final-test-report/
-```
-Skontroluj `cat runs/final-test-report/warnings.json` — musí vypísať `[]`.
+- **Finálne held-out TEST grafy (16 ks, `01`–`16`):** [`runs/final-roi-study-2026-11-27/audit-figures/`](../../runs/final-roi-study-2026-11-27/audit-figures/)
+- **Validačné auditné grafy (15 ks, `01`–`15`):** [`runs/27-11-audit-figures/`](../../runs/27-11-audit-figures/)
+- **Oficiálne reportové grafy z `reproduce_results.py` (181 ks: ROC, DET, CMC, FPIR–DIR, oklúzia, rozlíšenie, latencia):** [`runs/final-roi-study-2026-11-27/report/`](../../runs/final-roi-study-2026-11-27/report/)
 
-### 2. Pregeneruj všetkých **16 auditných grafov** na finálnej testovacej sade (`--split test`)
+### Pregenerovanie všetkých 16 grafov na held-out testovacej sade (`--split test`) z lokálneho balíka
 ```bash
 python3 docs/audit-scripts/generate_audit_charts.py \
   --split test \
-  --report-dir runs/final-test-report \
-  --forensics runs/audit-27-11-data/runs_forensics_v2.json \
-  --out-dir runs/final-test-audit-figures
+  --report-dir runs/final-roi-study-2026-11-27/report \
+  --forensics runs/final-roi-study-2026-11-27/runs_forensics_v2.json \
+  --out-dir runs/final-roi-study-2026-11-27/audit-figures
 ```
 
-Týmto jediným príkazom sa vygeneruje celá nová sada v `runs/final-test-audit-figures/`:
+Týmto jediným príkazom sa vygeneruje celá sada v `runs/final-roi-study-2026-11-27/audit-figures/`:
 - **`01_data_efficiency_core.png`** — dátová efektivita `25 / 50 / 100 %` (test)
 - **`02_full_data_leaderboard.png`** — rebríček všetkých 13 full-data konfigurácií (test)
 - **`03_per_database_heatmap.png`** — heatmapa `Rank-1` a `EER` naprieč 4 databázami (test)
@@ -45,15 +40,15 @@ Týmto jediným príkazom sa vygeneruje celá nová sada v `runs/final-test-audi
 - **`15_pareto_efficiency_and_compute_budget.png`** — Pareto front (A40 × Test Rank-1) + rozpad latencie + MetaCentrum rozpočet
 - **`16_val_vs_test_parity.png`** *(automaticky pri `--split test`)* — priame porovnanie `Val` vs `Held-out Test` pre všetkých 27 konfigurácií (kontrola generalizácie bez overfittingu)
 
-### 3. Pregeneruj aj publikačné grafy do LaTeX dokumentácie a posteru
-- Grafy do `docs/doku/dokumentacia.tex`: [`docs/doku/grafy.py`](../doku/grafy.py) (aktualizovať tabuľkové vstupy z `runs/final-test-report/summary.csv` a spustiť `python3 docs/doku/grafy.py`).
-- Poster: `poster/poster.tex` + `poster/figures/`.
+### Pregenerovanie publikačných grafov do LaTeX dokumentácie a posteru
+- Grafy do `docs/doku/dokumentacia.tex`: [`docs/doku/grafy.py`](../doku/grafy.py) (spustiť s `--report runs/final-roi-study-2026-11-27/report` a aktualizovať predvolenú cestu; detaily v [dokuTODO.md](../doku/dokuTODO.md)).
+- Poster: `poster/poster.tex` + `poster/generate_figures.py`.
 
 ### Opätovné pregenerovanie na validačnej sade (`--split val`)
 ```bash
 python3 docs/audit-scripts/generate_audit_charts.py \
   --split val \
-  --report-dir runs/audit-27-11-data/report \
-  --forensics runs/audit-27-11-data/runs_forensics_v2.json \
+  --report-dir runs/final-roi-study-2026-11-27/report \
+  --forensics runs/final-roi-study-2026-11-27/runs_forensics_v2.json \
   --out-dir runs/27-11-audit-figures
 ```

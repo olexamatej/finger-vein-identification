@@ -52,4 +52,6 @@ Zlepšenie je konzistentné vo všetkých troch seedoch (42 / 67 / 69): Rank‑1
 - **81 checkpointov, 27 nastavení × 3 seedy (42, 67, 69):** 54 jadrových + 9 `ConvNeXt Matched` + 9 rozlíšenie `288 px` + 3 `DeiT-Patch8` + 6 šírky `d = 128/512`.
 - **Dva testovacie protokoly (`test-closed`, `test-open`), štyri databázy:** Validačné prahy pre `1 %` aj `0,1 % FMR` sa prenesú na test bez akejkoľvek úpravy.
 - **Oklúzie (18 checkpointov) a testy máp (9 checkpointov):** Plná mriežka 4 intenzít × 2 typov × 5 umiestnení a deletion test na `20 %` obsahu (`zero` + `blur`).
-- **Neistota:** 200 bootstrapových opakovaní po osobách s 95 % intervalmi spoľahlivosti. [Príprava a stav finálneho testu](priprava-finalneho-testu.md)
+- **Neistota:** 200 bootstrapových opakovaní po osobách s 95 % intervalmi spoľahlivosti. [Príprava a stav finálneho testu](priprava-finalneho-testu.md) · [Výsledky finálneho held-out testu](vysledky-testu.md)
+
+*Aktualizácia (27. 11. 2026, 23:31 CET):* Uzamknutý 81-behový finálny test aj report (`26075546`, `warnings.json == []`) úspešne dobehli a potvrdili všetky validačné porovnania bez overfittingu — pozri [Výsledky finálneho held-out testu](vysledky-testu.md).

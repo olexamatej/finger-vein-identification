@@ -57,4 +57,4 @@ Samotný embedding sa meral so vstupným tensorom už na GPU; celková latencia 
 
 ## Artefakty
 
-Surové merania sú v `runs/studies/finger-vein-2026-roi/report/latency.csv` a agregát v `latency-summary.csv` (MetaCentrum PBS job `26041303`). Archívny benchmark 36 checkpointov na RTX 2080 Ti ostáva zachovaný v `runs/finalne-vysledky/report/`. [Výsledky validácie](vysledky-validacie.md) · [Porovnania](porovnania-validacia.md)
+Surové merania sú v [`runs/final-roi-study-2026-11-27/report/latency.csv`](../runs/final-roi-study-2026-11-27/report/latency.csv) a agregát v [`latency-summary.csv`](../runs/final-roi-study-2026-11-27/report/latency-summary.csv) (MetaCentrum PBS job `26041303`). Archívny benchmark 36 checkpointov na RTX 2080 Ti ostáva zachovaný v `runs/finalne-vysledky/report/`. [Výsledky validácie](vysledky-validacie.md) · [Porovnania](porovnania-validacia.md) · [Výsledky finálneho testu](vysledky-testu.md)
