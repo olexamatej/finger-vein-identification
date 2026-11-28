@@ -154,6 +154,33 @@ def plot_per_database(metrics, output):
     plt.close(figure)
 
 
+def plot_deletion_by_database(rows, output):
+    databases = {
+        "mmcbnu": "MMCBNU", "thu": "THU",
+        "fv_usm": "FV-USM", "finger_vein_database": "SDUMLA",
+    }
+    figure, ax = plt.subplots(figsize=(3.55, 1.6), layout="constrained")
+    bar_width = 0.23
+    for index, (model, (name, color, _)) in enumerate(MODELS.items()):
+        gaps = []
+        for database in databases:
+            subset = [r for r in rows if r["database"] == database and r["model"] == model]
+            top, random = [
+                mean(seed_values([r for r in subset if r["region"] == region], "rank1_delta_vs_clean"))
+                for region in ("top", "random_mean")
+            ]
+            gaps.append(random - top)
+        ax.bar([i + (index - 1) * bar_width for i in range(len(databases))], gaps,
+               width=bar_width, color=color, label=name)
+    prettify(ax)
+    ax.set(xlabel="Database", ylabel="Extra Rank-1 loss [pp]",
+           xticks=range(len(databases)), xticklabels=databases.values(), yticks=(0, 1, 2, 3, 4))
+    figure.legend(loc="outside upper center", ncol=3, frameon=False, fontsize=7,
+                  handletextpad=0.35, columnspacing=1.2)
+    figure.savefig(output / "deletion-by-database.pdf")
+    plt.close(figure)
+
+
 def plot_appendix(closed_occlusion, open_occlusion, primary, strict, output):
     leaders = (
         ("convnext_femto", "256", "ConvNeXt-Femto"),
@@ -271,6 +298,10 @@ def main():
         plot_open_occlusion(open_occlusion, args.output)
         plot_operating_points(primary, strict, args.output)
         plot_per_database(metrics, args.output)
+        deletion = [r for r in rows("explanations.csv") if r["protocol"] == "closed" and r["fill"] == "blur"
+                    and r["initialization"] == "imagenet" and r["input_size"] == "224"
+                    and r["embedding_dim"] == "256" and float(r["data_fraction"]) == 1]
+        plot_deletion_by_database(deletion, args.output)
 
 
 if __name__ == "__main__":
