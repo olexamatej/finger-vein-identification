@@ -1,141 +1,102 @@
 % Build from docs/prezentace with: latexmk -pdf prezentace.tex
-\documentclass[aspectratio=169,11pt]{beamer}
-\usepackage[T1]{fontenc}
-\usepackage{lmodern,booktabs}
-\graphicspath{{../doku/obrazky/}}
-\definecolor{navy}{HTML}{0F2942}
-\definecolor{teal}{HTML}{1F6F78}
-\definecolor{pale}{HTML}{F3F6FA}
-\setbeamercolor{normal text}{fg=navy,bg=white}
-\setbeamercolor{structure}{fg=teal}
-\setbeamercolor{frametitle}{fg=white,bg=navy}
-\setbeamercolor{block title}{fg=white,bg=teal}
-\setbeamercolor{block body}{fg=navy,bg=pale}
-\setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{footline}[frame number]
-\setbeamertemplate{itemize items}[circle]
+% Theme: https://www.fit.vut.cz/study/theses/Sablona_prezentace_2024.zip
+\documentclass[english,wideratio]{fitthesispresn}
+\usetikzlibrary{arrows.meta,babel,positioning}
+\graphicspath{{../../runs/final-roi-study-2026-11-27/audit-figures/}{../doku/obrazky/}}
 
-\title{Transformers for finger-vein identification}
-\subtitle{When do they outperform a convolutional network?}
-\author{Matej Olexa (xolexa03) \and Dominik Sajko (xsajko01)}
-\institute{BIO 2026/2027 \enspace\textbullet\enspace FIT, Brno University of Technology}
-\date{}
+\projectinfo{
+  title={Transformers for\\finger-vein identification},
+  title.footer={Finger-vein identification},
+  date={}
+}
+\author{\texorpdfstring{Matej Olexa (xolexa03)\\Dominik Sajko (xsajko01)}{Matej Olexa and Dominik Sajko}}
+\institute{BIO 2026/2027}
+
+\newcommand{\visual}[3][]{%
+  \begin{frame}{#2}
+    \centering
+    \includegraphics[#1,width=\linewidth,height=.81\textheight,keepaspectratio]{#3}
+  \end{frame}
+}
 
 \begin{document}
-\begin{frame}[plain]
-\titlepage
-\end{frame}
+\frame[plain]{\titlepage}
 
-\begin{frame}{From a scan to an identity}
-\begin{block}{Normalize the input}
-Convert the scan to grayscale. Crop raw SDUMLA-HMT scans to the finger region, align the orientation, resize, and pad to a square.
-\end{block}
-\begin{block}{Extract an embedding}
-DeiT-Tiny processes a flat grid of patches. SHViT-S1 combines a convolutional stem with attention. ConvNeXt-Femto is the convolutional reference.
-\end{block}
-\begin{block}{Compare with the enrollment gallery}
-Rank the reference embeddings by cosine similarity. If the best score falls below the validation threshold, return \emph{unknown}. The program can also export an explanation map.
-\end{block}
-\end{frame}
-
-\begin{frame}{How we tested generalization}
-\begin{columns}[T]
-\begin{column}{.44\textwidth}
-\begin{block}{16,924 scans from four databases}
-SDUMLA-HMT, MMCBNU-6000, FV-USM, and THU-FVFDT.
-\end{block}
+\begin{frame}{From scan to decision}
 \centering
-\begin{tabular}{lrr}
-\toprule
-Set & People & Images \\
-\midrule
-Training & 564 & 10,181 \\
-Validation & 188 & 3,394 \\
-Test & 187 & 3,349 \\
-\bottomrule
-\end{tabular}
-\end{column}
-\begin{column}{.52\textwidth}
-\begin{itemize}
-\item Each person belongs to a single set.
-\item 81 runs varied input resolution, patch size, embedding width, pretraining, and the share of training data.
-\item We selected checkpoints and set thresholds on validation data before scoring the held-out test set.
-\item Closed-set tests rank enrolled fingers. Open-set tests also measure rejection of unknown fingers.
-\end{itemize}
-\end{column}
-\end{columns}
+\begin{tikzpicture}[
+  node distance=5.5mm,
+  flow/.style={-{Latex},thick,draw=fitblue},
+  stage/.style={draw=fitblue,fill=fitblue!8,thick,rounded corners=2pt,
+                align=center,font=\small,text width=19mm,minimum height=14mm},
+  branch/.style={stage,text width=23mm,minimum height=9mm}
+]
+\node[stage] (scan) {Finger-vein\\scan};
+\node[stage,right=of scan] (prep) {Crop, align,\\resize and pad};
+\node[branch,right=of prep] (sh) {SHViT-S1};
+\node[branch,above=4mm of sh] (deit) {DeiT-Tiny};
+\node[branch,below=4mm of sh] (conv) {ConvNeXt-Femto};
+\node[stage,right=of sh] (embed) {Identity\\embedding};
+\node[stage,right=of embed] (decide) {Cosine match\\or unknown};
+\draw[flow] (scan) -- (prep);
+\foreach \model in {deit,sh,conv} {
+  \draw[flow] (prep.east) -- (\model.west);
+  \draw[flow] (\model.east) -- (embed.west);
+}
+\draw[flow] (embed) -- (decide);
+\end{tikzpicture}
 \end{frame}
 
-\begin{frame}{On clean scans, both leaders reached about 97\%}
+\begin{frame}{939 people across four databases}
 \centering
-\begin{tabular}{lrrrr}
-\toprule
-Model & Embedding & Rank-1 & EER & A40 latency \\
-\midrule
-ConvNeXt-Femto FT & 256 & \textbf{97.41\%} & 1.53\% & \textbf{3.92 ms} \\
-DeiT-Tiny FT & 512 & 97.36\% & 1.54\% & 4.15 ms \\
-SHViT-S1 from scratch & 256 & 96.39\% & 1.88\% & 6.31 ms \\
-\bottomrule
-\end{tabular}
-
-\medskip
-\small Full training data, 224 px input, end-to-end latency. FT denotes ImageNet fine-tuning.
-\begin{block}{A stricter threshold helps reject unknown fingers}
-At the 0.1\% validation false match target, both leaders falsely accepted about 3\% of unknown probes and correctly identified 90--92\% of enrolled probes.
-\end{block}
+\begin{tikzpicture}[x=.123\linewidth,y=1cm]
+  % Segment widths are proportional to the exact counts of participants.
+  \fill[fitblue] (0,0) rectangle (4.805,1.1);
+  \fill[fitblue!72] (4.805,0) rectangle (6.407,1.1);
+  \fill[fitblue!53] (6.407,0) rectangle (8,1.1);
+  \node[white,font=\Large\bfseries] at (2.4025,.55) {564};
+  \node[white,font=\Large\bfseries] at (5.606,.55) {188};
+  \node[white,font=\Large\bfseries] at (7.2035,.55) {187};
+  \node[font=\bfseries] at (2.4025,-.36) {Training};
+  \node[font=\bfseries] at (5.606,-.36) {Validation};
+  \node[font=\bfseries] at (7.2035,-.36) {Test};
+  \node[font=\small] at (2.4025,-.77) {10,181 scans};
+  \node[font=\small] at (5.606,-.77) {3,394 scans};
+  \node[font=\small] at (7.2035,-.77) {3,349 scans};
+\end{tikzpicture}
 \end{frame}
 
-\begin{frame}{Pretraining helped most when data were scarce}
+% The audit charts are embedded from the frozen study without modifying the archive.
+\visual[trim=0 0 570bp 32bp,clip]{Performance on clean scans}{02_full_data_leaderboard.png}
+\visual{Training data and pretraining}{predtrenovanie.pdf}
+\visual{Resolution and patch size}{04_resolution_and_ablations.png}
+\visual{Two ways to occlude a scan}{occlusion-synthetic.pdf}
+\visual[trim=0 334bp 0 34bp,clip]{Closed-set recognition under occlusion}{05_occlusion_robustness.png}
+\visual[trim=0 0 0 386bp,clip]{Open-set recognition under occlusion}{05_occlusion_robustness.png}
+
+\begin{frame}{Where the models look}
 \centering
-\includegraphics[width=.98\linewidth,height=.52\textheight,keepaspectratio]{predtrenovanie.pdf}
-\begin{itemize}
-\item With 25\% of training subjects, ImageNet fine-tuning raised DeiT-Tiny Rank-1 by 25.8 percentage points.
-\item SHViT-S1 scored higher from scratch at every training size.
-\item At fixed 224 px resolution, DeiT's 8 px patches reduced Rank-1 by 11.4 points relative to 16 px patches.
-\end{itemize}
+\includegraphics[width=\linewidth,height=.68\textheight,keepaspectratio]{attention-synthetic.pdf}
+
+{\scriptsize Synthetic scan and ImageNet weights}
 \end{frame}
 
-\begin{frame}{DeiT-Tiny held up better under occlusion}
+\visual{Testing the explanation maps}{06_explanation_deletion.png}
+\visual{Rejecting unknown fingers}{open-set-fmr-tradeoff.pdf}
+
+\begin{frame}{Three practical choices}
 \centering
-\includegraphics[width=.96\linewidth,height=.31\textheight,keepaspectratio]{occlusion-synthetic.pdf}
-
-\medskip
-\begin{columns}[T]
-\begin{column}{.48\textwidth}
-\begin{block}{40\% block coverage}
-\textbf{56.2\%} Rank-1 for DeiT-Tiny\\
-43.5\% for ConvNeXt-Femto
-\end{block}
-\end{column}
-\begin{column}{.48\textwidth}
-\begin{block}{60\% block coverage}
-\textbf{17.1\%} of enrolled probes correctly identified and accepted by DeiT-Tiny\\
-2.6\% by ConvNeXt-Femto
-\end{block}
-\end{column}
-\end{columns}
-\small Fine-tuned models with equal embedding width. Open-set threshold calibrated at 1\% FMR.
-\end{frame}
-
-\begin{frame}{Do highly ranked regions matter?}
-\centering
-\includegraphics[width=.96\linewidth,height=.44\textheight,keepaspectratio]{attention-synthetic.pdf}
-
-\small Illustrative maps on the same synthetic scan, using ImageNet weights.
-\begin{block}{Independent test on the final models}
-We blurred the highest-ranked, lowest-ranked, or randomly chosen regions at equal coverage. Blurring the highest-ranked regions caused the largest Rank-1 loss for all three models.
-\end{block}
-\end{frame}
-
-\begin{frame}{Which model would we use?}
-\begin{block}{ConvNeXt-Femto for clean scans and low latency}
-It matched the best clean-scan accuracy in 3.92 ms per scan on the A40.
-\end{block}
-\begin{block}{DeiT-Tiny when parts of a scan may be covered}
-It retained more correct matches under both occlusion patterns. The 512-value variant also led under the stricter open-set threshold.
-\end{block}
-\begin{block}{SHViT-S1 when training from scratch}
-It reached 96.39\% Rank-1 with 0.48 GFLOPs per extraction and 517 MiB peak training memory.
-\end{block}
+\begin{tikzpicture}[
+  node distance=4mm,
+  choice/.style={rounded corners=3pt,align=center,text width=37mm,
+      minimum height=30mm,inner sep=2mm,fill=fitblue!10,draw=fitblue!65}
+]
+  \node[choice] (cnn) {\textbf{ConvNeXt-Femto}\\[2mm]
+      \Large 3.92 ms\\[1mm]\small Clean scans};
+  \node[choice,right=of cnn] (vit) {\textbf{DeiT-Tiny}\\[2mm]
+      \Large 56.2\% Rank-1\\[1mm]\small 40\% block coverage};
+  \node[choice,right=of vit] (shvit) {\textbf{SHViT-S1}\\[2mm]
+      \Large 96.39\% Rank-1\\[1mm]\small Trained from scratch};
+\end{tikzpicture}
 \end{frame}
 \end{document}
