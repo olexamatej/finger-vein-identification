@@ -42,26 +42,6 @@
   #1
 }
 
-\newtcolorbox{kpicard}[1]{
-  enhanced, colback=white, colframe=cardborder, boxrule=0.45pt,
-  borderline north={1.05mm}{0pt}{#1}, arc=0.9mm,
-  left=2mm, right=2mm, top=2.3mm, bottom=1.6mm, boxsep=0mm,
-  height=27mm, valign=top, before skip=0pt, after skip=0pt,
-}
-
-\newcommand{\highlightcard}[4]{%
-  \begin{minipage}[t]{0.238\linewidth}
-    \begin{kpicard}{#1}
-      \raggedright
-      {\color{#1}\fontsize{17}{18}\selectfont\bfseries #2}\par
-      \vspace{0.5mm}
-      {\color{navy}\notefont\bfseries #3}\par
-      \vspace{0.6mm}
-      {\color{slatemuted}\notefont #4}
-    \end{kpicard}
-  \end{minipage}%
-}
-
 \newcommand{\recommendation}[4]{%
   \begin{minipage}[t]{0.321\linewidth}
     \begin{tcolorbox}[
@@ -130,14 +110,69 @@
 
 \vspace{3.5mm}
 
-% Four headline results.
-\noindent
-\highlightcard{tealaccent}{95--97 in 100}{Clear scans}{Range of correct matches across the three models.}\hfill
-\highlightcard{terraaccent}{\deitCovered\ / \convCovered\ / \shvitCovered}{40\% hidden by one block}{Correct matches out of 100 for DeiT, ConvNeXt, and SHViT.}\hfill
-\highlightcard{navy}{About 4--6 ms}{Time to read a scan}{Across the three models on our test computer.}\hfill
-\highlightcard{indigoaccent}{81--96 in 100}{Learning from scratch}{Clear-scan matches for all three models trained only on our scans.}
+% Full-width result directly below the header.
+\begin{postercard}{Which model coped better?}
+  \raggedright\smallbody
+  All three models did well on clear scans. At 25\%, 40\%, and 60\% coverage, DeiT led with both patterns.
 
-\vspace{4mm}
+  \vspace{1.6mm}
+  \centering
+  % Final test means from report/metrics.csv and report/occlusion.csv.
+  \begin{tikzpicture}[
+    x=1.25mm,y=0.31mm,font=\smallbody,
+    convcurve/.style={tealaccent,line width=1.05pt,mark=square*,mark size=1.4pt},
+    deitcurve/.style={terraaccent,line width=1.05pt,mark=*,mark size=1.4pt},
+    shvitcurve/.style={indigoaccent,line width=1.05pt,mark=triangle*,mark size=1.5pt}
+  ]
+    \node[anchor=south,text=navy,font=\smallbody\bfseries] at (69.5,134) {Correct matches out of 100};
+    \foreach \start/\curve/\name in {34/convcurve/ConvNeXt,64/deitcurve/DeiT,89/shvitcurve/SHViT}{
+      \draw[\curve] plot coordinates {(\start,124) ({\start+6},124)};
+      \node[anchor=west] at ({\start+7},124) {\name};
+    }
+
+    \fill[terrasoft] (38,0) rectangle (42,100);
+    \foreach \offset/\labeltext in {0/One block,79/Five patches}{
+      \begin{scope}[shift={(\offset,0)}]
+        \node[anchor=south,text=navy,font=\smallbody\bfseries] at (30,102) {\labeltext};
+        \foreach \tick in {0,25,50,75,100}{
+          \draw[cardborder,line width=0.38pt] (0,\tick) -- (60,\tick);
+        }
+        \draw[slatemuted,line width=0.45pt] (0,100) -- (0,0) -- (60,0);
+        \foreach \cover in {0,10,25,40,60}{
+          \node[anchor=north,text=slatemuted,inner sep=1.1pt] at (\cover,-2) {\cover};
+        }
+      \end{scope}
+    }
+    \foreach \tick in {0,25,50,75,100}{
+      \node[anchor=east,text=slatemuted,inner sep=1.25pt] at (-1.5,\tick) {\tick};
+    }
+    \node[anchor=north,text=navy] at (69.5,-16) {How much of the scan was hidden (\%)};
+
+    \draw[shvitcurve] plot coordinates {(0,95.30) (10,86.46) (25,64.61) (40,37.28) (60,11.10)};
+    \draw[convcurve] plot coordinates {(0,97.41) (10,91.93) (25,71.47) (40,43.46) (60,12.85)};
+    \draw[deitcurve] plot coordinates {(0,96.53) (10,91.61) (25,76.76) (40,56.18) (60,28.42)};
+
+    \begin{scope}[shift={(79,0)}]
+      \draw[shvitcurve] plot coordinates {(0,95.30) (10,74.49) (25,45.88) (40,20.12) (60,5.22)};
+      \draw[convcurve] plot coordinates {(0,97.41) (10,87.85) (25,68.09) (40,37.11) (60,8.10)};
+      \draw[deitcurve] plot coordinates {(0,96.53) (10,86.72) (25,75.18) (40,53.68) (60,17.82)};
+    \end{scope}
+  \end{tikzpicture}
+
+  \vspace{2.4mm}
+  \begin{tcolorbox}[
+    colback=terrasoft, colframe=terraaccent!42, boxrule=0.45pt, arc=0.9mm,
+    left=2mm, right=2mm, top=1.6mm, bottom=1.6mm, boxsep=0mm,
+    before skip=0pt, after skip=0pt
+  ]
+    \smallbody\raggedright
+    When one block hid 40\% of the scan, \textbf{DeiT got \deitCovered\ out of 100 right}. ConvNeXt got \convCovered\ and SHViT got \shvitCovered.
+  \end{tcolorbox}
+  \vspace{1.7mm}
+  {\raggedright\notefont\color{slatemuted}The chart shows averages across four collections for fingers with saved reference scans.\par}
+\end{postercard}
+
+\vspace{3.5mm}
 
 % Two columns of rounded cards.
 \noindent
@@ -153,6 +188,36 @@
 
   \vspace{3.5mm}
 
+  \begin{postercard}[height=27.5mm]{3. How did we test it?}
+    \raggedright\smallbody
+    We trained on scans from one group of people and tested on scans from different people. The saved reference scans stayed clear.
+  \end{postercard}
+
+  \vspace{3.5mm}
+
+  \begin{postercard}[height=34mm]{4. What is occlusion?}
+    \raggedright\smallbody
+    Occlusion means part of the scan is hidden. We tested one large block and five smaller patches.
+
+    \vspace{1mm}
+    \centering
+    \begin{tikzpicture}[x=1mm,y=1mm,font=\notefont]
+      \fingersketch
+      \fill[terraaccent,rounded corners=0.4mm] (11,2) rectangle (24,8);
+      \node[anchor=north] at (17.5,0.55) {One block};
+
+      \begin{scope}[shift={(42,0)}]
+        \fingersketch
+        \foreach \x/\y in {4/2.5,10/3.9,16/1.6,22/3.6,28/2.0}{
+          \fill[terraaccent,rounded corners=0.35mm] (\x,\y) rectangle ++(3.25,4.8);
+        }
+        \node[anchor=north] at (17.5,0.55) {Five patches};
+      \end{scope}
+    \end{tikzpicture}
+  \end{postercard}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.489\linewidth}
+  \vspace{0pt}
   \begin{postercard}[height=46mm]{2. From scan to decision}
     \raggedright\smallbody
     The computer finds patterns in the veins and turns them into a short description it can compare with saved examples.
@@ -184,100 +249,7 @@
 
   \vspace{3.5mm}
 
-  \begin{postercard}[height=27.5mm]{3. How did we test it?}
-    \raggedright\smallbody
-    We trained on scans from one group of people and tested on scans from different people. The saved reference scans stayed clear.
-  \end{postercard}
-
-  \vspace{3.5mm}
-
-  \begin{postercard}[height=35mm]{4. What is occlusion?}
-    \raggedright\smallbody
-    Occlusion means part of the scan is hidden. We tested one large block and five smaller patches.
-
-    \vspace{1mm}
-    \centering
-    \begin{tikzpicture}[x=1mm,y=1mm,font=\notefont]
-      \fingersketch
-      \fill[terraaccent,rounded corners=0.4mm] (11,2) rectangle (24,8);
-      \node[anchor=north] at (17.5,0.55) {One block};
-
-      \begin{scope}[shift={(42,0)}]
-        \fingersketch
-        \foreach \x/\y in {4/2.5,10/3.9,16/1.6,22/3.6,28/2.0}{
-          \fill[terraaccent,rounded corners=0.35mm] (\x,\y) rectangle ++(3.25,4.8);
-        }
-        \node[anchor=north] at (17.5,0.55) {Five patches};
-      \end{scope}
-    \end{tikzpicture}
-  \end{postercard}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.489\linewidth}
-  \vspace{0pt}
-  \begin{postercard}[height=98mm]{5. Which model coped better?}
-    \raggedright\smallbody
-    All three models did well on clear scans. At 25\%, 40\%, and 60\% coverage, DeiT led with both patterns.
-
-    \vspace{1.6mm}
-    \centering
-    % Final test means from report/metrics.csv and report/occlusion.csv.
-    \begin{tikzpicture}[
-      x=0.575mm,y=0.30mm,font=\notefont,
-      convcurve/.style={tealaccent,line width=0.8pt,mark=square*,mark size=1.1pt},
-      deitcurve/.style={terraaccent,line width=0.8pt,mark=*,mark size=1.2pt},
-      shvitcurve/.style={indigoaccent,line width=0.8pt,mark=triangle*,mark size=1.25pt}
-    ]
-      \node[anchor=south,text=navy,font=\notefont\bfseries] at (69.5,134) {Correct matches out of 100};
-      \foreach \start/\curve/\name in {7/convcurve/ConvNeXt,60/deitcurve/DeiT,101/shvitcurve/SHViT}{
-        \draw[\curve] plot coordinates {(\start,124) ({\start+6},124)};
-        \node[anchor=west] at ({\start+7},124) {\name};
-      }
-
-      \fill[terrasoft] (38,0) rectangle (42,100);
-      \foreach \offset/\labeltext in {0/One block,79/Five patches}{
-        \begin{scope}[shift={(\offset,0)}]
-          \node[anchor=south,text=navy,font=\notefont\bfseries] at (30,102) {\labeltext};
-          \foreach \tick in {0,25,50,75,100}{
-            \draw[cardborder,line width=0.38pt] (0,\tick) -- (60,\tick);
-          }
-          \draw[slatemuted,line width=0.45pt] (0,100) -- (0,0) -- (60,0);
-          \foreach \cover in {0,10,25,40,60}{
-            \node[anchor=north,text=slatemuted,inner sep=1.1pt] at (\cover,-2) {\cover};
-          }
-        \end{scope}
-      }
-      \foreach \tick in {0,25,50,75,100}{
-        \node[anchor=east,text=slatemuted,inner sep=1.25pt] at (-1.5,\tick) {\tick};
-      }
-      \node[anchor=north,text=navy] at (69.5,-16) {How much of the scan was hidden (\%)};
-
-      \draw[shvitcurve] plot coordinates {(0,95.30) (10,86.46) (25,64.61) (40,37.28) (60,11.10)};
-      \draw[convcurve] plot coordinates {(0,97.41) (10,91.93) (25,71.47) (40,43.46) (60,12.85)};
-      \draw[deitcurve] plot coordinates {(0,96.53) (10,91.61) (25,76.76) (40,56.18) (60,28.42)};
-
-      \begin{scope}[shift={(79,0)}]
-        \draw[shvitcurve] plot coordinates {(0,95.30) (10,74.49) (25,45.88) (40,20.12) (60,5.22)};
-        \draw[convcurve] plot coordinates {(0,97.41) (10,87.85) (25,68.09) (40,37.11) (60,8.10)};
-        \draw[deitcurve] plot coordinates {(0,96.53) (10,86.72) (25,75.18) (40,53.68) (60,17.82)};
-      \end{scope}
-    \end{tikzpicture}
-
-    \vspace{2.4mm}
-    \begin{tcolorbox}[
-      colback=terrasoft, colframe=terraaccent!42, boxrule=0.45pt, arc=0.9mm,
-      left=2mm, right=2mm, top=1.6mm, bottom=1.6mm, boxsep=0mm,
-      before skip=0pt, after skip=0pt
-    ]
-      \smallbody\raggedright
-      When one block hid 40\% of the scan, \textbf{DeiT got \deitCovered\ out of 100 right}. ConvNeXt got \convCovered\ and SHViT got \shvitCovered.
-    \end{tcolorbox}
-    \vspace{1.7mm}
-    {\raggedright\notefont\color{slatemuted}The chart shows averages across four collections for fingers with saved reference scans.\par}
-  \end{postercard}
-
-  \vspace{3.5mm}
-
-  \begin{postercard}[height=54.5mm]{6. Where does the model look?}
+  \begin{postercard}[height=56mm]{5. Where does the model look?}
     \raggedright\smallbody
     The system can highlight parts of the scan it uses to make a match. We tested those highlights by blurring them.
 
@@ -304,7 +276,7 @@
 \vspace{3.5mm}
 
 % Full-width takeaway band.
-\begin{postercard}{7. Which model would we choose?}
+\begin{postercard}{6. Which model would we choose?}
   \recommendation{tealaccent}{tealsoft}{Clear scans}{ConvNeXt processed clear scans slightly faster than DeiT on our test computer.}\hfill
   \recommendation{terraaccent}{terrasoft}{Partly hidden scans}{DeiT kept more matches correct when more of the scan was covered.}\hfill
   \recommendation{indigoaccent}{indigosoft}{Learning from scratch}{SHViT was strongest when the models learned only from our scans.}

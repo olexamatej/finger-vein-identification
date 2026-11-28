@@ -206,12 +206,13 @@ def plot_appendix(closed_occlusion, open_occlusion, primary, strict, output):
         figure.savefig(output / "appendix-fmr.pdf")
         plt.close(figure)
 
-        figure, axes = plt.subplots(1, 2, figsize=(3.55, 1.75))
+        figure, axes = plt.subplots(1, 2, figsize=(3.55, 1.92))
         coverage = (10, 25, 40, 60)
+        mask_styles = (("block", "-", "One block"), ("scattered", "--", "Five scattered rectangles"))
         closed_macro = [r for r in closed_occlusion if r["database"] == "macro"]
         for ax, rows, metric in zip(axes, (closed_macro, open_occlusion), ("rank1_delta_vs_clean", "dir_mean")):
             for model, (name, color, marker) in MODELS.items():
-                for kind, style in (("block", "-"), ("scattered", "--")):
+                for kind, style, _ in mask_styles:
                     values = [
                         mean(seed_values([r for r in rows if r["model"] == model and r["type"] == kind
                                           and int(r["percent"]) == percent], metric))
@@ -223,11 +224,15 @@ def plot_appendix(closed_occlusion, open_occlusion, primary, strict, output):
             ax.set(xticks=coverage)
         axes[0].set(title="(a) Closed-set", ylabel="Rank-1 change [pp]", yticks=(-100, -50, 0))
         axes[1].set(title="(b) Open-set", ylabel="DIR [%]", yticks=(0, 50, 100))
-        figure.subplots_adjust(left=0.17, right=0.975, bottom=0.33, top=0.86, wspace=0.58)
-        figure.supxlabel("Occluded probe content [%]", y=0.16, fontsize=7.5)
+        figure.subplots_adjust(left=0.17, right=0.975, bottom=0.39, top=0.86, wspace=0.58)
+        figure.supxlabel("Occluded probe content [%]", y=0.235, fontsize=7.5)
         handles, labels = axes[0].get_legend_handles_labels()
-        figure.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.015), frameon=False,
+        figure.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.105), frameon=False,
                       fontsize=7, ncol=3, handletextpad=0.3, columnspacing=0.9)
+        mask_handles = [Line2D([], [], color="0.2", ls=style, lw=1.05, label=label)
+                        for _, style, label in mask_styles]
+        figure.legend(handles=mask_handles, loc="lower center", bbox_to_anchor=(0.5, 0.01),
+                      frameon=False, fontsize=7, ncol=2, handletextpad=0.4)
         figure.savefig(output / "appendix-occlusion.pdf")
         plt.close(figure)
 

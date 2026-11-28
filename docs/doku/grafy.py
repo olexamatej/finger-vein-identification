@@ -212,10 +212,32 @@ def plot_dataset_roi(data_root: Path):
     plt.close(figure)
 
 
-def plot_occlusion_examples(data_root: Path):
-    """Show clean vs block and scattered occlusion applied strictly inside the content mask."""
-    from PIL import Image
+def synthetic_sample():
+    """Draw the synthetic probe used by the original attention-map example."""
+    from PIL import Image, ImageDraw, ImageFilter
 
+    width, height = 320, 128
+    y, x = np.mgrid[:height, :width]
+    center = 65 + 4 * np.sin(x / 62)
+    body = np.exp(-(((y - center) / (39 - 6 * x / width)) ** 4 + ((x - 151) / 156) ** 8))
+    veins = Image.new("L", (width, height))
+    draw = ImageDraw.Draw(veins)
+    for points, thickness in [
+        ([(10, 67), (49, 58), (88, 68), (124, 60), (163, 66), (213, 55), (245, 59), (277, 52), (307, 56)], 4),
+        ([(48, 58), (73, 44), (108, 36), (137, 40), (162, 33)], 2),
+        ([(88, 68), (115, 83), (151, 85), (176, 94), (213, 89), (238, 78), (273, 75)], 3),
+        ([(163, 66), (184, 50), (221, 39), (259, 42), (293, 38)], 2),
+        ([(213, 55), (230, 68), (249, 71), (276, 85), (300, 79)], 2),
+    ]:
+        draw.line(points, fill=150, width=thickness, joint="curve")
+    dark = np.asarray(veins.filter(ImageFilter.GaussianBlur(1.15)), dtype=float)
+    rng = np.random.default_rng(42)
+    pixels = 40 + (149 + 16 * np.cos(x / 53) - dark) * body + rng.normal(0, 2.3, (height, width))
+    return Image.fromarray(np.clip(pixels, 0, 255).astype("uint8"))
+
+
+def plot_occlusion_examples(image, output: Path):
+    """Show clean vs block and scattered occlusion applied strictly inside the content mask."""
     sys.path.insert(0, str(ROOT))
     from src.config import load_config
     from src.occlusion import RectangleOcclusion
@@ -223,9 +245,7 @@ def plot_occlusion_examples(data_root: Path):
 
     cfg = load_config(ROOT / "configs/experiments/deit_tiny.yaml")
     prep = resolve_preprocessing(cfg["model"], cfg["preprocessing"])
-    sample_path = data_root / SAMPLE_PATHS["mmcbnu"]
-    with Image.open(sample_path) as img:
-        clean_tensor, mask, geom = prepare_image(img, prep, view="ROIs")
+    clean_tensor, mask, geom = prepare_image(image, prep, view="ROIs")
 
     left, top, _, _ = geom["padding_ltrb"]
     rw, rh = geom["resized_size"]
@@ -259,7 +279,7 @@ def plot_occlusion_examples(data_root: Path):
         axis.set_yticks([])
 
     figure.subplots_adjust(left=0.015, right=0.985, top=0.81, bottom=0.03, wspace=0.10)
-    figure.savefig(OUTPUT / "okluzia-ukazka.pdf", dpi=240)
+    figure.savefig(output, dpi=240)
     plt.close(figure)
 
 
@@ -338,17 +358,24 @@ def main():
     parser.add_argument("--data-root", type=Path, default=ROOT / "datasets/prepared")
     parser.add_argument("--maps", action="store_true", help="regenerate attention/attribution maps")
     parser.add_argument("--examples", action="store_true", help="regenerate dataset/ROI and occlusion example figures")
+    parser.add_argument("--synthetic-occlusion", action="store_true", help="render the synthetic occlusion example only")
     parser.add_argument("--all", action="store_true", help="regenerate all figures")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     plt.rcParams.update({"font.size": 9, "pdf.fonttype": 42})
+    if args.synthetic_occlusion:
+        plot_occlusion_examples(synthetic_sample(), OUTPUT / "occlusion-synthetic.pdf")
+        return
     plot_data(read_report(args.report / "metrics.csv"))
     if args.pretraining_only:
         return
     plot_occlusion(read_report(args.report / "occlusion.csv"))
     if args.examples or args.all:
+        from PIL import Image
+
         plot_dataset_roi(args.data_root)
-        plot_occlusion_examples(args.data_root)
+        with Image.open(args.data_root / SAMPLE_PATHS["mmcbnu"]) as image:
+            plot_occlusion_examples(image, OUTPUT / "okluzia-ukazka.pdf")
     if args.maps or args.all:
         plot_maps(args.data_root)
 
