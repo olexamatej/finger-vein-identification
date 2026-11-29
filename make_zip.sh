@@ -38,6 +38,7 @@ package="$stage/$login"
 project="$package/src"
 mkdir -p "$project"/{src,scripts,configs,docs/doku}
 cp -- "$root/README.md" "$root/requirements.txt" "$package/"
+cp -- "$root/Dockerfile" "$root/.dockerignore" "$package/"
 cp -- "$doc" "$package/doc.pdf"
 cp -- "$leaflet" "$package/letacek.pdf"
 cp -- "$presentation" "$package/prezentace.pdf"

@@ -1,0 +1,34 @@
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+
+# Checkout layout.
+!pyproject.toml
+!uv.lock
+!setup.sh
+!src/
+!src/*.py
+!scripts/
+!scripts/*.py
+!configs/
+!configs/**/
+!configs/**/*.yaml
+!docs/
+!docs/doku/
+!docs/doku/generate_doc*.py
+
+# Extracted submission layout.
+!src/pyproject.toml
+!src/uv.lock
+!src/setup.sh
+!src/src/
+!src/src/*.py
+!src/scripts/
+!src/scripts/*.py
+!src/configs/
+!src/configs/**/
+!src/configs/**/*.yaml
+!src/docs/
+!src/docs/doku/
+!src/docs/doku/generate_doc*.py
