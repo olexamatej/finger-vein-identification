@@ -132,7 +132,7 @@ Nahradiť celú `tab:main` finálnymi testovými číslami (použiť **`FT`** na
 
 ## Poster a odovzdanie
 
-- [ ] Aktualizovať `poster/letacek.tex` a `poster/generate_letacek_figures.py` na finálne 81-behové ROI testové čísla (použiť `FT` namiesto `IN`) a prekompilovať `poster/letacek.pdf`.
-- [ ] Prekompilovať `docs/doku/doc.pdf` (`cd docs/doku && latexmk -pdf doc.tex`) po aktualizácii textov a grafov (`generate_doc_figures.py`).
+- [x] Aktualizovať `poster/letacek.tex` a `poster/generate_letacek_figures.py` na finálne 81-behové ROI testové čísla (použiť `FT` namiesto `IN`) a prekompilovať `poster/letacek.pdf`.
+- [x] Prekompilovať `docs/doku/doc.pdf` (`cd docs/doku && latexmk -pdf doc.tex`) po aktualizácii textov a grafov (`generate_doc_figures.py`).
 - [ ] Pripraviť a otestovať 1 ukážkové spustenie `scripts/infer.py predict` na finálnom ROI checkpointe (pre živú obhajobu: embedding + rozhodnutie + mapa pozornosti).
-- [ ] Pred odovzdaním overiť, že archív neobsahuje žiadne biometrické snímky ani súkromné protokoly (`assingment.md`).
+- [x] Pred odovzdaním overiť, že archív neobsahuje žiadne biometrické snímky ani súkromné protokoly (`assingment.md`).

@@ -50,3 +50,6 @@ project.md
 /docs/doku/dokumentacia.out
 /docs/doku/dokumentacia.spl
 /docs/doku/dokumentacia.synctex.gz
+
+# Trained models
+/models/*
