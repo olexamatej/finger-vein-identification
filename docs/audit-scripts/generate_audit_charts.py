@@ -429,13 +429,11 @@ class AuditPlotter:
         plt.close(fig)
 
     # ------------------------------------------------------------------ 08
-    def plot_08_training_dynamics(self):
+    def plot_08_training_dynamics(self, *, output: Path | None = None):
         if not self.forensics:
             print("Skipping 08_training_dynamics_and_convergence.png (no --forensics JSON)")
             return
         fig, axes = plt.subplots(2, 2, figsize=(15.5, 10.5))
-        fig.suptitle("08 · Tréningová dynamika, konvergencia a výpočtový profil (81 / 81 behov, 300 epoch)",
-                     fontsize=13.5, fontweight="bold", y=0.985)
 
         curves_spec = [
             ("deit_tiny", "imagenet", 256, "DeiT-Tiny (IN, d=256)", COLORS["deit_tiny"], "-"),
@@ -462,15 +460,15 @@ class AuditPlotter:
             ax_r1.fill_between(eps, r1_arr.min(0), r1_arr.max(0), color=color, alpha=0.10)
 
         ax_loss.set_yscale("log")
-        ax_loss.set_title("(a) Tréningová strata (100 % dát, 224 px, log os)")
-        ax_loss.set_xlabel("Epocha")
-        ax_loss.set_ylabel("CosFace + Triplet Loss (min–max pásmo cez 3 seedy)")
+        ax_loss.set_title("(a) Training loss (full dataset, 224 px)")
+        ax_loss.set_xlabel("Epoch")
+        ax_loss.set_ylabel("Cross-entropy + triplet loss")
         ax_loss.set_xlim(1, 300)
         ax_loss.legend(fontsize=7.8, ncol=2, loc="lower left")
 
-        ax_r1.set_title("(b) Validačná Rank-1 trajektória (100 % dát, 224 px)")
-        ax_r1.set_xlabel("Epocha")
-        ax_r1.set_ylabel("Makro Val Rank-1 (%)")
+        ax_r1.set_title("(b) Validation Rank-1 (full dataset, 224 px)")
+        ax_r1.set_xlabel("Epoch")
+        ax_r1.set_ylabel("Macro Rank-1 (%)")
         ax_r1.set_xlim(1, 300)
         ax_r1.set_ylim(45, 100)
         ax_r1.legend(fontsize=7.8, ncol=2, loc="lower right")
@@ -498,8 +496,8 @@ class AuditPlotter:
         ax_be.set_xticks(range(len(cats)))
         ax_be.set_xticklabels([c[0] for c in cats], fontsize=8)
         ax_be.set_ylim(40, 315)
-        ax_be.set_ylabel("Najlepšia validačná epocha (best.pt)")
-        ax_be.set_title("(c) Kedy vznikol najlepší checkpoint (všetkých 81 behov, medián čiarou)")
+        ax_be.set_ylabel("Selected checkpoint epoch")
+        ax_be.set_title("(c) Checkpoint selection across 81 runs")
 
         ax_t = axes[1, 1]
         groups = []
@@ -519,8 +517,8 @@ class AuditPlotter:
             })
         gdf = pd.DataFrame(groups).sort_values("train_min", ascending=True)
         y = np.arange(len(gdf))
-        ax_t.barh(y, gdf["train_min"], color="#2563EB", alpha=0.85, label="Tréning (300 ep.)")
-        ax_t.barh(y, gdf["val_min"], left=gdf["train_min"], color="#94A3B8", alpha=0.80, label="Validácia počas tréningu")
+        ax_t.barh(y, gdf["train_min"], color="#2563EB", alpha=0.85, label="Training (300 epochs)")
+        ax_t.barh(y, gdf["val_min"], left=gdf["train_min"], color="#94A3B8", alpha=0.80, label="Validation")
         for i, row in enumerate(gdf.itertuples()):
             tot = row.train_min + row.val_min
             badge = "BF16" if row.prec == "bfloat16" else "FP16"
@@ -528,11 +526,11 @@ class AuditPlotter:
         ax_t.set_yticks(y)
         ax_t.set_yticklabels(gdf["label"], fontsize=8.2)
         ax_t.set_xlim(0, gdf["train_min"].add(gdf["val_min"]).max() * 1.36)
-        ax_t.set_xlabel("Priemerný čas na 1 beh (minúty) · 100 % dát")
-        ax_t.set_title("(d) Rozpad času (Train vs Val), Peak VRAM a AMP presnosť")
+        ax_t.set_xlabel("Mean time per run (min, full dataset)")
+        ax_t.set_title("(d) Time, peak GPU memory and precision")
         ax_t.legend(loc="lower right", fontsize=8.2)
-        fig.tight_layout(rect=[0, 0, 1, 0.96])
-        fig.savefig(self.out_dir / "08_training_dynamics_and_convergence.png")
+        fig.tight_layout(pad=0.7)
+        fig.savefig(output or self.out_dir / "08_training_dynamics_and_convergence.png")
         plt.close(fig)
 
     # ------------------------------------------------------------------ 09
@@ -653,10 +651,8 @@ class AuditPlotter:
         plt.close(fig)
 
     # ------------------------------------------------------------------ 11
-    def plot_11_seed_stability(self):
+    def plot_11_seed_stability(self, *, output: Path | None = None):
         fig, axes = plt.subplots(1, 2, figsize=(16.5, 9.2), gridspec_kw={"width_ratios": [1.25, 1.0]})
-        fig.suptitle(f"11 · Stabilita naprieč seedmi (42/67/69) a 95 % person-bootstrap CI · [{self.split_tag}]",
-                     fontsize=13.2, fontweight="bold", y=0.985)
         ax = axes[0]
         cm = self.met[(self.met["protocol"] == "closed") & (self.met["database"] == "macro")].copy()
         cm["cfg_full"] = cm.apply(lambda r: f"{cfg_label(r)} · {int(r['data_fraction']*100)}%", axis=1)
@@ -678,8 +674,8 @@ class AuditPlotter:
         ax.set_yticks(range(len(grp)))
         ax.set_yticklabels(grp["cfg_full"], fontsize=7.8)
         ax.set_xlim(min(42, cm["rank1"].min() * 100 - 4), 108)
-        ax.set_xlabel(f"Makro {self.split.upper()} Closed-set Rank-1 (%) — červeno: SD > 2,0 p. b.")
-        ax.set_title("(a) Všetkých 81 behov (27 konfigurácií × 3 seedy)")
+        ax.set_xlabel(f"Macro closed-set {self.split} Rank-1 (%)")
+        ax.set_title("(a) Seed variation across 27 configurations")
         ax.legend(loc="lower right", fontsize=8.5)
 
         ax = axes[1]
@@ -706,11 +702,11 @@ class AuditPlotter:
         ax.set_yticks(y)
         ax.set_yticklabels(top_cfgs[::-1], fontsize=8.5)
         ax.set_xlim(70, 106.5)
-        ax.set_xlabel("Skóre (%) · 95 % person-cluster bootstrap CI")
-        ax.set_title("(b) Štatistická neistota: 95 % person-bootstrap CI (100 % dát)")
+        ax.set_xlabel("Score (%)")
+        ax.set_title("(b) Subject-bootstrap intervals (full dataset)")
         ax.legend(loc="upper left", fontsize=8.2)
-        fig.tight_layout(rect=[0, 0, 1, 0.955])
-        fig.savefig(self.out_dir / "11_seed_stability_and_uncertainty.png")
+        fig.tight_layout(pad=0.7)
+        fig.savefig(output or self.out_dir / "11_seed_stability_and_uncertainty.png")
         plt.close(fig)
 
     # ------------------------------------------------------------------ 12

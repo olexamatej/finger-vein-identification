@@ -151,7 +151,7 @@ We evaluate all 81 checkpoints on clean probes in both protocols. \emph{Closed-s
 We rank gallery entries by cosine similarity to the probe. For the unit-length probe embedding $z$ and template $g_i$, the score is $s_i=z^\top g_i$. In the open-set test, the system returns the top-ranked identity if its score reaches the acceptance threshold $\tau$ and returns \emph{unknown} otherwise.
 
 \subsubsection*{Metrics and calibration}
-Closed-set \rankone{} is the fraction of probes whose correct identity ranks first. For individual probe-template pairs, the false match rate (FMR) is the fraction of different-finger pairs accepted and the false non-match rate (FNMR) is the fraction of same-finger pairs rejected. The equal error rate (EER) is their common value at the threshold where they meet. In the open-set test, the detection and identification rate (DIR) is the fraction of known probes correctly identified and accepted. The false negative identification rate is $1-\mathrm{DIR}$. The false positive identification rate (FPIR) is the fraction of unknown probes assigned an enrolled identity \cite{nist}.
+Closed-set \rankone{} is the fraction of probes whose correct identity ranks first. For individual probe-template pairs, the false match rate (FMR) is the fraction of different-finger pairs accepted and the false non-match rate (FNMR) is the fraction of same-finger pairs rejected. The equal error rate (EER) is their common value at the threshold where they meet. In the open-set test, the detection and identification rate (DIR) is the fraction of known probes correctly identified and accepted. The false negative identification rate is $1-\mathrm{DIR}$. The false positive identification rate (FPIR) is the fraction of unknown probes assigned an enrolled identity.
 
 We set thresholds on calibration pairs for each checkpoint and database. We choose checkpoints on separate validation subjects by lowest FNMR, breaking ties by higher \rankone{}, and freeze the checkpoints, protocols, and thresholds before testing. We use 1\,\% FMR as the main target and also report 0.1\,\%. A target of 0.01\,\% would allow just one false match among the 14,520 different-finger pairs used to calibrate THU-FVFDT.
 
@@ -235,13 +235,12 @@ ImageNet features for edges, ridges, and line junctions may transfer from color 
 
 SHViT's convolutional stem encodes local structure, while one attention head in later stages limits the capacity of global attention. This may help when learning from scratch. Fine-tuning with a lower backbone learning rate may have limited adaptation of its ImageNet filters and 73 Conv--BN pairs to NIR data. Our comparison varies initialization and learning rate together, so these architectural and optimization effects remain possible explanations.
 
-Across the 81 runs, validation \rankone{} fell by at most 2 \pp{} from the selected checkpoint to epoch 300. Across the 11 main full-data configurations, held-out \rankone{} differed from validation by $-0.65$ to $+0.73$ \pp.
+Across the 81 runs, validation \rankone{} fell by at most 2 \pp{} from the selected checkpoint to epoch 300. Across the 11 main full-data configurations, held-out \rankone{} differed from validation by $-0.65$ to $+0.73$ \pp{} (Fig.~\ref{fig:appendix-val-test}).
 
-% The panels come from the synthetic ImageNet demonstration in commit 34c3eb6.
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.94\textwidth]{attention-synthetic.pdf}
-\caption{Illustrative attention maps for the same synthetic probe, computed using ImageNet weights for DeiT-Tiny and SHViT-S1. Orange marks higher values within each map.}
+\includegraphics[width=0.94\textwidth]{attention-validation.pdf}
+\caption{Attention maps for the same MMCBNU-6000 validation probe from the final fine-tuned DeiT-Tiny and SHViT-S1 models (seed 42, 224 px, $d=256$). Orange marks higher values within each map.}
 \label{fig:attention-overlays}
 \end{figure*}
 
@@ -286,7 +285,7 @@ SHViT-S1 & $-2.42$ & $-0.28$ & $-0.72$ & $-27.08$ & $-11.79$ & $-54.28$ \\
 
 For all three models, blurring high-ranked regions caused the largest loss (Table~\ref{tab:deletion}). It reduced \rankone{} more than random blurring on each database (Fig.~\ref{fig:attention}). Zero fill was more disruptive, especially for SHViT-S1 under random masks. Sharp edges may contribute to this behavior and to the sensitivity to scattered masks (Section~\ref{sec:occlusion}).
 
-Figure~\ref{fig:attention-overlays} illustrates how CLS rollout and mean incoming attention highlight different regions of the same synthetic probe. The deletion results in Table~\ref{tab:deletion} measure sensitivity to ranked regions for the final finger-vein models. Vein lines and branch points are expected to carry identity information \cite{miura}. Quantifying overlap between the highlighted regions and those structures would require anatomical annotations.
+On the MMCBNU validation probe (Fig.~\ref{fig:attention-overlays}), both maps highlight broad regions covering parts of the visible vein pattern and surrounding tissue. Vein lines and branch points are expected to carry identity information \cite{miura}. Quantifying their overlap with highlighted regions would require anatomical annotations. Table~\ref{tab:deletion} measures sensitivity to the ranked regions across the test data.
 
 \FloatBarrier
 \section{Conclusion and recommendations}
@@ -295,6 +294,8 @@ For clean scans and low latency, use fine-tuned ConvNeXt-Femto. It achieved 97.4
 For cross-session and strict open-set identification, use fine-tuned DeiT-Tiny ($d=512$, 4.15 ms). DeiT also led under occlusion, reaching $2.2\times$ ConvNeXt's \rankone{} at 60\,\% block coverage in the $d=256$ comparison. At a 0.1\,\% FMR target, the two leading configurations achieved 2.98--3.07\,\% FPIR and 90.41--91.71\,\% DIR.
 
 For training from scratch, use SHViT-S1. It achieved 96.39\,\% \rankone{} with 0.48 GFLOPs per extraction and 517 MiB of peak training VRAM.
+
+All 81 trained model checkpoints and the complete validation and test results are available in the \href{/path/to/local-study-archive}{final study archive on Google Drive}.
 
 \section*{Use of LLMs}
 Automated tools were used for editorial refinement and coding assistance. All research ideas, experimental decisions, and conclusions are our own.
@@ -326,10 +327,33 @@ Automated tools were used for editorial refinement and coding assistance. All re
 \includegraphics[width=\linewidth]{appendix-occlusion.pdf}
 \captionof{figure}{Fine-tuned models at 224 px and $d=256$. (a) \rankone{} change from clean probes. (b) DIR at the 1\,\% FMR target.}
 \label{fig:appendix-occlusion}
+\end{minipage}\par\medskip
+
+\noindent\begin{minipage}{\columnwidth}
+\centering
+\includegraphics[width=\linewidth]{val-test-parity.pdf}
+\captionof{figure}{Validation and held-out test \rankone{} for all 27 configurations, averaged over seeds and databases. Larger markers indicate the full training set. Colours group backbone families, including DeiT-Patch8 and ConvNeXt-Matched.}
+\label{fig:appendix-val-test}
 \end{minipage}\par
 
 \newpage
 \renewcommand{\refname}{References}
 \bibliographystyle{elsarticle-num}
 \bibliography{literatura}
+
+\onecolumn
+\section{Training dynamics and seed stability}
+\setcounter{figure}{0}
+
+\noindent\begin{minipage}{\linewidth}
+\centering
+\includegraphics[width=\linewidth,height=.44\textheight,keepaspectratio]{training-dynamics.pdf}
+\captionof{figure}{Training loss and validation \rankone{} over 300 epochs, with min--max bands across seeds. Horizontal marks in panel (c) show median checkpoint selection epochs.}
+\end{minipage}\par\medskip
+
+\noindent\begin{minipage}{\linewidth}
+\centering
+\includegraphics[width=\linewidth,height=.39\textheight,keepaspectratio]{seed-stability.pdf}
+\captionof{figure}{Held-out test results. Panel (a) shows individual seeds and mean $\pm$ SD, with SD above 2 pp marked in red. Panel (b) shows 95\,\% subject-bootstrap interval endpoints averaged across seeds.}
+\end{minipage}
 \end{document}

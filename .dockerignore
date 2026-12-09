@@ -30,5 +30,4 @@
 !src/configs/**/
 !src/configs/**/*.yaml
 !src/docs/
-!src/docs/doku/
-!src/docs/doku/generate_doc*.py
+!src/docs/generate_doc*.py

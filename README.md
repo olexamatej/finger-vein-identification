@@ -13,11 +13,13 @@ python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r 
 cd src
 ```
 
-Run the remaining commands from the source project directory (`xolexa03/src/` in the ZIP, or the repository root in a checkout). The command-line tools also run on CPU. The full training study and A40 benchmark require a CUDA-capable GPU and a compatible CUDA build of PyTorch and torchvision installed in place of their CPU builds.
+Run the remaining commands from the extracted `xolexa03/src/` directory unless specified otherwise. The command-line tools also run on CPU. The full training study and A40 benchmark require a CUDA-capable GPU and a compatible CUDA build of PyTorch and torchvision installed in place of their CPU builds.
 
 ## Data and trained checkpoints
 
-Request the SDUMLA-HMT, MMCBNU-6000, FV-USM and THU-FVFDT datasets from the project supervisor. The supervisor supplies the private download location and access instructions. Keep the supplied archive names and preserve the directory structure inside them. The preparation tool creates the manifest and separates training, validation and test by person.
+The complete final study archive contains all 81 trained model checkpoints and all experiment results, including the validation and held-out test reports. [Download the models and results from Google Drive](/path/to/local-study-archive).
+
+Request the SDUMLA-HMT, MMCBNU-6000, FV-USM and THU-FVFDT archives from the BIO project supervisor. Keep the supplied archive names and their internal directory structure. The preparation tool creates the manifest and splits the data by person into training, validation and test sets.
 
 ```bash
 python scripts/prepare_dataset.py --input /path/to/private/archives --output datasets/prepared
@@ -25,7 +27,7 @@ python scripts/prepare_dataset.py --input /path/to/private/archives --output dat
 
 If an archive is encrypted, install 7-Zip (`7z` or `7zz`) and set `DATASET_ARCHIVE_PASSWORD` locally before running preparation.
 
-**Download trained checkpoints and their matching validation calibrations:** `TODO_ADD_MODEL_DOWNLOAD_URL`
+For the identification example, use `best.pt` and `calibration.json` from the same run in the archive. The reproduction workflow below produces both files in `runs/reproduction/runs/<run-id>/` after training and validation evaluation.
 
 ## Run identification
 
@@ -52,8 +54,6 @@ From the extracted `xolexa03/` directory, build the CPU image. The Python depend
 docker build -t finger-vein .
 docker run --rm finger-vein --help
 ```
-
-To build from a development checkout instead, use `docker build --build-arg PROJECT_DIR=. -t finger-vein .` from the repository root.
 
 Place your local checkpoint and matching calibration (`best.pt`, `calibration.json`) and two separate FV-USM scans (`reference.png`, `probe.png`) in `demo-input/`. The reference must have a known finger identity. Mount this directory read-only, and use a separate directory for the results. The two commands below use the same gallery and checkpoint. Choose new output paths for subsequent runs.
 
@@ -84,7 +84,7 @@ mkdir -p demo-output/figures
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$PWD/src/runs/final-roi-study-2026-11-27/report:/report:ro" \
   -v "$PWD/demo-output/figures:/figures:rw" \
-  --entrypoint python finger-vein docs/doku/generate_doc_appendix_figures.py \
+  --entrypoint python finger-vein docs/generate_doc_appendix_figures.py \
   --appendix --report /report --output /figures
 ```
 
@@ -93,9 +93,17 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 **Regenerate the quantitative figures from the submitted aggregate results.** The report CSVs under `runs/final-roi-study-2026-11-27/report/` include the held-out metrics used for the tables and figures. This step needs neither the private images nor checkpoints.
 
 ```bash
-python docs/doku/generate_doc_figures.py --pretraining-only
-python docs/doku/generate_doc_appendix_figures.py --appendix
-python docs/doku/generate_doc_appendix_figures.py
+python docs/generate_doc_figures.py --pretraining-only
+python docs/generate_doc_appendix_figures.py --appendix
+python docs/generate_doc_appendix_figures.py
+```
+
+**Regenerate the validation attention example (Figure 4).** Prepare the private data as above and extract the two `best.pt` files from the final study runs `deit_tiny-24dd908a005fe293` and `shvit_s1-1d220c95120c1fa3` (seed 42, fine-tuned, 224 px, 256-dimensional embeddings). The CPU command uses the saved weights and the same MMCBNU-6000 validation probe as the paper. It writes `docs/obrazky/attention-validation.pdf`.
+
+```bash
+python docs/generate_doc_figures.py --attention-checkpoints \
+  /path/to/deit_tiny-24dd908a005fe293/best.pt \
+  /path/to/shvit_s1-1d220c95120c1fa3/best.pt
 ```
 
 **Repeat training and evaluation.** Prepare the data as above. Use the supplied study manifest and a fresh output directory. The original training used CUDA with two CPU threads and two data loader workers.
@@ -132,7 +140,3 @@ python scripts/reproduce_results.py --mode report --output "$STUDY"
 ```
 
 The study uses ImageNet weights for fine-tuning, which are downloaded on first use. The final test reuses the frozen validation calibration. The last command generates CSV tables and evaluation plots in `runs/reproduction/report/`. To plot that report with the documentation scripts, pass `--report runs/reproduction/report`. Latency depends on the hardware and software environment.
-
-## Create the submission ZIP
-
-In the development repository, put the defense presentation at `docs/prezentace/prezentace.pdf`, then run `bash make_zip.sh` from the repository root. You can also pass the presentation path as the only argument. The build uses Bash, `pdfinfo`, `zip` and `unzip` and writes `xolexa03.zip`. It packs the current PDFs from `docs/doku/doc.pdf` and `docs/poster/letacek.pdf`.

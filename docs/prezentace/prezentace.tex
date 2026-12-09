@@ -1,8 +1,17 @@
+% Regenerate slide figures from the repository root: .venv/bin/python docs/prezentace/generate_figures.py
 % Build from docs/prezentace with: latexmk -pdf prezentace.tex
+% For a local copy with real scans on slide 3, regenerate with --real-scans and run from docs/prezentace:
+% latexmk -pdf -outdir=../../outputs/presentation -jobname=prezentace-real -usepretex='\def\realDatabaseScans{}' prezentace.tex
+% Use \realScans instead to enable all local scan examples.
 % Theme: https://www.fit.vut.cz/study/theses/Sablona_prezentace_2024.zip
 \documentclass[english,wideratio]{fitthesispresn}
+\usepackage{booktabs}
 \usetikzlibrary{arrows.meta,babel,positioning}
-\graphicspath{{../../runs/final-roi-study-2026-11-27/audit-figures/}{../doku/obrazky/}}
+\graphicspath{{img/}{../doku/obrazky/}}
+
+\ifdefined\realScans
+  \def\realDatabaseScans{}
+\fi
 
 \projectinfo{
   title={Transformers for\\finger-vein identification},
@@ -12,18 +21,14 @@
 \author{\texorpdfstring{Matej Olexa (xolexa03)\\Dominik Sajko (xsajko01)}{Matej Olexa and Dominik Sajko}}
 \institute{BIO 2026/2027}
 
-\newcommand{\visual}[3][]{%
-  \begin{frame}{#2}
-    \centering
-    \includegraphics[#1,width=\linewidth,height=.81\textheight,keepaspectratio]{#3}
-  \end{frame}
-}
-
 \begin{document}
 \frame[plain]{\titlepage}
 
 \begin{frame}{From scan to decision}
 \centering
+When does a transformer help identify a finger from its vein pattern?
+
+\medskip
 \begin{tikzpicture}[
   node distance=5.5mm,
   flow/.style={-{Latex},thick,draw=fitblue},
@@ -33,7 +38,7 @@
 ]
 \node[stage] (scan) {Finger-vein\\scan};
 \node[stage,right=of scan] (prep) {Crop, align,\\resize and pad};
-\node[branch,right=of prep] (sh) {SHViT-S1};
+\node[branch,right=of prep] (sh) {SHViT-S1\\[-.5mm]{\scriptsize CVPR 2024}};
 \node[branch,above=4mm of sh] (deit) {DeiT-Tiny};
 \node[branch,below=4mm of sh] (conv) {ConvNeXt-Femto};
 \node[stage,right=of sh] (embed) {Identity\\embedding};
@@ -45,58 +50,255 @@
 }
 \draw[flow] (embed) -- (decide);
 \end{tikzpicture}
+
+\medskip
+{\small The program returns the embedding, match score and decision, and can export an explanation map.}
+\note{Packaged as an offline Docker/Podman CLI. Explanation overlays are projected back through the inverse crop and deskew onto the original scan.}
 \end{frame}
 
 \begin{frame}{939 people across four databases}
 \centering
-\begin{tikzpicture}[x=.123\linewidth,y=1cm]
-  % Segment widths are proportional to the exact counts of participants.
-  \fill[fitblue] (0,0) rectangle (4.805,1.1);
-  \fill[fitblue!72] (4.805,0) rectangle (6.407,1.1);
-  \fill[fitblue!53] (6.407,0) rectangle (8,1.1);
-  \node[white,font=\Large\bfseries] at (2.4025,.55) {564};
-  \node[white,font=\Large\bfseries] at (5.606,.55) {188};
-  \node[white,font=\Large\bfseries] at (7.2035,.55) {187};
-  \node[font=\bfseries] at (2.4025,-.36) {Training};
-  \node[font=\bfseries] at (5.606,-.36) {Validation};
-  \node[font=\bfseries] at (7.2035,-.36) {Test};
-  \node[font=\small] at (2.4025,-.77) {10,181 scans};
-  \node[font=\small] at (5.606,-.77) {3,394 scans};
-  \node[font=\small] at (7.2035,-.77) {3,349 scans};
+\ifdefined\realDatabaseScans
+  \includegraphics[width=\linewidth]{../../outputs/presentation/database-formats.pdf}
+  {\scriptsize Validation scans\par}
+\else
+  \includegraphics[width=\linewidth]{database-formats.pdf}
+  {\scriptsize Illustrative scans\par}
+\fi
+
+\smallskip
+{\small \textbf{Deskewed LeeMask} aligns and crops the finger region (ROI) in raw SDUMLA-HMT scans.}
+
+\medskip
+\begin{tikzpicture}[x=.115\linewidth,y=1mm]
+  \fill[fitblue!85!black] (0,0) rectangle (4.805,5);
+  \fill[teal!70!black] (4.805,0) rectangle (6.407,5);
+  \fill[violet!75!black] (6.407,0) rectangle (8,5);
+  \node[white,font=\small] at (2.4025,2.5) {564 train};
+  \node[white,font=\scriptsize] at (5.606,2.5) {188 val};
+  \node[white,font=\scriptsize] at (7.2035,2.5) {187 test};
 \end{tikzpicture}
+
+\smallskip
+{\scriptsize 16,924 scans split by person \textperiodcentered{} 81 runs (3 seeds, 300 epochs, CE + triplet loss, matched-param CNN scratch control)}
+\note{Deskewed LeeMask removes background and finger-holder shortcuts on SDUMLA-HMT and had half the crop-height jitter of zero-shot SlimSAM (1.6 vs. 3.5 px).}
 \end{frame}
 
-% The audit charts are embedded from the frozen study without modifying the archive.
-\visual[trim=0 0 570bp 32bp,clip]{Performance on clean scans}{02_full_data_leaderboard.png}
-\visual{Training data and pretraining}{predtrenovanie.pdf}
-\visual{Resolution and patch size}{04_resolution_and_ablations.png}
-\visual{Two ways to occlude a scan}{occlusion-synthetic.pdf}
-\visual[trim=0 334bp 0 34bp,clip]{Closed-set recognition under occlusion}{05_occlusion_robustness.png}
-\visual[trim=0 0 0 386bp,clip]{Open-set recognition under occlusion}{05_occlusion_robustness.png}
-
-\begin{frame}{Where the models look}
+\begin{frame}{Two ways to occlude a scan}
 \centering
-\includegraphics[width=\linewidth,height=.68\textheight,keepaspectratio]{attention-synthetic.pdf}
+\ifdefined\realScans
+  \includegraphics[width=\linewidth,height=.63\textheight,keepaspectratio]{okluzia-ukazka.pdf}
+\else
+  \includegraphics[width=\linewidth,height=.63\textheight,keepaspectratio]{occlusion-synthetic.pdf}
+\fi
 
-{\scriptsize Synthetic scan and ImageNet weights}
+\medskip
+{\small We cover 10\%, 25\%, 40\% or 60\% of the scan with one block or five scattered rectangles.}
 \end{frame}
 
-\visual{Testing the explanation maps}{06_explanation_deletion.png}
-\visual{Rejecting unknown fingers}{open-set-fmr-tradeoff.pdf}
+\begin{frame}{ImageNet helps DeiT most at 25\% of training subjects}
+\centering
+\includegraphics[width=\linewidth,height=.63\textheight,keepaspectratio]{training-data.pdf}
 
-\begin{frame}{Three practical choices}
+{\scriptsize Held-out test, mean over three seeds and four databases. 224 px, $d=256$.}
+
+\smallskip
+\textbf{DeiT gains 25.8 pp at 25\%.} SHViT scores higher from scratch at all three sizes.
+\note{Highlight the SHViT paradox: trained from scratch it reaches 96.39\% at full data, beating both the size-matched CNN (93.00\%) and its own ImageNet fine-tuned version (95.30\%).}
+\end{frame}
+
+\begin{frame}{What matters on clean scans?}
 \centering
 \begin{tikzpicture}[
-  node distance=4mm,
-  choice/.style={rounded corners=3pt,align=center,text width=37mm,
-      minimum height=30mm,inner sep=2mm,fill=fitblue!10,draw=fitblue!65}
+  x=.94\linewidth, y=1mm,
+  title/.style={anchor=north west, inner sep=0pt, font=\normalsize\bfseries},
+  detail/.style={anchor=north west, inner sep=0pt, font=\small},
+  result/.style={anchor=east, inner sep=0pt, font=\Large\bfseries, text=fitdark}
 ]
-  \node[choice] (cnn) {\textbf{ConvNeXt-Femto}\\[2mm]
-      \Large 3.92 ms\\[1mm]\small Clean scans};
-  \node[choice,right=of cnn] (vit) {\textbf{DeiT-Tiny}\\[2mm]
-      \Large 56.2\% Rank-1\\[1mm]\small 40\% block coverage};
-  \node[choice,right=of vit] (shvit) {\textbf{SHViT-S1}\\[2mm]
-      \Large 96.39\% Rank-1\\[1mm]\small Trained from scratch};
+\node[title] at (0,0) {ConvNeXt and wider DeiT tie};
+\node[detail] at (0,-6) {Rank-1 on clean scans ($d=512$ for DeiT)};
+\node[result] at (1,-5) {$\approx$97.4\%};
+\draw[fitblue!30] (0,-14) -- (1,-14);
+
+\node[title] at (0,-19) {A stricter threshold rejects more unknowns};
+\node[detail] at (0,-25) {Unknown acceptance at 1\% and 0.1\% val FMR targets};
+\node[result] at (1,-24) {$\approx$36\% $\to$ 3\%};
+\draw[fitblue!30] (0,-33) -- (1,-33);
+
+\node[title] at (0,-38) {Smaller patches hurt DeiT};
+\node[detail] at (0,-44) {Rank-1 change with $8\times8$ patches at 224 px};
+\node[result] at (1,-43) {$-$11.4 pp};
 \end{tikzpicture}
+
+\medskip
+{\scriptsize Held-out test, ImageNet fine-tuning, all training subjects (224 px, $d=256$ unless noted).}
+\note{On clean scans, ConvNeXt reaches 97.41\% Rank-1, DeiT at $d=512$ reaches 97.36\%, and SHViT reaches 95.30\%. Both leaders reach 1.5\% EER. DeiT gains 2.1 pp from $d=128$ to $512$ at equal GPU speed.
+
+With a validation FMR target of 0.1\%, the unknown acceptance rate is 3.0--3.1\% and known identification falls from about 97\% to 90.4--91.7\%. Thresholds stay fixed on test. With about 60 enrolled fingers, $\mathsf{FPIR}\approx 1-(1-\mathsf{FMR})^N$.
+
+Increasing resolution from 224 to 288 px lifts SHViT from 95.3\% to 96.7\% with little change for ConvNeXt and DeiT. At 224 px, smaller DeiT patches increase token count from 196 to 784 and reduce Rank-1 to 85.15\%.}
+\end{frame}
+
+\begin{frame}{DeiT leads as occlusion increases}
+\centering
+\includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{occlusion-results.pdf}
+
+{\scriptsize Held-out test, ImageNet fine-tuning, all training subjects, 224 px, $d=256$}
+
+\smallskip
+{\small At 60\% block coverage, \textbf{DeiT vs.\ ConvNeXt}\\
+Rank-1 \textbf{28.4\% vs.\ 12.8\%} ($2.2\times$) \quad
+Open-set DIR \textbf{17.1\% vs.\ 2.6\%} ($6.6\times$)\\
+{\scriptsize Open-set thresholds stay fixed at the 1\% FMR operating point.}}
+\note{Even a correct top match can be rejected when occlusion pushes its cosine score below the acceptance threshold.}
+\end{frame}
+
+\begin{frame}{Where the models look --- and does it matter?}
+\centering
+\includegraphics[width=.86\linewidth,height=.23\textheight,keepaspectratio]{attention-validation.pdf}
+
+{\scriptsize MMCBNU validation scan with final fine-tuned checkpoints. Orange = higher attention.\par}
+
+\smallskip
+\includegraphics[width=.84\linewidth,height=.43\textheight,keepaspectratio]{attention-deletion.pdf}
+
+{\scriptsize Blurring top 20\% of probe content hurts all three models more than random blur (held-out test, 224 px, $d=256$). Linking regions to vein anatomy requires annotations.}
+\note{We evaluate with blur rather than only zero-fill because sharp zero-fill edges disrupt Conv+BN layers in SHViT and ConvNeXt.}
+\end{frame}
+
+\begin{frame}{Which model should we use?}
+\large
+\begin{itemize}
+  \setlength{\itemsep}{.9em}
+  \item \textbf{ConvNeXt-Femto for clean scans.} Matches top accuracy (97.41\%) and runs fastest on the A40 {\normalsize(4.9M params, 2.87 ms GPU)}.
+  \item \textbf{DeiT-Tiny for occlusion and strict open set.} Matches clean accuracy at $d=512$ {\normalsize(97.36\%, 5.6M, 3.12 ms)} and keeps $6.6\times$ higher open-set DIR at 60\% block coverage.
+  \item \textbf{SHViT-S1 when training from scratch.} Leads at 96.39\% Rank-1, beats the size-matched CNN under occlusion, and uses the fewest FLOPs {\normalsize(6.1M, 0.48 GFLOPs, 5.27 ms fused)}.
+\end{itemize}
+\end{frame}
+
+\begin{frame}[plain]
+\centering
+\usebeamercolor[fg]{frametitle}
+{\LARGE Thank you for your attention}
+\end{frame}
+
+\appendix
+\begin{frame}{Backup: FLOPs vs.\ GPU latency and training memory}
+\centering
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{lrrr}
+  \toprule
+  Fine-tuned model & Params [M] & GFLOPs & A40 extraction [ms] \\
+  \midrule
+  ConvNeXt-Femto & 4.93 & 1.56 & \textbf{2.87} \\
+  DeiT-Tiny & 5.57 & 2.51 & 3.12 \\
+  DeiT-Patch8 & 5.55 & 14.07 & 3.14 \\
+  SHViT-S1 (fused BN) & 6.09 & \textbf{0.48} & 5.27 \\
+  \bottomrule
+\end{tabular}
+
+\medskip
+{\small Batch size 1, FP32, 224 px, $d=256$. Fusing 73 Conv--BatchNorm pairs reduces SHViT GPU time from \textbf{7.21 ms to 5.27 ms} ($-27\%$).}
+
+\smallskip
+{\small Peak training VRAM: \textbf{0.5 GB} for SHViT vs.\ \textbf{4.3 GB} for DeiT-Patch8 ($8.4\times$).}
+\end{frame}
+
+\begin{frame}{Backup: Clean scans, resolution and embedding width}
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lrrrr}
+  \toprule
+  Fine-tuned model & Setting & Rank-1 & EER & FNMR @ 0.1\% \\
+  \midrule
+  ConvNeXt-Femto & 224 px / $d=256$ & \textbf{97.41\%} & \textbf{1.53\%} & 9.09\% \\
+  ConvNeXt-Femto & 288 px / $d=256$ & 97.26\% & 1.68\% & \textbf{7.52\%} \\
+  DeiT-Tiny & 224 px / $d=512$ & \textbf{97.36\%} & \textbf{1.54\%} & 7.68\% \\
+  DeiT-Tiny & 224 px / $d=256$ & 96.53\% & 2.01\% & 10.13\% \\
+  DeiT-Tiny & 224 px / $d=128$ & 95.28\% & 2.28\% & 12.56\% \\
+  DeiT-Tiny & 288 px / $d=256$ & 96.41\% & 1.78\% & 10.00\% \\
+  SHViT-S1 & 224 px / $d=256$ & 95.30\% & 2.10\% & 13.65\% \\
+  SHViT-S1 & 288 px / $d=256$ & \textbf{96.70\%} & 1.65\% & 12.40\% \\
+  DeiT-Patch8 & 224 px / 784 tok. & 85.15\% & 4.78\% & 32.76\% \\
+  \bottomrule
+\end{tabular}
+
+\smallskip
+{\scriptsize Held-out test, all training subjects, mean over three seeds.}
+\end{frame}
+
+\begin{frame}{Backup: Measured test FMR, FNMR and open-set rates}
+\centering
+\small
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{lrrrrr}
+  \toprule
+  & Val target & \multicolumn{2}{c}{Closed-set pairs} & \multicolumn{2}{c}{Open-set probes} \\
+  Fine-tuned model & FMR & FMR & FNMR & DIR & FPIR \\
+  \midrule
+  ConvNeXt-Femto & 1\% & 0.88\% & 2.20\% & 97.19\% & 38.54\% \\
+  & 0.1\% & 0.057\% & 9.09\% & 90.41\% & \textbf{2.98\%} \\
+  DeiT-Tiny ($d=512$) & 1\% & 0.71\% & 2.58\% & 96.99\% & 34.35\% \\
+  & 0.1\% & 0.065\% & 7.68\% & \textbf{91.71\%} & \textbf{3.07\%} \\
+  \bottomrule
+\end{tabular}
+
+\medskip
+{\small \textbf{Why not 0.01\% FMR?} THU-FVFDT has 14,520 impostor calibration pairs --- only 1 allowed false match, far below the ISO \emph{Rule of 30}.}
+\end{frame}
+
+\begin{frame}{Backup: Scratch and mask layout under occlusion}
+\centering
+\textbf{25\% block coverage, training from scratch}
+
+\smallskip
+\renewcommand{\arraystretch}{1.16}
+\begin{tabular}{lrr}
+  \toprule
+  Model & Rank-1 & Open-set DIR \\
+  \midrule
+  SHViT-S1 & \textbf{70.9\%} & \textbf{61.6\%} \\
+  ConvNeXt-Matched & 8.6\% & 1.2\% \\
+  \bottomrule
+\end{tabular}
+
+\bigskip
+\textbf{40\% coverage, ImageNet fine-tuning}
+
+\smallskip
+Switching from a single block to five scattered masks lowers Rank-1\\
+by \textbf{2.5 pp for DeiT} and \textbf{17.2 pp for SHViT}.
+
+\smallskip
+{\scriptsize Held-out test, all training subjects, 224 px, $d=256$. DIR uses the 1\% FMR target.}
+\end{frame}
+
+\begin{frame}{Backup: Validation--test parity across databases}
+\begin{columns}[c,onlytextwidth]
+  \column{.56\textwidth}
+  \centering
+  \includegraphics[width=\linewidth,height=.70\textheight,keepaspectratio]{val-test-parity.pdf}
+  \column{.42\textwidth}
+  \small
+  \begin{itemize}
+    \setlength{\itemsep}{.7em}
+    \item \textbf{No overfitting:} all 11 full-data models stay within \textbf{$-$0.65 to $+$0.73 pp} of validation across 81 runs.
+    \item \textbf{MMCBNU} highest (99.5--99.6\%, clean single-session BMPs).
+    \item \textbf{FV-USM} hardest (2+ week cross-session, JPEG, narrow 1:3 crop).
+    \item \textbf{Cross-session leader:} DeiT-Tiny ($d=512$) reaches \textbf{97.66\%} mean Rank-1 across FV-USM and THU.
+  \end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Backup: Methodology checks and deployment}
+\small
+\begin{itemize}
+  \setlength{\itemsep}{.85em}
+  \item \textbf{Blur vs.\ zero-fill deletion:} sharp zero-fill edges disrupt SHViT (random $-54.3$ pp vs.\ high $-27.1$ pp); distribution-friendly blur cleanly verifies all three models.
+  \item \textbf{ROI and training checks:} Deskewed LeeMask beat zero-shot SlimSAM in crop stability (1.6 vs.\ 3.5 px jitter); letterbox padding audit and BF16 for ConvNeXt were locked on validation.
+  \item \textbf{Extra modules in the codebase:} optional two-pass SubViT patch subdivision (refining top 10\% patches) and offline SAM ROI table builder.
+  \item \textbf{Deployment and verification:} offline non-root Docker/Podman inference image, 117 automated tests, and one-shot frozen final test.
+\end{itemize}
 \end{frame}
 \end{document}

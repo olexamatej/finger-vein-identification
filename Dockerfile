@@ -21,7 +21,7 @@ COPY ${PROJECT_DIR}/pyproject.toml ${PROJECT_DIR}/uv.lock ${PROJECT_DIR}/setup.s
 COPY ${PROJECT_DIR}/src/ ./src/
 COPY ${PROJECT_DIR}/scripts/ ./scripts/
 COPY ${PROJECT_DIR}/configs/ ./configs/
-COPY ${PROJECT_DIR}/docs/doku/generate_doc*.py ./docs/doku/
+COPY ${PROJECT_DIR}/docs/ ./docs/
 
 USER 10001:10001
 ENTRYPOINT ["python", "scripts/infer.py"]

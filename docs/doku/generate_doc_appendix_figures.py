@@ -266,6 +266,52 @@ def plot_appendix(closed_occlusion, open_occlusion, primary, strict, output):
         plt.close(figure)
 
 
+def plot_val_test_parity(report, output):
+    rows = {}
+    with (report / "summary.csv").open(encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(source):
+            if row["protocol"] != "closed" or row["database"] != "macro" or row["selector_mode"] != "none":
+                continue
+            key = (row["model"], row["initialization"], float(row["data_fraction"]),
+                   int(row["input_size"]), int(row["embedding_dim"]))
+            rows.setdefault(key, {})[row["split"]] = 100.0 * float(row["rank1_mean"])
+
+    styles = {
+        **{k: (name, color) for k, (name, color, _) in MODELS.items()},
+        "convnext_matched": ("ConvNeXt-Femto", MODELS["convnext_femto"][1]),
+        "deit_patch8": ("DeiT-Tiny", MODELS["deit_tiny"][1]),
+    }
+    figure, axis = plt.subplots(figsize=(4.9, 3.65), layout="constrained")
+    axis.plot((58, 100), (58, 100), "--", color=".55", linewidth=1.0, zorder=1)
+    for (model, init, frac, _, _), splits in sorted(rows.items()):
+        if "val" not in splits or "test" not in splits:
+            continue
+        _, color = styles[model]
+        marker = "o" if init == "imagenet" else "^"
+        size = 46 if frac == 1.0 else 30
+        axis.scatter(splits["val"], splits["test"], color=color, marker=marker, s=size,
+                     edgecolors="white", linewidths=0.5, alpha=0.92, zorder=3)
+    handles = [
+        plt.Line2D([], [], linestyle="--", color=".55", linewidth=1.0, label="Test = Val"),
+        *[plt.Line2D([], [], linestyle="none", marker="o", markersize=6, color=color, label=name)
+          for _, (name, color, _) in MODELS.items()],
+        plt.Line2D([], [], linestyle="none", marker="o", markersize=5.5, color=".35", label="Fine-tuned"),
+        plt.Line2D([], [], linestyle="none", marker="^", markersize=5.5, color=".35", label="From scratch"),
+    ]
+    prettify(axis)
+    axis.set(
+        xlabel="Validation Rank-1 [%]",
+        ylabel="Held-out test Rank-1 [%]",
+        xlim=(58, 100.5),
+        ylim=(58, 100.5),
+        xticks=range(60, 101, 10),
+        yticks=range(60, 101, 10),
+    )
+    axis.legend(handles=handles, loc="lower right", frameon=True, facecolor="white", edgecolor=".85", fontsize=8.5)
+    figure.savefig(output / "val-test-parity.pdf")
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, default=ROOT / "runs/final-roi-study-2026-11-27/report")
@@ -296,6 +342,7 @@ def main():
     if args.appendix:
         closed_occlusion = [r for r in occlusion if r["protocol"] == "closed"]
         plot_appendix(closed_occlusion, open_occlusion, primary, strict, args.output)
+        plot_val_test_parity(args.report, args.output)
     else:
         metrics = [r for r in rows("metrics.csv") if r["protocol"] == "closed" and r["input_size"] == "224"
                    and float(r["data_fraction"]) == 1]

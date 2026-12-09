@@ -16,7 +16,7 @@ from matplotlib.patches import Rectangle
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+ROOT = HERE.parent if HERE.name == "docs" else HERE.parents[1]
 OUTPUT = HERE / "obrazky"
 MODELS = {
     "convnext_femto": ("ConvNeXt-Femto", "#256b70", "s"),
@@ -213,7 +213,7 @@ def plot_dataset_roi(data_root: Path):
 
 
 def synthetic_sample():
-    """Draw the synthetic probe used by the original attention-map example."""
+    """Draw the synthetic probe used in the occlusion illustration."""
     from PIL import Image, ImageDraw, ImageFilter
 
     width, height = 320, 128
@@ -234,6 +234,48 @@ def synthetic_sample():
     rng = np.random.default_rng(42)
     pixels = 40 + (149 + 16 * np.cos(x / 53) - dark) * body + rng.normal(0, 2.3, (height, width))
     return Image.fromarray(np.clip(pixels, 0, 255).astype("uint8"))
+
+
+def plot_validation_attention(probe_path: Path, checkpoints: list[Path], output: Path):
+    """Render attention from the final models on one held-out validation ROI."""
+    from PIL import Image
+    import torch
+
+    sys.path.insert(0, str(ROOT))
+    from src.checkpoints import load_model
+    from src.explain import attention_maps, save_overlay
+    from src.preprocessing import prepare_image
+
+    with Image.open(probe_path) as image:
+        probe = image.convert("L")
+    figure, axes = plt.subplots(1, 3, figsize=(7.2, 1.25))
+    axes[0].imshow(np.asarray(probe), cmap="gray", vmin=0, vmax=255)
+    axes[0].set_title("MMCBNU validation probe", loc="left", fontsize=8.5, pad=4)
+
+    models = [
+        ("deit_tiny", "DeiT-Tiny · CLS rollout"),
+        ("shvit_s1", "SHViT-S1 · incoming attention"),
+    ]
+    with TemporaryDirectory() as temporary:
+        for axis, (name, title), checkpoint in zip(axes[1:], models, checkpoints, strict=True):
+            model, _ = load_model(checkpoint, device="cpu")
+            if model.model_name != name:
+                raise ValueError(f"Expected a {name} checkpoint, got {model.model_name}: {checkpoint}")
+            tensor, mask, geometry = prepare_image(probe, model.preprocessing, view="ROIs")
+            _, maps, _ = attention_maps(model, tensor[None], content_masks=mask[None])
+            if not torch.isfinite(maps).all() or maps.amax() <= maps.amin():
+                raise ValueError(f"Invalid attention map for {name}")
+            overlay_path = Path(temporary) / f"{name}.png"
+            save_overlay(probe_path, maps[0], mask, geometry, overlay_path)
+            with Image.open(overlay_path) as overlay:
+                axis.imshow(np.asarray(overlay))
+            axis.set_title(title, loc="left", fontsize=8.5, pad=4)
+
+    for axis in axes:
+        axis.set_axis_off()
+    figure.subplots_adjust(left=0.008, right=0.992, bottom=0.05, top=0.80, wspace=0.075)
+    figure.savefig(output, dpi=188)
+    plt.close(figure)
 
 
 def plot_occlusion_examples(image, output: Path):
@@ -356,9 +398,11 @@ def main():
     parser.add_argument("--report", type=Path, default=ROOT / "runs/final-roi-study-2026-11-27/report")
     parser.add_argument("--pretraining-only", action="store_true", help="regenerate only the training-set-size figure")
     parser.add_argument("--data-root", type=Path, default=ROOT / "datasets/prepared")
-    parser.add_argument("--maps", action="store_true", help="regenerate attention/attribution maps")
+    parser.add_argument("--maps", action="store_true", help="regenerate the legacy validation-sample overlays")
     parser.add_argument("--examples", action="store_true", help="regenerate dataset/ROI and occlusion example figures")
     parser.add_argument("--synthetic-occlusion", action="store_true", help="render the synthetic occlusion example only")
+    parser.add_argument("--attention-checkpoints", nargs=2, type=Path, metavar=("DEIT", "SHVIT"),
+                        help="render Figure 4 from the two final best.pt checkpoints and an MMCBNU validation probe")
     parser.add_argument("--all", action="store_true", help="regenerate all figures")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
@@ -366,6 +410,11 @@ def main():
     if args.synthetic_occlusion:
         plot_occlusion_examples(synthetic_sample(), OUTPUT / "occlusion-synthetic.pdf")
         return
+    if args.attention_checkpoints:
+        plot_validation_attention(args.data_root / SAMPLE_PATHS["mmcbnu"], args.attention_checkpoints,
+                                  OUTPUT / "attention-validation.pdf")
+        if not args.all:
+            return
     plot_data(read_report(args.report / "metrics.csv"))
     if args.pretraining_only:
         return

@@ -3,6 +3,7 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 login=xolexa03
+max_bytes=20000000
 
 if (( $# > 1 )) || [[ ${1:-} == --help ]]; then
     printf 'Usage: bash make_zip.sh [path/to/prezentace.pdf]\nDefault presentation: docs/prezentace/prezentace.pdf\n'
@@ -36,7 +37,7 @@ stage=$(mktemp -d "$root/.submission.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 package="$stage/$login"
 project="$package/src"
-mkdir -p "$project"/{src,scripts,configs,docs/doku}
+mkdir -p "$project"/{src,scripts,configs,docs}
 cp -- "$root/README.md" "$root/requirements.txt" "$package/"
 cp -- "$root/Dockerfile" "$root/.dockerignore" "$package/"
 cp -- "$doc" "$package/doc.pdf"
@@ -50,7 +51,7 @@ cp -- "$root"/scripts/*.py "$project/scripts/"
     find configs -type f -name '*.yaml' -exec cp --parents -- {} "$project/" \;
 )
 cp -- "$root/docs/doku/generate_doc_figures.py" \
-    "$root/docs/doku/generate_doc_appendix_figures.py" "$project/docs/doku/"
+    "$root/docs/doku/generate_doc_appendix_figures.py" "$project/docs/"
 
 report=runs/final-roi-study-2026-11-27/report
 mkdir -p "$project/$report"
@@ -64,8 +65,8 @@ done
     unzip -tq "$login.zip" >/dev/null
 )
 size=$(wc -c < "$stage/$login.zip")
-if (( size > 10000000 )); then
-    printf 'ZIP has %s bytes. The limit is 10000000 bytes.\n' "$size" >&2
+if (( size > max_bytes )); then
+    printf 'ZIP has %s bytes. The limit is %s bytes.\n' "$size" "$max_bytes" >&2
     exit 1
 fi
 mv -- "$stage/$login.zip" "$root/$login.zip"
