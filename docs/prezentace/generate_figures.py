@@ -12,7 +12,18 @@ REPORT = ROOT / "runs/final-roi-study-2026-11-27/report"
 
 sys.path.insert(0, str(HERE.parent / "doku"))
 from generate_doc_appendix_figures import plot_val_test_parity
-from generate_doc_figures import MODELS, SAMPLE_PATHS, plt, prettify, read_report, seed_values, synthetic_sample
+from generate_doc_figures import (
+    MODELS,
+    SAMPLE_PATHS,
+    _tensor_to_display,
+    plt,
+    prettify,
+    read_report,
+    seed_values,
+    synthetic_sample,
+)
+from matplotlib.patches import Rectangle
+import numpy as np
 from PIL import Image
 
 
@@ -117,6 +128,75 @@ def plot_occlusion(metrics, rows, output):
     plt.close(figure)
 
 
+def plot_occlusion_slide(metrics, rows, output):
+    """Combined 2x2 occlusion figure: mask examples aligned directly above the matching curves."""
+    sys.path.insert(0, str(ROOT))
+    from src.config import load_config
+    from src.occlusion import RectangleOcclusion
+    from src.preprocessing import prepare_image, resolve_preprocessing
+
+    cfg = load_config(ROOT / "configs/experiments/deit_tiny.yaml")
+    prep = resolve_preprocessing(cfg["model"], cfg["preprocessing"])
+    clean_tensor, mask, geom = prepare_image(synthetic_sample(), prep, view="ROIs")
+    left, top, _, _ = geom["padding_ltrb"]
+    rw, rh = geom["resized_size"]
+    y0 = max(0, top - 12)
+    y1 = min(mask.shape[1], top + rh + 12)
+
+    coverage = (10, 25, 40, 60)
+    figure, axes = plt.subplots(
+        2, 2, figsize=(9.2, 4.45),
+        gridspec_kw={"height_ratios": [0.95, 2.15]},
+        layout="constrained",
+    )
+
+    specs = (
+        ("block", "One block (40% example)", RectangleOcclusion(40.0, 1, seed=42)),
+        ("scattered", "Five scattered rectangles (40% example)", RectangleOcclusion(40.0, 5, seed=42)),
+    )
+    for col, (kind, title, occ) in enumerate(specs):
+        ax_img = axes[0, col]
+        t = clean_tensor.clone()
+        occ.apply(t, mask, geom, "paper-occlusion-demo", placement=0)
+        occluded = ((t.abs().sum(dim=0) == 0) & mask[0]).numpy()
+        disp = _tensor_to_display(t, prep)
+        rgb = np.stack([disp, disp, disp], axis=-1)
+        rgb[~mask[0].numpy()] = np.array([0.13, 0.16, 0.20])
+        rgb[occluded] = np.array([0.82, 0.36, 0.20])
+        ax_img.imshow(rgb[y0:y1, :])
+        ax_img.add_patch(
+            Rectangle((left, top - y0), rw, rh, fill=False,
+                      edgecolor="#4ba3a8", linestyle="--", linewidth=1.1)
+        )
+        ax_img.set_title(title, fontsize=10, pad=5)
+        ax_img.set_xticks([])
+        ax_img.set_yticks([])
+
+        ax_plot = axes[1, col]
+        for model, (name, color, marker) in MODELS.items():
+            clean = mean(seed_values([r for r in metrics if r["model"] == model
+                                      and r["initialization"] == "imagenet"
+                                      and float(r["data_fraction"]) == 1], "rank1"))
+            occluded_vals = [
+                mean(seed_values([r for r in rows if r["model"] == model and r["type"] == kind
+                                  and int(r["percent"]) == percent], "rank1_mean"))
+                for percent in coverage
+            ]
+            ax_plot.plot((0, *coverage), (clean, *occluded_vals),
+                         color=color, marker=marker, label=name)
+        prettify(ax_plot)
+        ax_plot.set(xticks=(0, *coverage), ylim=(0, 103))
+        if col == 1:
+            ax_plot.set_yticklabels([])
+
+    axes[1, 0].set_ylabel("Closed-set Rank-1 [%]")
+    figure.supxlabel("Probe content occluded [%]")
+    handles, labels = axes[1, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="outside upper center", ncol=3, frameon=False, fontsize=10)
+    figure.savefig(output / "occlusion-slide.pdf", dpi=220)
+    plt.close(figure)
+
+
 def plot_deletion(rows, output):
     figure, axis = plt.subplots(figsize=(8, 2.8), layout="constrained")
     for region, label, offset, color in (
@@ -140,6 +220,134 @@ def plot_deletion(rows, output):
     plt.close(figure)
 
 
+def load_macro_summary(report, name, protocol, target_fmr=None):
+    rows = {}
+    with (report / name).open(encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(source):
+            if (row["split"] != "test" or row["database"] != "macro"
+                    or row["protocol"] != protocol or row["selector_mode"] != "none"):
+                continue
+            if target_fmr is not None and abs(float(row["target_fmr"]) - target_fmr) > 1e-9:
+                continue
+            key = (row["model"], row["initialization"], float(row["data_fraction"]),
+                   row["input_size"], row["embedding_dim"])
+            rows[key] = row
+    return rows
+
+
+def plot_tokenization_width(report, output):
+    closed = load_macro_summary(report, "summary.csv", "closed")
+    strict = load_macro_summary(report, "operating-points-summary.csv", "closed", target_fmr=0.001)
+
+    figure, (ax_tok, ax_dim) = plt.subplots(
+        1, 2, figsize=(9.4, 3.45), gridspec_kw={"width_ratios": [1.35, 1.0]}, layout="constrained"
+    )
+
+    # Left panel: Resolution (224 vs 288 px) and patch size (16x16 vs 8x8)
+    tok_items = [
+        ("convnext_femto", "224", "ConvNeXt · 224 px", "#256b70", 0.92, None),
+        ("convnext_femto", "288", "ConvNeXt · 288 px", "#256b70", 0.55, None),
+        ("shvit_s1", "224", "SHViT-S1 · 224 px", "#55458b", 0.92, None),
+        ("shvit_s1", "288", "SHViT-S1 · 288 px", "#55458b", 0.55, "+1.4 pp"),
+        ("deit_tiny", "224", "DeiT · 224 px (16×16)", "#b94a24", 0.92, None),
+        ("deit_tiny", "288", "DeiT · 288 px (16×16)", "#b94a24", 0.55, None),
+        ("deit_patch8", "224", "DeiT · 224 px (8×8)", "#b94a24", 0.32, "−11.4 pp"),
+    ]
+    y_pos = list(range(len(tok_items)))[::-1]
+    vals = [100 * float(closed[(m, "imagenet", 1.0, px, "256")]["rank1_mean"]) for m, px, *_ in tok_items]
+    for y, (m, px, label, color, alpha, note), val in zip(y_pos, tok_items, vals):
+        hatch = "///" if m == "deit_patch8" else None
+        ax_tok.barh(y, val, height=0.62, color=color, alpha=alpha,
+                    edgecolor=color if hatch else "none", hatch=hatch)
+        text = f"{val:.1f}%" + (f" ({note})" if note else "")
+        weight = "bold" if note else "normal"
+        ax_tok.text(val + 0.4, y, text, va="center", ha="left", fontsize=8.5, fontweight=weight)
+
+    ax_tok.spines[["top", "right"]].set_visible(False)
+    ax_tok.grid(axis="x", alpha=0.24, linewidth=0.6)
+    ax_tok.set_axisbelow(True)
+    ax_tok.set(
+        title="Input tokenization (d = 256)",
+        yticks=y_pos,
+        yticklabels=[item[2] for item in tok_items],
+        xlabel="Closed-set Rank-1 [%]",
+        xlim=(78, 106.0),
+    )
+
+    # Right panel: Embedding width on DeiT-Tiny (224 px)
+    dims = ("128", "256", "512")
+    rank1s = [100 * float(closed[("deit_tiny", "imagenet", 1.0, "224", d)]["rank1_mean"]) for d in dims]
+    fnmrs = [100 * float(strict[("deit_tiny", "imagenet", 1.0, "224", d)]["fnmr_mean"]) for d in dims]
+    alphas = (0.48, 0.72, 0.96)
+    bars = ax_dim.bar(range(len(dims)), rank1s, width=0.56, color="#b94a24")
+    for bar, alpha in zip(bars, alphas):
+        bar.set_alpha(alpha)
+    for idx, r1 in enumerate(rank1s):
+        ax_dim.text(idx, r1 + 0.16, f"{r1:.2f}%", ha="center", va="bottom",
+                    fontsize=9, fontweight="bold" if idx == 2 else "normal")
+
+    prettify(ax_dim)
+    ax_dim.set(
+        title="Embedding width (DeiT, 224 px)",
+        xticks=range(len(dims)),
+        xticklabels=[f"d = {d}\nFNMR {fnmr:.1f}%" for d, fnmr in zip(dims, fnmrs)],
+        ylabel="Closed-set Rank-1 [%]",
+        ylim=(92, 99.0),
+    )
+    ax_dim.set_xlabel("Width & strict FNMR (@ 0.1% FMR)", fontsize=8.5)
+
+    figure.savefig(output / "tokenization-width.pdf")
+    plt.close(figure)
+
+
+def plot_open_set_operating(report, output):
+    primary = load_macro_summary(report, "summary.csv", "open")
+    strict = load_macro_summary(report, "operating-points-summary.csv", "open", target_fmr=0.001)
+
+    figure, ax = plt.subplots(figsize=(9.0, 2.55), layout="constrained")
+    configs = (
+        ("convnext_femto", "256", "ConvNeXt-Femto (d = 256)", "#256b70"),
+        ("deit_tiny", "512", "DeiT-Tiny (d = 512)", "#b94a24"),
+    )
+    for model, dim, label, color in configs:
+        key = (model, "imagenet", 1.0, "224", dim)
+        p1 = (100 * float(primary[key]["fpir_mean"]), 100 * float(primary[key]["dir_mean"]))
+        p2 = (100 * float(strict[key]["fpir_mean"]), 100 * float(strict[key]["dir_mean"]))
+        ax.annotate(
+            "", xy=p2, xytext=p1,
+            arrowprops={"arrowstyle": "-|>", "color": color, "lw": 2.1, "shrinkA": 6, "shrinkB": 6},
+        )
+        ax.scatter(*p1, color=color, marker="o", s=65, zorder=4, label=label)
+        ax.scatter(*p2, color=color, marker="D", s=65, zorder=4)
+        if model == "deit_tiny":
+            ax.text(p1[0] - 0.9, p1[1] + 0.55, f"{p1[1]:.1f}% DIR · {p1[0]:.1f}% FPIR",
+                    ha="right", va="bottom", fontsize=8.3, color=color, fontweight="bold")
+            ax.text(p2[0] + 0.2, p2[1] + 1.45, f"{p2[1]:.1f}% DIR · {p2[0]:.1f}% FPIR",
+                    ha="left", va="bottom", fontsize=8.3, color=color, fontweight="bold")
+        else:
+            ax.text(p1[0] - 0.2, p1[1] - 0.9, f"{p1[1]:.1f}% DIR · {p1[0]:.1f}% FPIR",
+                    ha="center", va="top", fontsize=8.3, color=color, fontweight="bold")
+            ax.text(p2[0] + 0.4, p2[1] - 0.95, f"{p2[1]:.1f}% DIR · {p2[0]:.1f}% FPIR",
+                    ha="left", va="top", fontsize=8.3, color=color, fontweight="bold")
+
+    ax.text(36.5, 99.65, "1% val FMR target (circles)", ha="center", va="top",
+            fontsize=8.3, color=".3")
+    ax.text(2.4, 97.8, "0.1% val FMR target\n(diamonds, strict open-set)", ha="left", va="top",
+            fontsize=8.3, color=".3")
+
+    prettify(ax)
+    ax.grid(axis="x", alpha=0.2, linewidth=0.6)
+    ax.set(
+        xlabel="Open-set FPIR — unknown probes accepted [%]",
+        ylabel="Open-set DIR [%]",
+        xlim=(0, 44),
+        ylim=(88.2, 100.3),
+    )
+    ax.legend(loc="lower center", bbox_to_anchor=(0.60, 0.04), ncol=2, frameon=False, fontsize=9)
+    figure.savefig(output / "open-set-operating.pdf")
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, default=REPORT)
@@ -160,7 +368,10 @@ def main():
     metrics = read_report(args.report / "metrics.csv")
     plot_databases(illustrative_scans(), output)
     plot_training(metrics, output)
+    plot_tokenization_width(args.report, output)
+    plot_open_set_operating(args.report, output)
     plot_occlusion(metrics, test_rows(args.report, "occlusion.csv"), output)
+    plot_occlusion_slide(metrics, test_rows(args.report, "occlusion.csv"), output)
     plot_deletion(test_rows(args.report, "explanations.csv"), output)
     plot_val_test_parity(args.report, output)
 
