@@ -376,6 +376,201 @@ def plot_open_set_operating(report, output):
     plt.close(figure)
 
 
+def plot_backup_latency(report, output):
+    """Side-by-side FLOPs vs A40 GPU extraction latency (with unfused BN ghost bar for SHViT)."""
+    lat = {}
+    with (report / "latency-summary.csv").open(encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(source):
+            if (row["initialization"] == "imagenet" and float(row["data_fraction"]) == 1.0
+                    and row["input_size"] == "224" and row["embedding_dim"] == "256"
+                    and row["selector_mode"] == "none"):
+                lat[row["model"]] = row
+
+    items = (
+        ("convnext_femto", "ConvNeXt-Femto\n(4.9M params)", "#256b70", False),
+        ("deit_tiny", "DeiT-Tiny\n(5.6M params)", "#b94a24", False),
+        ("deit_patch8", "DeiT-Patch8\n(5.6M params)", "#b94a24", True),
+        ("shvit_s1", "SHViT-S1\n(6.1M params)", "#55458b", False),
+    )
+    ys = list(range(len(items)))[::-1]
+
+    figure, (ax_fl, ax_ms) = plt.subplots(1, 2, figsize=(9.4, 3.45), sharey=True, layout="constrained")
+    for y, (key, label, color, hatched) in zip(ys, items):
+        row = lat[key]
+        gflops = float(row["forward_flops_mean"]) / 1e9
+        unfused_ms = float(row["median_ms_mean"])
+        fused_ms = float(row["fused_median_ms_mean"]) if row["fused_median_ms_mean"] else unfused_ms
+
+        ax_fl.barh(y, gflops, height=0.56, color=color, alpha=0.45 if hatched else 0.90,
+                   edgecolor=color if hatched else "none", hatch="///" if hatched else None)
+        fl_note = " (4.3 GB VRAM)" if key == "deit_patch8" else (" (0.5 GB VRAM)" if key == "shvit_s1" else "")
+        ax_fl.text(gflops + 0.25, y, f"{gflops:.2f}{fl_note}", va="center", ha="left",
+                   fontsize=8.6, fontweight="bold" if key in ("shvit_s1", "deit_patch8") else "normal")
+
+        if key == "shvit_s1":
+            ax_ms.barh(y, unfused_ms, height=0.56, color=color, alpha=0.22,
+                       edgecolor=color, linestyle="--", linewidth=1.1)
+            ax_ms.barh(y, fused_ms, height=0.56, color=color, alpha=0.90)
+            ax_ms.text(unfused_ms + 0.14, y, f"{fused_ms:.2f} ms\n(was {unfused_ms:.2f}, −27%)",
+                       va="center", ha="left", fontsize=8.1, fontweight="bold", color=color)
+        else:
+            ax_ms.barh(y, fused_ms, height=0.56, color=color, alpha=0.45 if hatched else 0.90,
+                       edgecolor=color if hatched else "none", hatch="///" if hatched else None)
+            ax_ms.text(fused_ms + 0.14, y, f"{fused_ms:.2f} ms", va="center", ha="left",
+                       fontsize=8.6, fontweight="bold" if key == "convnext_femto" else "normal")
+
+    for ax in (ax_fl, ax_ms):
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x", alpha=0.24, linewidth=0.6)
+        ax.set_axisbelow(True)
+
+    ax_fl.set(title="Compute cost [GFLOPs] ↓", yticks=ys, yticklabels=[i[1] for i in items],
+              xlabel="Forward GFLOPs (224 px, batch 1)", xlim=(0, 21.8))
+    ax_ms.set(title="NVIDIA A40 GPU extraction [ms] ↓",
+              xlabel="Median GPU time [ms] (FP32, batch 1)", xlim=(0, 10.6))
+    figure.savefig(output / "backup-latency.pdf")
+    plt.close(figure)
+
+
+def plot_backup_fmr(report, output):
+    """Two-panel strict-threshold backup (0.1% val FMR): test FMR transfer and error rates (FNMR & FPIR)."""
+    closed_strict = load_macro_summary(report, "operating-points-summary.csv", "closed", target_fmr=0.001)
+    open_strict = load_macro_summary(report, "operating-points-summary.csv", "open", target_fmr=0.001)
+
+    models = (
+        (("convnext_femto", "imagenet", 1.0, "224", "256"), "ConvNeXt\n(FT)", "#256b70"),
+        (("deit_tiny", "imagenet", 1.0, "224", "512"), "DeiT d=512\n(FT)", "#b94a24"),
+        (("shvit_s1", "scratch", 1.0, "224", "256"), "SHViT-S1\n(Scratch)", "#55458b"),
+    )
+    xs = list(range(len(models)))
+
+    figure, (ax_fmr, ax_err) = plt.subplots(1, 2, figsize=(9.4, 3.4), layout="constrained")
+
+    # Left panel: Measured test FMR vs 0.1% validation target
+    for i, (key, label, color) in enumerate(models):
+        val = 100 * float(closed_strict[key]["fmr_mean"])
+        bar = ax_fmr.bar(i, val, width=0.52, color=color)
+        ax_fmr.bar_label(bar, fmt="%.3f%%", padding=3, fontsize=8.8, fontweight="bold")
+    ax_fmr.axhline(0.10, color="#c93b2b", linestyle="--", linewidth=1.6)
+    ax_fmr.text(2.42, 0.103, "0.10% val target", ha="right", va="bottom",
+                fontsize=8.5, fontweight="bold", color="#c93b2b")
+    prettify(ax_fmr)
+    ax_fmr.set(
+        title="Threshold transfer: test FMR (↓)",
+        xticks=xs, xticklabels=[m[1] for m in models],
+        ylabel="Measured test FMR [%]",
+        ylim=(0, 0.125),
+    )
+
+    # Right panel: Error rates at 0.1% val FMR (FNMR vs FPIR, both lower is better)
+    for i, (key, label, color) in enumerate(models):
+        fnmr = 100 * float(closed_strict[key]["fnmr_mean"])
+        fpir = 100 * float(open_strict[key]["fpir_mean"])
+        b1 = ax_err.bar(i - 0.19, fnmr, width=0.35, color=color,
+                        label="Missed genuine pairs (FNMR)" if i == 0 else None)
+        b2 = ax_err.bar(i + 0.19, fpir, width=0.35, color="#c93b2b", alpha=0.82,
+                        label="Strangers accepted (FPIR)" if i == 0 else None)
+        ax_err.bar_label(b1, fmt="%.1f%%", padding=2, fontsize=8.5, fontweight="bold")
+        ax_err.bar_label(b2, fmt="%.1f%%", padding=2, fontsize=8.5, fontweight="bold", color="#a62c22")
+
+    prettify(ax_err)
+    ax_err.set(
+        title="Errors at strict 0.1% FMR (↓ lower is better)",
+        xticks=xs, xticklabels=[m[1] for m in models],
+        ylabel="Error rate [%]",
+        ylim=(0, 13.0),
+    )
+    leg = ax_err.legend(loc="upper right", frameon=False, fontsize=8.2)
+    leg.get_patches()[0].set_facecolor(".35")
+
+    figure.savefig(output / "backup-fmr.pdf")
+    plt.close(figure)
+
+
+def plot_backup_occlusion_extra(report, output):
+    """Two-panel occlusion backup: Scratch @ 25% block and FT 1-block vs 5-scattered @ 40%."""
+    with (report / "occlusion.csv").open(encoding="utf-8", newline="") as source:
+        rows = [
+            r for r in csv.DictReader(source)
+            if r["split"] == "test" and r["database"] == "macro"
+            and r["selector_mode"] == "none" and float(r["data_fraction"]) == 1.0
+            and r["input_size"] == "224" and r["embedding_dim"] == "256"
+        ]
+
+    figure, (ax_scr, ax_lay) = plt.subplots(1, 2, figsize=(9.4, 3.45), layout="constrained")
+
+    # Left panel: Training from scratch @ 25% block (Closed Rank-1 & Open DIR)
+    scr_models = (
+        ("shvit_s1", "SHViT-S1", "#55458b"),
+        ("deit_tiny", "DeiT-Tiny", "#b94a24"),
+        ("convnext_matched", "ConvNeXt-\nMatched", "#525a63"),
+    )
+    xs = list(range(len(scr_models)))
+    for i, (m, label, color) in enumerate(scr_models):
+        r1 = mean(seed_values([r for r in rows if r["model"] == m and r["initialization"] == "scratch"
+                               and r["protocol"] == "closed" and r["type"] == "block"
+                               and int(r["percent"]) == 25], "rank1_mean"))
+        d1 = mean(seed_values([r for r in rows if r["model"] == m and r["initialization"] == "scratch"
+                               and r["protocol"] == "open" and r["type"] == "block"
+                               and int(r["percent"]) == 25], "dir_mean"))
+        b1 = ax_scr.bar(i - 0.19, r1, width=0.35, color=color,
+                        label="Closed-set (Rank-1)" if i == 0 else None)
+        b2 = ax_scr.bar(i + 0.19, d1, width=0.35, color=color, alpha=0.38, edgecolor=color, hatch="///",
+                        label="Open-set (DIR)" if i == 0 else None)
+        ax_scr.bar_label(b1, fmt="%.1f%%", padding=2, fontsize=8.4, fontweight="bold")
+        ax_scr.bar_label(b2, fmt="%.1f%%", padding=2, fontsize=8.2)
+
+    prettify(ax_scr)
+    ax_scr.set(
+        title="Training from scratch · 25% block",
+        xticks=xs, xticklabels=[m[1] for m in scr_models],
+        ylabel="Accuracy [%]",
+        ylim=(0, 84),
+    )
+    leg = ax_scr.legend(loc="upper right", frameon=False, fontsize=8.2)
+    for patch in leg.get_patches():
+        patch.set_facecolor(".35")
+        patch.set_edgecolor(".35")
+
+    # Right panel: FT @ 40% covered — simple grouped bars: 1 big block vs 5 scattered pieces
+    ft_models = (
+        ("deit_tiny", "DeiT-Tiny", "#b94a24"),
+        ("convnext_femto", "ConvNeXt-\nFemto", "#256b70"),
+        ("shvit_s1", "SHViT-S1", "#55458b"),
+    )
+    for i, (m, label, color) in enumerate(ft_models):
+        blk = mean(seed_values([r for r in rows if r["model"] == m and r["initialization"] == "imagenet"
+                                and r["protocol"] == "closed" and r["type"] == "block"
+                                and int(r["percent"]) == 40], "rank1_mean"))
+        sct = mean(seed_values([r for r in rows if r["model"] == m and r["initialization"] == "imagenet"
+                                and r["protocol"] == "closed" and r["type"] == "scattered"
+                                and int(r["percent"]) == 40], "rank1_mean"))
+        b1 = ax_lay.bar(i - 0.19, blk, width=0.35, color=color,
+                        label="1 big block" if i == 0 else None)
+        b2 = ax_lay.bar(i + 0.19, sct, width=0.35, color=color, alpha=0.38, edgecolor=color, hatch="///",
+                        label="5 scattered pieces" if i == 0 else None)
+        ax_lay.bar_label(b1, fmt="%.1f%%", padding=2, fontsize=8.3)
+        ax_lay.bar_label(b2, fmt="%.1f%%", padding=2, fontsize=8.3)
+        drop = sct - blk
+        ax_lay.text(i, max(blk, sct) + 6.5, f"−{abs(drop):.1f} pp", ha="center", va="bottom",
+                    fontsize=9.2, fontweight="bold", color=color)
+
+    prettify(ax_lay)
+    ax_lay.set(
+        title="Same 40% area: 1 block vs. 5 pieces (FT)",
+        xticks=xs, xticklabels=[m[1] for m in ft_models],
+        ylabel="Closed-set Rank-1 [%]",
+        ylim=(0, 72),
+    )
+    leg2 = ax_lay.legend(loc="upper right", frameon=False, fontsize=8.2)
+    for patch in leg2.get_patches():
+        patch.set_facecolor(".35")
+        patch.set_edgecolor(".35")
+
+    figure.savefig(output / "backup-occlusion-extra.pdf")
+    plt.close(figure)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, default=REPORT)
@@ -401,6 +596,9 @@ def main():
     plot_occlusion(metrics, test_rows(args.report, "occlusion.csv"), output)
     plot_occlusion_slide(metrics, test_rows(args.report, "occlusion.csv"), output)
     plot_deletion(test_rows(args.report, "explanations.csv"), output)
+    plot_backup_latency(args.report, output)
+    plot_backup_fmr(args.report, output)
+    plot_backup_occlusion_extra(args.report, output)
     plot_val_test_parity(args.report, output)
 
 

@@ -27,23 +27,25 @@
 \begin{frame}{Datasets \& setup}
 \centering
 \ifdefined\realDatabaseScans
-  \includegraphics[width=.96\linewidth,height=.34\textheight,keepaspectratio]{../../outputs/presentation/database-formats.pdf}
+  \includegraphics[width=.96\linewidth,height=.33\textheight,keepaspectratio]{../../outputs/presentation/database-formats.pdf}
 \else
-  \includegraphics[width=.96\linewidth,height=.34\textheight,keepaspectratio]{database-formats.pdf}
+  \includegraphics[width=.96\linewidth,height=.33\textheight,keepaspectratio]{database-formats.pdf}
 \fi
 
 \smallskip
+\definecolor{cDeit}{HTML}{B94A24}
+\definecolor{cShvit}{HTML}{55458B}
+\definecolor{cCnx}{HTML}{256B70}
 \begin{tikzpicture}[
-  node distance=2.5mm,
-  flow/.style={-{Latex},thick,draw=fitblue},
-  stage/.style={draw=fitblue,fill=fitblue!8,rounded corners=2pt,
-                align=center,font=\scriptsize,inner xsep=4pt,inner ysep=3.5pt}
+  card/.style={rounded corners=2pt,thick,align=center,font=\scriptsize,
+               text width=36mm,inner ysep=4pt,inner xsep=4pt}
 ]
-\node[stage] (prep) {Deskewed LeeMask + pad};
-\node[stage,right=of prep] (models) {\textbf{DeiT-Tiny} $\cdot$ \textbf{SHViT-S1} $\cdot$ \textbf{ConvNeXt-Femto}};
-\node[stage,right=of models] (out) {L2 embed $\to$ match / unknown};
-\draw[flow] (prep) -- (models);
-\draw[flow] (models) -- (out);
+\node[card,draw=cDeit,fill=cDeit!7] (deit) at (0,0)
+  {\textbf{\textcolor{cDeit}{DeiT-Tiny}}\\Pure ViT \textperiodcentered{} 5.6M params};
+\node[card,draw=cShvit,fill=cShvit!7] (shvit) at (4.35,0)
+  {\textbf{\textcolor{cShvit}{SHViT-S1}}\\Hybrid ViT \textperiodcentered{} 6.1M params};
+\node[card,draw=cCnx,fill=cCnx!7] (cnx) at (8.70,0)
+  {\textbf{\textcolor{cCnx}{ConvNeXt-Femto}}\\CNN baseline \textperiodcentered{} 4.9M params};
 \end{tikzpicture}
 
 \medskip
@@ -57,7 +59,7 @@
 \end{tikzpicture}
 
 \smallskip
-{\scriptsize 939 people (16,924 scans) split by person \textperiodcentered{} 81 runs (3 seeds, CE + triplet loss, ConvNeXt-Matched control)}
+{\scriptsize 939 people (16,924 scans) \textperiodcentered{} Deskewed LeeMask ROI \textperiodcentered{} L2 embedding (CE + triplet, 81 runs, ConvNeXt-Matched 5.8M)}
 \note{Four databases (cross-session FV-USM & THU), strict person-disjoint 60/20/20 split, Deskewed LeeMask removes SDUMLA holder shortcuts (1.6 vs. 3.5 px jitter vs. SlimSAM). CLI/Docker returns embedding, decision/score, and attention overlay.}
 \end{frame}
 
@@ -81,7 +83,7 @@
 
 \begin{frame}{Clean scans \& open-set threshold}
 \centering
-{\footnotesize \textbf{Closed-set tie:} ConvNeXt-Femto and DeiT-Tiny ($d{=}512$) both reach \textbf{97.4\% Rank-1} on clean scans.}
+{\footnotesize \textbf{Top-2 closed-set models} (ConvNeXt \& DeiT $d{=}512$, both \textbf{97.4\%}) tested in \textbf{open-set}:}
 
 \smallskip
 \includegraphics[width=\linewidth,height=.66\textheight,keepaspectratio]{open-set-operating.pdf}
@@ -93,7 +95,10 @@
 
 \begin{frame}{Occlusion robustness}
 \centering
-\includegraphics[width=\linewidth,height=.76\textheight,keepaspectratio]{occlusion-slide.pdf}
+{\footnotesize \textbf{Two occlusion types} (10--60\% of finger): \textbf{1 big block} (left) vs.\ \textbf{5 scattered patches} (right).}
+
+\smallskip
+\includegraphics[width=\linewidth,height=.70\textheight,keepaspectratio]{occlusion-slide.pdf}
 
 \smallskip
 {\footnotesize 60\% block (DeiT vs.\ ConvNeXt): \textbf{2.2$\times$ Rank-1} (28.4 vs.\ 12.8\%) \textperiodcentered{} \textbf{6.6$\times$ open-set DIR} (17.1 vs.\ 2.6\%).}
@@ -133,23 +138,10 @@
 \appendix
 \begin{frame}{Backup: FLOPs vs.\ GPU latency and training memory}
 \centering
-\renewcommand{\arraystretch}{1.24}
-\begin{tabular}{lrrr}
-  \toprule
-  Fine-tuned model & Params [M] & GFLOPs & A40 extraction [ms] \\
-  \midrule
-  ConvNeXt-Femto & 4.93 & 1.56 & \textbf{2.87} \\
-  DeiT-Tiny & 5.57 & 2.51 & 3.12 \\
-  DeiT-Patch8 & 5.55 & 14.07 & 3.14 \\
-  SHViT-S1 (fused BN) & 6.09 & \textbf{0.48} & 5.27 \\
-  \bottomrule
-\end{tabular}
-
-\medskip
-{\small Batch size 1, FP32, 224 px, $d=256$. Fusing 73 Conv--BatchNorm pairs reduces SHViT GPU time from \textbf{7.21 ms to 5.27 ms} ($-27\%$).}
+\includegraphics[width=\linewidth,height=.72\textheight,keepaspectratio]{backup-latency.pdf}
 
 \smallskip
-{\small Peak training VRAM: \textbf{0.5 GB} for SHViT vs.\ \textbf{4.3 GB} for DeiT-Patch8 ($8.4\times$).}
+{\footnotesize Fusing 73 Conv--BN pairs cuts SHViT GPU time by \textbf{27\%} (7.21 $\to$ 5.27 ms); low FLOPs $\neq$ low batch-1 GPU latency.}
 \end{frame}
 
 \begin{frame}{Backup: Clean scans, resolution and embedding width}
@@ -176,52 +168,20 @@
 {\scriptsize Held-out test, all training subjects, mean over three seeds.}
 \end{frame}
 
-\begin{frame}{Backup: FMR calibration \& Rule of 30}
+\begin{frame}{Backup: Strict threshold (0.1\% val FMR)}
 \centering
-\small
-\renewcommand{\arraystretch}{1.20}
-\begin{tabular}{lrrrrr}
-  \toprule
-  & Val target & \multicolumn{2}{c}{Closed-set pairs} & \multicolumn{2}{c}{Open-set probes} \\
-  Model (224 px) & FMR & FMR & FNMR & DIR & FPIR \\
-  \midrule
-  ConvNeXt-Femto (FT) & 1\% & 0.88\% & 2.20\% & 97.19\% & 38.54\% \\
-  & 0.1\% & 0.057\% & 9.09\% & 90.41\% & \textbf{2.98\%} \\
-  DeiT-Tiny (FT, $d=512$) & 1\% & 0.71\% & 2.58\% & 96.99\% & 34.35\% \\
-  & 0.1\% & 0.065\% & 7.68\% & \textbf{91.71\%} & \textbf{3.07\%} \\
-  SHViT-S1 (Scratch) & 1\% & 0.82\% & 3.20\% & 96.53\% & 38.31\% \\
-  & 0.1\% & 0.061\% & 9.78\% & 89.93\% & 5.29\% \\
-  \bottomrule
-\end{tabular}
+\includegraphics[width=\linewidth,height=.72\textheight,keepaspectratio]{backup-fmr.pdf}
 
-\medskip
-{\small \textbf{Why not 0.01\% FMR?} THU-FVFDT has 14,520 impostor calibration pairs --- only 1 allowed false match, far below the ISO \emph{Rule of 30}.}
+\smallskip
+{\footnotesize All three models stay safely below the 0.1\% FMR target on test; \textbf{DeiT ($d{=}512$)} keeps the highest open-set DIR (\textbf{91.7\%} vs.\ 90.4\% / 89.9\%).}
 \end{frame}
 
 \begin{frame}{Backup: Scratch and mask layout under occlusion}
 \centering
-\textbf{25\% block coverage, training from scratch}
+\includegraphics[width=\linewidth,height=.72\textheight,keepaspectratio]{backup-occlusion-extra.pdf}
 
 \smallskip
-\renewcommand{\arraystretch}{1.16}
-\begin{tabular}{lrr}
-  \toprule
-  Model & Rank-1 & Open-set DIR \\
-  \midrule
-  SHViT-S1 & \textbf{70.9\%} & \textbf{61.6\%} \\
-  ConvNeXt-Matched & 8.6\% & 1.2\% \\
-  \bottomrule
-\end{tabular}
-
-\bigskip
-\textbf{40\% coverage, ImageNet fine-tuning}
-
-\smallskip
-Switching from a single block to five scattered masks lowers Rank-1\\
-by \textbf{2.5 pp for DeiT} and \textbf{17.2 pp for SHViT}.
-
-\smallskip
-{\scriptsize Held-out test, all training subjects, 224 px, $d=256$. DIR uses the 1\% FMR target.}
+{\footnotesize Held-out test, 100\% training data, 224 px, $d=256$. Sharp edges of 5 scattered zero-fill masks disrupt SHViT's 73 Conv--BN layers.}
 \end{frame}
 
 \begin{frame}{Backup: Validation--test parity across databases}
@@ -244,10 +204,9 @@ by \textbf{2.5 pp for DeiT} and \textbf{17.2 pp for SHViT}.
 \begin{frame}{Backup: Methodology checks and deployment}
 \small
 \begin{itemize}
-  \setlength{\itemsep}{.85em}
+  \setlength{\itemsep}{1.0em}
   \item \textbf{Blur vs.\ zero-fill deletion:} sharp zero-fill edges disrupt SHViT (random $-54.3$ pp vs.\ high $-27.1$ pp); distribution-friendly blur cleanly verifies all three models.
   \item \textbf{ROI and training checks:} Deskewed LeeMask beat zero-shot SlimSAM in crop stability (1.6 vs.\ 3.5 px jitter); letterbox padding audit and BF16 for ConvNeXt were locked on validation.
-  \item \textbf{Extra modules in the codebase:} optional two-pass SubViT patch subdivision (refining top 10\% patches) and offline SAM ROI table builder.
   \item \textbf{Deployment and verification:} offline non-root Docker/Podman inference image, 117 automated tests, and one-shot frozen final test.
 \end{itemize}
 \end{frame}
