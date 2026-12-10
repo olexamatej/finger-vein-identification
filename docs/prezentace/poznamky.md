@@ -72,24 +72,18 @@ Každý slide má dve časti:
 ## Slide 5 — *Clean scans & open-set threshold* (`5 / 8`, ~45 s)
 
 ### Čo povedať nahlas
-- Na čistých testovacích skenoch sme vyhodnotili oba protokoly: **closed-set** (ktorý zo zapísaných prstov to je) aj **open-set** (kde zhruba tretinu sond tvoria neznámi ľudia a systém ich musí odmietnuť ako `unknown`).
-- V tabuľke dole vidíte, že v closed-set **Rank-1** sú najlepší **ConvNeXt-Femto (`97,41 %`)** a **DeiT-Tiny s `d = 512` (`97,36 %`)** prakticky v remíze.
-- Prah rozhodovania sme vždy nastavili **len na validácii** a bez zmeny preniesli na test — v stĺpci `Test FMR` vidno, že prenos fungoval čisto (`0,71–0,88 %` pri cieli `1 %`, resp. `0,057–0,065 %` pri cieli `0,1 %`).
-- Graf hore ukazuje najdôležitejší praktický jav open-setu: pri voľnom párovom prahu **`1 % FMR`** (krúžky vpravo) spoznáme takmer všetkých známych (`~97 % DIR`), ale omylom prijmeme až **`34–39 %` neznámych (`FPIR`)** — pretože cudzí prst porovnávame proti celej galérii (~60 prstov).
-- Keď prah sprísnime na **`0,1 % FMR`** (šípky doľava na diamanty), **prijatie neznámych spadne 10× — na približne `3 %`**, zatiaľ čo správna identifikácia známych ostáva vysoko nad **`90–91,7 %`**, kde mierne vedie **`DeiT (d = 512)`** (aj s nižším testovým `FNMR 7,68 %` vs. `9,09 %`).
+- Na čistých testovacích skenoch sú v **closed-sete** najlepší `ConvNeXt-Femto` aj `DeiT-Tiny (d = 512)` v remíze na **`97,4 %` Rank-1**.
+- V reálnej praxi je ale kľúčový **open-set** — keď príde cudzí človek mimo galérie, systém ho musí odmietnuť ako `unknown`. Prah pritom nastavujeme **len na validácii** a bez zmeny ho prenesieme na test.
+- Pozrite sa na **červenú časť** v hornej polovici: pri voľnom prahu **`1 %` val FMR** síce oba modely spoznajú `97 %` registrovaných ľudí, ale **omylom pustia dnu až `34–39 %` cudzích (`FPIR`)** — pretože cudzí prst porovnávame proti celej galérii (~60 prstov).
+- Keď prah sprísnime na **`0,1 %` val FMR** (dolná polovica), **červená časť spadne desaťnásobne** — oba modely zablokujú `97 %` cudzích (pustia len `3 %`), zatiaľ čo pri registrovaných používateľoch **`DeiT (d = 512)` poráža `ConvNeXt` (`91,7 %` vs. `90,4 %` DIR)**, pri reálnom testovom `FMR 0,065 / 0,057 %` a nižšom `FNMR` (`7,7 %` vs. `9,1 %`).
 
-### Pre teba (ako ten graf čítať na prvý pohľad)
-- **Kam sa máš pozerať?**
-  - **Os X (`FPIR`) = koľko % cudzích ľudí sme omylom pustili dnu** → čím viac **VĽAVO**, tým bezpečnejší systém.
-  - **Os Y (`DIR`) = koľko % známych ľudí sme správne rozpoznali a pustili dnu** → čím viac **HORE**, tým pohodlnejší/presnejší systém.
-  - **Najlepší roh grafu je VĽAVO HORE.**
-- **Čo znázorňujú šípky?**
-  - Každá šípka je **jeden a ten istý model**, len sme mu **sprísnili prah** z `1 % FMR` (krúžok) na `0,1 % FMR` (diamant).
-  - Šípka letí **ďaleko doľava** (obrovský zisk bezpečnosti: `FPIR` z `~36 %` na `~3 %`) a klesne **len kúsok dole** (`DIR` z `~97 %` na `~91 %`) → skvelý trade-off.
-  - Oranžová šípka (`DeiT d=512`) je nad tyrkysovou (`ConvNeXt`) → v prísnom open-sete vyhráva `DeiT`.
-- **Prečo `1 % FMR` spôsobí až `~36 % FPIR`?**
+### Pre teba (ako graf čítať na prvý pohľad)
+- **Oba hlavné modely sú priamo vedľa seba** v rovnakých farbách ako na predchádzajúcich slidoch (`ConvNeXt` tyrkysová, `DeiT d=512` oranžová).
+- **Horný blok = voľný prah (`1 %` FMR):** registrovaní sú super (`97 %`), ale **obrovský červený blok (`38,5 / 34,4 %`)** okamžite ukazuje problém — každý tretí cudzí človek sa dostane dnu!
+- **Dolný blok = prísny prah (`0,1 %` FMR):** **červený blok sa zmenší na tenký prúžok (`3,0 / 3,1 %`)**, zatiaľ čo rozpoznanie registrovaných ostane nad `90 %` a oranžový `DeiT` vedie (`91,7 %` vs. `90,4 %`).
+- **Prečo `1 % FMR` spôsobí až `34 % FPIR`?**
   - `FMR` je chyba na **1 páre** (`1 %`). V open-sete ale cudzí prst porovnávaš s každým zo $N \approx 60$ prstov v galérii a stačí jediný omyl: $\mathrm{FPIR} \approx 1 - (1 - 0{,}01)^{60} \approx 45\,\%$.
-- **Keby sa spýtali, prečo nie `0,01 % FMR`:** prepni na **Backup 3/6** — databáza `THU-FVFDT` má len `14 520` impostor párov = len 1 povolený omyl, hlboko pod biometrickým pravidlom *ISO Rule of 30*.
+- **Keby chceli kompletnú tabuľku FMR/FNMR alebo sa pýtali na `0,01 % FMR`:** prepni na **Backup 3/6** (`THU-FVFDT` má len `14 520` impostor párov = len 1 povolený omyl, hlboko pod *ISO Rule of 30*).
 
 ---
 

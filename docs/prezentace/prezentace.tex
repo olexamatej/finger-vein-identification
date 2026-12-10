@@ -81,23 +81,14 @@
 
 \begin{frame}{Clean scans \& open-set threshold}
 \centering
-\includegraphics[width=.96\linewidth,height=.48\textheight,keepaspectratio]{open-set-operating.pdf}
+{\footnotesize \textbf{Closed-set tie:} ConvNeXt-Femto and DeiT-Tiny ($d{=}512$) both reach \textbf{97.4\% Rank-1} on clean scans.}
 
 \smallskip
-\footnotesize
-\setlength{\tabcolsep}{5pt}
-\renewcommand{\arraystretch}{1.12}
-\begin{tabular}{llrrrrr}
-  \toprule
-  Model (FT, 224 px) & Val target & Rank-1 & Test FMR & Test FNMR & Open DIR & Open FPIR \\
-  \midrule
-  ConvNeXt-Femto ($d=256$) & 1\% FMR & \textbf{97.41\%} & 0.88\% & \textbf{2.20\%} & 97.19\% & 38.54\% \\
-   & 0.1\% FMR &  & 0.057\% & 9.09\% & 90.41\% & \textbf{2.98\%} \\
-  DeiT-Tiny ($d=512$) & 1\% FMR & \textbf{97.36\%} & 0.71\% & 2.58\% & 96.99\% & 34.35\% \\
-   & 0.1\% FMR &  & 0.065\% & \textbf{7.68\%} & \textbf{91.71\%} & \textbf{3.07\%} \\
-  \bottomrule
-\end{tabular}
-\note{Fixed val thresholds transferred unchanged to test. With ~60 enrolled fingers, FPIR ~ 1-(1-FMR)^N. Tightening 1\%->0.1\% FMR drops FPIR from ~36\% to ~3\% while keeping >90\% DIR.}
+\includegraphics[width=\linewidth,height=.66\textheight,keepaspectratio]{open-set-operating.pdf}
+
+\smallskip
+{\footnotesize At 0.1\% val FMR, \textbf{DeiT beats ConvNeXt} (91.7\% vs.\ 90.4\% DIR \textperiodcentered{} test FMR 0.065/0.057\% \textperiodcentered{} FNMR \textbf{7.7\%} vs.\ 9.1\%).}
+\note{Fixed val thresholds transferred unchanged to test (at 1\% target: FMR 0.88/0.71\%, FNMR 2.20/2.58\%, ConvNeXt FPIR 38.5\% -> 3.0\%). With ~60 enrolled fingers, FPIR ~ 1-(1-FMR)^N.}
 \end{frame}
 
 \begin{frame}{Occlusion robustness}

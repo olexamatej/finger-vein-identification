@@ -301,49 +301,77 @@ def plot_tokenization_width(report, output):
 
 
 def plot_open_set_operating(report, output):
+    """100%-stacked horizontal bars comparing ConvNeXt and DeiT (d=512) at 1% vs 0.1% val FMR."""
     primary = load_macro_summary(report, "summary.csv", "open")
     strict = load_macro_summary(report, "operating-points-summary.csv", "open", target_fmr=0.001)
+    k_cnx = ("convnext_femto", "imagenet", 1.0, "224", "256")
+    k_deit = ("deit_tiny", "imagenet", 1.0, "224", "512")
 
-    figure, ax = plt.subplots(figsize=(9.0, 2.55), layout="constrained")
-    configs = (
-        ("convnext_femto", "256", "ConvNeXt-Femto (d = 256)", "#256b70"),
-        ("deit_tiny", "512", "DeiT-Tiny (d = 512)", "#b94a24"),
-    )
-    for model, dim, label, color in configs:
-        key = (model, "imagenet", 1.0, "224", dim)
-        p1 = (100 * float(primary[key]["fpir_mean"]), 100 * float(primary[key]["dir_mean"]))
-        p2 = (100 * float(strict[key]["fpir_mean"]), 100 * float(strict[key]["dir_mean"]))
-        ax.annotate(
-            "", xy=p2, xytext=p1,
-            arrowprops={"arrowstyle": "-|>", "color": color, "lw": 2.1, "shrinkA": 6, "shrinkB": 6},
-        )
-        ax.scatter(*p1, color=color, marker="o", s=65, zorder=4, label=label)
-        ax.scatter(*p2, color=color, marker="D", s=65, zorder=4)
-        if model == "deit_tiny":
-            ax.text(p1[0] - 0.9, p1[1] + 0.55, f"{p1[1]:.1f}% DIR · {p1[0]:.1f}% FPIR",
-                    ha="right", va="bottom", fontsize=8.3, color=color, fontweight="bold")
-            ax.text(p2[0] + 0.2, p2[1] + 1.45, f"{p2[1]:.1f}% DIR · {p2[0]:.1f}% FPIR",
-                    ha="left", va="bottom", fontsize=8.3, color=color, fontweight="bold")
-        else:
-            ax.text(p1[0] - 0.2, p1[1] - 0.9, f"{p1[1]:.1f}% DIR · {p1[0]:.1f}% FPIR",
-                    ha="center", va="top", fontsize=8.3, color=color, fontweight="bold")
-            ax.text(p2[0] + 0.4, p2[1] - 0.95, f"{p2[1]:.1f}% DIR · {p2[0]:.1f}% FPIR",
-                    ha="left", va="top", fontsize=8.3, color=color, fontweight="bold")
+    figure, (ax_top, ax_bot) = plt.subplots(2, 1, figsize=(9.4, 3.65), sharex=True, layout="constrained")
 
-    ax.text(36.5, 99.65, "1% val FMR target (circles)", ha="center", va="top",
-            fontsize=8.3, color=".3")
-    ax.text(2.4, 97.8, "0.1% val FMR target\n(diamonds, strict open-set)", ha="left", va="top",
-            fontsize=8.3, color=".3")
+    def draw_panel(ax, title, table, highlight_danger=False):
+        cnx_dir = 100 * float(table[k_cnx]["dir_mean"])
+        deit_dir = 100 * float(table[k_deit]["dir_mean"])
+        cnx_fpir = 100 * float(table[k_cnx]["fpir_mean"])
+        deit_fpir = 100 * float(table[k_deit]["fpir_mean"])
 
-    prettify(ax)
-    ax.grid(axis="x", alpha=0.2, linewidth=0.6)
-    ax.set(
-        xlabel="Open-set FPIR — unknown probes accepted [%]",
-        ylabel="Open-set DIR [%]",
-        xlim=(0, 44),
-        ylim=(88.2, 100.3),
-    )
-    ax.legend(loc="lower center", bbox_to_anchor=(0.60, 0.04), ncol=2, frameon=False, fontsize=9)
+        # Grouped y positions: top pair = Registered users, bottom pair = Strangers
+        ys = [2.75, 2.05, 0.95, 0.25]
+        h = 0.52
+
+        # Registered users (DIR) — teal for ConvNeXt, orange for DeiT
+        for y, val, color, name in (
+            (ys[0], cnx_dir, "#256b70", "ConvNeXt"),
+            (ys[1], deit_dir, "#b94a24", "DeiT (d=512)"),
+        ):
+            ax.barh(y, val, height=h, color=color)
+            ax.barh(y, 100 - val, left=val, height=h, color="#e6ebf0")
+            ax.text(val / 2, y, f"{val:.1f}% identified",
+                    ha="center", va="center", color="white", fontsize=8.8, fontweight="bold")
+
+        # Strangers (FPIR) — blocked grey + accepted red
+        danger_cnx = "#b83227" if highlight_danger else "#d46a4c"
+        danger_deit = "#c93b2b" if highlight_danger else "#d46a4c"
+        for y, val, dcolor in ((ys[2], cnx_fpir, danger_cnx), (ys[3], deit_fpir, danger_deit)):
+            rej = 100 - val
+            ax.barh(y, rej, height=h, color="#cfd8e3")
+            ax.barh(y, val, left=rej, height=h, color=dcolor)
+            ax.text(rej / 2, y, f"{rej:.1f}% blocked",
+                    ha="center", va="center", color=".2", fontsize=8.5, fontweight="bold")
+            if val >= 15:
+                ax.text(rej + val / 2, y, f"{val:.1f}% in",
+                        ha="center", va="center", color="white", fontsize=8.8, fontweight="bold")
+            else:
+                ax.text(101.2, y, f"{val:.1f}% accepted",
+                        ha="left", va="center", color="#b94a24", fontsize=8.5, fontweight="bold")
+
+        # Group labels on the far left
+        ax.text(-19.5, 2.40, "Registered\nusers (DIR)", ha="right", va="center",
+                fontsize=8.6, fontweight="bold", color=".2")
+        ax.text(-19.5, 0.60, "Strangers\n(FPIR)", ha="right", va="center",
+                fontsize=8.6, fontweight="bold", color="#a62c22" if highlight_danger else ".2")
+        ax.axhline(1.50, color=".88", lw=0.7, xmin=0.0, xmax=0.82)
+
+        ax.spines[["top", "right", "bottom"]].set_visible(False)
+        ax.set_yticks(ys, ["ConvNeXt", "DeiT (d=512)", "ConvNeXt", "DeiT (d=512)"])
+        ax.tick_params(axis="y", length=0, labelsize=8.4)
+        ax.set_xlim(0, 122)
+        ax.set_ylim(-0.25, 3.25)
+        ax.set_title(title, loc="left", fontsize=10.2, fontweight="bold", pad=4,
+                     color="#b83227" if highlight_danger else "#1f6f8b")
+
+    draw_panel(ax_top, "Loose threshold (1% val FMR) — ~1 in 3 strangers wrongly accepted",
+               primary, highlight_danger=True)
+    draw_panel(ax_bot, "Strict threshold (0.1% val FMR) — ~10× safer, DeiT leads on users",
+               strict, highlight_danger=False)
+
+    ax_top.tick_params(axis="x", bottom=False, labelbottom=False)
+    ax_bot.spines["bottom"].set_visible(True)
+    ax_bot.set_xticks([0, 25, 50, 75, 100])
+    ax_bot.set_xticklabels(["0%", "25%", "50%", "75%", "100%"])
+    ax_bot.set_xlabel("Share of open-set test probes (~60 enrolled fingers, threshold frozen from validation)",
+                      fontsize=8.5)
+
     figure.savefig(output / "open-set-operating.pdf")
     plt.close(figure)
 
