@@ -2,11 +2,9 @@
 
 A one-page A4 handout for readers without a research background. It explains the problem, follows a scan from input to decision, and compares ConvNeXt, DeiT and SHViT at five levels of coverage. A diagram shows the two ways we covered parts of a scan.
 
-- [Print-ready vector PDF](letacek.pdf)
-- [PNG preview](letacek.png)
 - [Editable LaTeX source](letacek.tex)
 
-The leaflet uses the means of the 81-run final ROI study. The clear-scan comparison comes from [metrics.csv](../../runs/final-roi-study-2026-11-27/report/metrics.csv), the covered-scan comparison from [occlusion.csv](../../runs/final-roi-study-2026-11-27/report/occlusion.csv), and processing times from the [technical report](../doku/doc.pdf). The vein drawings are schematic illustrations.
+The leaflet uses the means of the 81-run final ROI study. The clear-scan comparison comes from [metrics.csv](../../runs/final-roi-study-2026-11-27/report/metrics.csv), the covered-scan comparison from [occlusion.csv](../../runs/final-roi-study-2026-11-27/report/occlusion.csv), and processing times from the [technical report](../doku/doc.tex). The vein drawings are schematic illustrations.
 
 ## Build from `docs/poster`
 

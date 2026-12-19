@@ -53,3 +53,10 @@ project.md
 
 # Trained models
 /models/*
+# Generated files and OS metadata
+*:Zone.Identifier
+*.fdb_latexmk
+*.fls
+*.nav
+*.snm
+*.synctex.gz

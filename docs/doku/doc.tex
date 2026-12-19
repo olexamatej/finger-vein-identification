@@ -101,7 +101,7 @@ Each batch contained four images of each of 16 fingers sampled across databases.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.94\textwidth]{occlusion-synthetic.pdf}
+\fbox{Example scans omitted from the public edition}
 \caption{Occlusion on a synthetic probe. Orange marks pixels set to zero after normalization. The dashed outline marks the probe content, and the dark border shows letterbox padding. The percentages refer to the content area inside the outline.}
 \label{fig:occlusion-examples}
 \end{figure*}
@@ -239,7 +239,7 @@ Across the 81 runs, validation \rankone{} fell by at most 2 \pp{} from the selec
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.94\textwidth]{attention-validation.pdf}
+\fbox{Example scans omitted from the public edition}
 \caption{Attention maps for the same MMCBNU-6000 validation probe from the final fine-tuned DeiT-Tiny and SHViT-S1 models (seed 42, 224 px, $d=256$). Orange marks higher values within each map.}
 \label{fig:attention-overlays}
 \end{figure*}
@@ -295,7 +295,7 @@ For cross-session and strict open-set identification, use fine-tuned DeiT-Tiny (
 
 For training from scratch, use SHViT-S1. It achieved 96.39\,\% \rankone{} with 0.48 GFLOPs per extraction and 517 MiB of peak training VRAM.
 
-All 81 trained model checkpoints and the complete validation and test results are available in the \href{/path/to/local-study-archive}{final study archive on Google Drive}.
+The released repository includes aggregate results. The trained checkpoints are held by the project collaborators.
 
 \section*{Use of LLMs}
 Automated tools were used for editorial refinement and coding assistance. All research ideas, experimental decisions, and conclusions are our own.

@@ -1,6 +1,6 @@
 # Ťahák k prezentácii (5 minút, 8 slidov)
 
-Sprievodca k [`prezentace.pdf`](prezentace.pdf). Každý slide má **krátke odrážky na čítanie nahlas** a pod tým **stručné vysvetlenie pre teba**.
+Sprievodca k [`prezentace.tex`](prezentace.tex). Každý slide má **krátke odrážky na čítanie nahlas** a pod tým **stručné vysvetlenie pre teba**.
 
 ---
 
