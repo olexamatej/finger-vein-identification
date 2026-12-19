@@ -4,8 +4,10 @@ A FIT BUT research project by Matej Olexa and Dominik Sajko comparing DeiT-Tiny,
 SHViT-S1, and ConvNeXt-Femto for finger-vein identification. The pipeline covers
 region-of-interest extraction, embedding training, closed- and open-set
 evaluation, and attribution analysis. The included
-[held-out summary](runs/final-roi-study-2026-11-27/report/summary.csv) and
-[methodology](docs/metodika.md) describe the study.
+[held-out summary](runs/final-roi-study-2026-11-27/report/summary.csv),
+[methodology](docs/metodika.md), and the
+[project writeup](https://olexamatej.github.io/blogs/finger-vein-recognition.html)
+describe the study.
 
 ## Run locally
 
